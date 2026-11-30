@@ -6,8 +6,8 @@ import { cn } from "@/lib/utils";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { DealerSalesBill } from "./dealer-sales-bills";
 import { isExcludedSalesProduct } from "@/features/tally/sales-reporting-products";
-import { BillLedgerEntries } from "@/features/tally/bill-ledger-entries";
 import { dealerBillTotals } from "./dealer-bill-presentation";
+import { useBillProductHeading } from "./dealer-bill-product-heading";
 
 const money = (amount: string | number | null | undefined) => {
   if (amount == null) return "—";
@@ -26,12 +26,12 @@ const unmatched = (item: DealerSalesBill["items"][number]) =>
 function BillDetails({ bill }: { bill: DealerSalesBill }) {
   const reference = bill.number || bill.guid;
   return (
-    <div className="space-y-4 p-4">
-      <p className="font-medium">{bill.number || "Voucher without number"} · {date(bill.date)} · {bill.type}</p>
+    <div className="space-y-4 px-4 py-4 sm:px-8">
       {(bill.cancelled || bill.optional) && <p className="text-sm text-muted-foreground">This voucher is excluded from sales totals.</p>}
-      <div className="overflow-x-auto rounded border">
-        <table className="w-full text-sm" aria-label={`Products in bill ${reference}`}>
-          <thead className="bg-muted/30 text-left"><tr>
+      <div className="rounded border border-teal-200 bg-teal-50/60 dark:border-teal-900 dark:bg-teal-950/25">
+        <table className="w-full table-fixed text-xs" aria-label={`Products in bill ${reference}`} data-bill-products={bill.id}>
+          <colgroup><col /><col className="w-24" /><col className="w-24" /><col className="w-40" /></colgroup>
+          <thead className="bg-teal-100 text-left text-teal-950 dark:bg-teal-950 dark:text-teal-100"><tr className="h-10">
             <th scope="col" className="p-3">Product</th>
             <th scope="col" className="p-3 text-right">Qty</th>
             <th scope="col" className="p-3">Unit</th>
@@ -39,18 +39,18 @@ function BillDetails({ bill }: { bill: DealerSalesBill }) {
           </tr></thead>
           <tbody>
             {bill.items.map(item => (
-              <tr key={item.lineNo} className="border-t">
-                <td className="p-3">
+              <tr key={item.lineNo} className="border-t border-teal-200/70 dark:border-teal-900/70">
+                <td className="px-3 py-2 [overflow-wrap:anywhere]">
                   {item.productName}
                   {item.reviewNotice && <p role="status" className="mt-1 text-xs text-warning">{item.reviewNotice}</p>}
                   {unmatched(item) && <p className="text-xs text-muted-foreground">Product match pending</p>}
                 </td>
-                <td className={cn("p-3 text-right tabular-nums", item.quantity < 0 && "text-destructive")}>{qty.format(item.quantity)}</td>
-                <td className="p-3">{item.unit || "—"}</td>
-                <td className={cn("whitespace-nowrap p-3 text-right tabular-nums", item.amount < 0 && "text-destructive")}>{money(item.amount)}</td>
+                <td className={cn("px-3 py-2 text-right tabular-nums", item.quantity < 0 && "text-destructive")}>{qty.format(item.quantity)}</td>
+                <td className="px-3 py-2">{item.unit || "—"}</td>
+                <td className={cn("whitespace-nowrap px-3 py-2 text-right tabular-nums", item.amount < 0 && "text-destructive")}>{money(item.amount)}</td>
               </tr>
             ))}
-            {!bill.items.length && <tr><td colSpan={4} className="p-3 text-muted-foreground">This voucher has no product lines.</td></tr>}
+            {!bill.items.length && <tr><td colSpan={4} className="p-3 text-muted-foreground">No Products</td></tr>}
           </tbody>
         </table>
       </div>
@@ -59,7 +59,6 @@ function BillDetails({ bill }: { bill: DealerSalesBill }) {
         {bill.amounts?.taxes.map((tax, index) => <div key={index} className="flex justify-between gap-4"><dt>{tax.name}</dt><dd className={cn("whitespace-nowrap tabular-nums", negative(tax.amount) && "text-destructive")}>{money(tax.amount)}</dd></div>)}
         <div className="flex justify-between gap-4 border-t pt-2 font-semibold"><dt>Amount With GST</dt><dd className={cn("whitespace-nowrap tabular-nums", negative(bill.amounts?.withGst) && "text-destructive")}>{money(bill.amounts?.withGst)}</dd></div>
       </dl>
-      <BillLedgerEntries entries={bill.ledgerEntries} billNumber={reference} />
     </div>
   );
 }
@@ -101,31 +100,40 @@ export function DealerBillList({ bills, productIds, categoryFiltered }: {
   productIds: string[];
   categoryFiltered: boolean;
 }) {
+  const { rootRef, activeId } = useBillProductHeading();
   const visible = bills.map(bill => ({
     ...bill,
     items: categoryFiltered ? bill.items.filter(item => item.productId && productIds.includes(item.productId)) : bill.items,
   })).filter(bill => !categoryFiltered || bill.items.length > 0)
     .sort((a, b) => b.date.localeCompare(a.date) || a.number.localeCompare(b.number) || a.id.localeCompare(b.id));
-  if (!visible.length) return <p className="p-4 text-sm text-muted-foreground">No Tally bills for this selection. Product wise may include sales uploaded without bill details.</p>;
+  if (!visible.length) return <div ref={rootRef}><p className="p-4 text-sm text-muted-foreground">No Tally bills for this selection. Product wise may include sales uploaded without bill details.</p></div>;
   const totals = dealerBillTotals(visible);
   return (
-    <div>
+    <div ref={rootRef}>
       <div className="space-y-2 border-b p-4 text-xs text-muted-foreground">
         <p>{visible.length} vouchers · Newest date first. Click a bill to view details.</p>
         {visible.some(bill => bill.cancelled || bill.optional) && <p>Totals exclude cancelled and optional vouchers.</p>}
-        {categoryFiltered && <p>Only products in the selected category are shown. Amount columns and ledger entries show the whole original bill.</p>}
+        {categoryFiltered && <p>Only products in the selected category are shown. Amount columns show the whole original bill.</p>}
         {visible.some(bill => bill.amounts?.withoutGst == null || bill.amounts?.withGst == null) && <p>— means the original bill amount was not recorded.</p>}
         {visible.some(bill => bill.items.some(unmatched)) && <p>Some original Tally products are awaiting a website product match; their bill lines are shown here.</p>}
       </div>
-      <Table externalScroll stickyHeader className="min-w-[48rem] table-fixed" aria-label="Dealer bills">
+      <Table externalScroll className="min-w-[48rem] table-fixed" aria-label="Dealer bills">
         <colgroup><col className="w-[22%]" /><col className="w-[30%]" /><col className="w-[16%]" /><col className="w-[16%]" /><col className="w-[16%]" /></colgroup>
-        <TableHeader><TableRow>
+        <TableHeader data-bill-list-heading className="sticky top-0 z-10 bg-background"><TableRow className={activeId ? "sr-only" : "bg-muted/40"}>
           <TableHead scope="col" className="pl-4">Date</TableHead>
           <TableHead scope="col">Type of Voucher (Ledger Name)</TableHead>
           <TableHead scope="col">Reference No.</TableHead>
           <TableHead scope="col" className="text-right">Amount W/O GST</TableHead>
           <TableHead scope="col" className="pr-6 text-right">Amount With GST</TableHead>
-        </TableRow></TableHeader>
+        </TableRow>
+          {activeId && <TableRow aria-hidden="true" className="hover:bg-background">
+            <TableHead colSpan={5} className="p-0 normal-case tracking-normal">
+              <div className="mx-4 grid h-10 grid-cols-[minmax(0,1fr)_6rem_6rem_10rem] items-center border-x border-teal-200 bg-teal-100 text-xs font-semibold text-teal-950 sm:mx-8 dark:border-teal-900 dark:bg-teal-950 dark:text-teal-100" data-pinned-product-heading>
+                <span className="px-3 text-left">Product</span><span className="px-3 text-right">Qty</span><span className="px-3 text-left">Unit</span><span className="px-3 text-right">Item amount</span>
+              </div>
+            </TableHead>
+          </TableRow>}
+        </TableHeader>
         <TableBody>{visible.map(bill => <BillRow key={bill.id} bill={bill} />)}</TableBody>
         <tfoot className="sticky bottom-0 z-20 bg-background">
           <TableRow className="border-t-2 bg-primary/10 font-bold hover:bg-primary/10">

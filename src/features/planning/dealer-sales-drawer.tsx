@@ -34,7 +34,7 @@ export function DealerSalesDrawer({
   queryParams: string;
   categoryFiltered: boolean;
 }) {
-  const [mode, setMode] = useState<"bill" | "product">("bill");
+  const [mode, setMode] = useState<"bill" | "product">("product");
   const params = new URLSearchParams(queryParams);
   params.set("dealerId", dealer.dealerId);
   const unplanned = params.get("unplanned") === "true";
@@ -78,8 +78,8 @@ export function DealerSalesDrawer({
         <div role="tablist" aria-label="Dealer sales view" className="flex gap-1 border-b px-4">
           {(
             [
-              { key: "bill", label: "Bill wise" },
               { key: "product", label: "Product wise" },
+              { key: "bill", label: "Bill wise" },
             ] as const
           ).map((tab) => (
             <button

@@ -123,7 +123,7 @@ const load = testLoader({});
 const { DealerProductSalesTable } = load<typeof import("./dealer-product-sales-table")>(
   "src/features/planning/dealer-product-sales-table.tsx",
 );
-const expandedLoad = testLoader({ react: { ...React, useState: () => [true, () => {}] } });
+const expandedLoad = testLoader({ react: { ...React, useState: (initial: unknown) => [typeof initial === "boolean" ? true : initial, () => {}] } });
 const { DealerProductSalesTable: ExpandedDealerProductSalesTable } = expandedLoad<typeof import("./dealer-product-sales-table")>("src/features/planning/dealer-product-sales-table.tsx");
 const render = (changes: Partial<React.ComponentProps<typeof DealerProductSalesTable>> = {}, expanded = false) => {
   const Component = expanded ? ExpandedDealerProductSalesTable : DealerProductSalesTable;
@@ -265,10 +265,10 @@ for (const name of ["Freight Discount-5%-(CG)", "PRICE DIFFERENCE CREDIT NOTE MP
   const opened = renderToStaticMarkup(<DealerBillList bills={[financialCredit]} productIds={[]} categoryFiltered={false} />);
   assert.match(opened, /aria-expanded="true"/);
   assert.match(opened, /colSpan="5"|colspan="5"/);
-  assert.match(opened, /This voucher has no product lines/);
-  assert.match(opened, /-₹51,355.93/);
-  assert.match(opened, /-₹0.01/);
-  assert.match(opened, /Dealer &lt;original&gt;/);
+  assert.match(opened, /No Products/);
+  assert.doesNotMatch(opened, /Ledger entries|Original whole-bill amounts|Dealer &lt;original&gt;|-₹51,355.93|-₹0.01/);
+  assert.doesNotMatch(opened, /0106 · 19\/11\/2026/);
+  assert.ok(opened.includes(`(${name})`), "ledger label remains in the voucher column");
   assert.doesNotMatch(opened, /<original>/);
   assert.equal(JSON.stringify(financialCredit), originalLedgerBill);
   const filtered = renderToStaticMarkup(<DealerBillList bills={[financialCredit]} productIds={[]} categoryFiltered />);
@@ -326,3 +326,11 @@ assert.match(largeHtml.match(/<tfoot\b[^>]*>(.*?)<\/tfoot>/)![1], /100\.01/, "fo
 const categoryTotalHtml = renderToStaticMarkup(<ClosedBillList bills={[categoryBill, { ...zeroBill, id: "outside-total", items: [{ ...zeroBill.items[0], productId: "outside" }] }]} productIds={[categoryBill.items[0].productId!]} categoryFiltered />);
 assert.match(categoryTotalHtml.match(/<tfoot\b[^>]*>(.*?)<\/tfoot>/)![1], /₹118\.01/);
 console.log("Sales movement split and Bill wise table: date/columns, signed GST amounts, ledger labels, expandable details, units, missing/zero/category/BAG/status guards and unchanged source totals: PASS");
+
+const { productHeadingAt } = load<typeof import("./dealer-bill-product-heading")>("src/features/planning/dealer-bill-product-heading.ts");
+assert.equal(productHeadingAt([{ id: "one", top: 101, bottom: 400 }], 100, 40), null);
+assert.equal(productHeadingAt([{ id: "one", top: 100, bottom: 400 }], 100, 40), "one");
+assert.equal(productHeadingAt([{ id: "one", top: -100, bottom: 141 }], 100, 40), "one");
+assert.equal(productHeadingAt([{ id: "one", top: -100, bottom: 140 }], 100, 40), null);
+assert.equal(productHeadingAt([{ id: "one", top: -100, bottom: 140 }, { id: "two", top: 100, bottom: 400 }], 100, 40), "two");
+assert.equal(productHeadingAt([], 100, 40), null, "collapsing/removing products restores bill headings");

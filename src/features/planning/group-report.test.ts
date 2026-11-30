@@ -94,3 +94,62 @@ async function recoveryPeriodChecks() {
   console.log("Shared period parsing and Recovery: explicit year/month, configured source season, bounded range choices and single-month balances: PASS");
 }
 void recoveryPeriodChecks().catch(error=>{console.error(error);process.exitCode=1;});
+
+// Month Summary when one calendar month belongs to two configured seasons (Kharif Jun–Nov, Rabi Oct–Mar).
+async function sharedMonthSummaryChecks() {
+  const {testLoader,TestApiError} = await import("../dealer-tags/test-loader");
+  const span = (prefix:string,keys:string[]) => keys.map((key,index)=>({id:`${prefix}-${key}`,name:key,order:index+1,calendarYear:+key.slice(0,4),calendarMonth:+key.slice(5)}));
+  const seasons = [
+    {id:"kharif",name:"Kharif",year:2026,status:"OPEN",startMonth:6,startYear:2026,endMonth:11,endYear:2026,months:span("k",["2026-06","2026-07","2026-08","2026-09","2026-10","2026-11"])},
+    {id:"rabi",name:"Rabi",year:2026,status:"OPEN",startMonth:10,startYear:2026,endMonth:3,endYear:2027,months:span("r",["2026-10","2026-11","2026-12","2027-01","2027-02","2027-03"])},
+  ];
+  let planned: string[] = [];
+  const calls: string[] = [];
+  const row = (dealerId:string,seasonAmount=0,planAmount=0) => ({dealerId,name:dealerId,productId:"p",productName:"P",nbvPercent:.5,planAmount,planNbv:planAmount/2,actualQty:0,actualAmount:0,actualNbv:0,
+    seasonQty:0,seasonAmount,seasonNbv:seasonAmount/2,plannedAllMonths:0,plannedAllMonthsAmount:0,plannedAllMonthsNbv:0,seasonSales:0,seasonSalesAmount:0,planQty:0});
+  const fact = (monthKey:string,dealerId:string,amount:number) => ({monthKey,dealerId,productId:"p",qty:1,amount,nbv:amount/2,season:true,period:true,units:[]});
+  const report = (rows:ReturnType<typeof row>[],facts:ReturnType<typeof fact>[]):GroupProductPlan => ({groupName:"CG",seasonName:"S",monthlyMode:"PACK_SIZE",seasonalMode:"PACK_SIZE",months:[],packSizes:[],
+    filter:{buckets:["approved"],view:"range",monthIds:[]},officers:{total:1,includedCount:1,byBucket:{approved:[],submitted:[],draft:[]},excluded:[]},
+    products:[],dealerProducts:rows,calendarActuals:facts,dealerCredits:[]});
+  const load = testLoader({
+    "@/lib/http":{ApiError:TestApiError},
+    "@prisma/client":{Role:{REGIONAL_MANAGER:"REGIONAL_MANAGER"}},
+    "@/features/accounts/permissions":{isAdministrativeRole:()=>true},
+    "@/lib/prisma":{prisma:{
+      userGroup:{findMany:async()=>[{id:"cg",name:"CG"}]},
+      season:{findMany:async()=>structuredClone(seasons)},
+      seasonPlan:{findMany:async()=>planned.map(seasonId=>({seasonId,officer:{groupId:"cg"}}))},
+    }},
+    "./group-plan.server":{getGroupProductPlan:async(_ctx:unknown,_state:string,seasonId:string,filter:{monthIds:string[]})=>{
+      const opening = !filter.monthIds.some(id=>id.endsWith("2026-11"));
+      calls.push(`${seasonId}:${opening?"opening":"month"}`);
+      if (seasonId==="rabi") return opening
+        ? report([row("d1"),row("d3")],[fact("2026-10","d1",10),fact("2026-10","d3",4)])
+        : report([row("d1",100,40),row("d3")],[fact("2026-11","d1",25),fact("2026-11","d3",5)]);
+      return opening
+        ? report([row("d2"),row("d3")],[fact("2026-09","d2",8),fact("2026-10","d2",3),fact("2026-10","d3",4)])
+        : report([row("d2",60,20),row("d3")],[fact("2026-11","d2",7),fact("2026-11","d3",5)]);
+    }},
+  });
+  const {getGroupReport} = load<typeof import("./group-report.server")>("src/features/planning/group-report.server.ts");
+  const actor={userId:"admin",username:"admin",role:"SUPER_ADMIN" as const,groupId:null};
+  const november={buckets:["approved"] as ("approved")[],view:"month" as const,monthIds:[],fromMonthId:"2026-11",financialYear:2026,dealerSummary:true,groupBy:"dealer" as const};
+  const byDealer=(result:GroupProductPlan)=>new Map((result.dealerProducts??[]).map(entry=>[entry.dealerId,entry]));
+
+  planned=["rabi"];
+  const rabiOnly=byDealer(await getGroupReport(actor,"cg","kharif",november));
+  assert.deepEqual(calls,["rabi:month","rabi:opening"],"a November with only Rabi plans reads Rabi, not the older Kharif season");
+  assert.equal(rabiOnly.get("d1")?.seasonAmount,100);assert.equal(rabiOnly.get("d1")?.planAmount,40);assert.equal(rabiOnly.get("d1")?.actualAmount,25);
+  assert.equal(rabiOnly.get("d1")?.openingActualAmount,10);
+
+  planned=["kharif","rabi"]; calls.length=0;
+  const both=byDealer(await getGroupReport(actor,"cg","kharif",november));
+  assert.deepEqual(calls.sort(),["kharif:month","kharif:opening","rabi:month","rabi:opening"]);
+  assert.equal(both.get("d1")?.seasonAmount,100);assert.equal(both.get("d1")?.openingActualAmount,10,"Rabi dealer opens with Rabi's October only");
+  assert.equal(both.get("d2")?.seasonAmount,60);assert.equal(both.get("d2")?.actualAmount,7);
+  assert.equal(both.get("d2")?.openingActualAmount,11,"Kharif dealer opens with Kharif's earlier months only");
+  assert.equal(both.get("d3")?.actualAmount,5,"one November sale shared by both seasons counts once");
+  assert.equal(both.get("d3")?.openingActualAmount,4,"an unplanned dealer's October sale is deducted once");
+  console.log("Month Summary across overlapping seasons: every season holding the month, per-season openings and no double counting: PASS");
+}
+void sharedMonthSummaryChecks().catch(error=>{console.error(error);process.exitCode=1;});

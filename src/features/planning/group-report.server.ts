@@ -6,6 +6,10 @@ import { isAdministrativeRole } from "@/features/accounts/permissions";
 import { getGroupProductPlan, type GroupPlanFilter, type GroupProductPlan } from "./group-plan.server";
 import { calendarReportRange, configuredSeasonMonths, financialYearMonths, monthKey, selectedReportMonths } from "./group-report-period";
 import { mergeGroupReports } from "./group-report-merge";
+import type { DealerCreditRecord } from "./dealer-credit-adjustments";
+
+const seasonStart = (source: { year: number; startYear?: number | null; startMonth?: number | null }) =>
+  (source.startYear ?? source.year) * 12 + (source.startMonth ?? 1);
 
 export async function groupReportOptions(ctx: AuthContext, groupId: string) {
   if (!isAdministrativeRole(ctx.role) && ctx.role !== Role.REGIONAL_MANAGER) throw new ApiError(403, "Only an admin or manager can view group planning");
@@ -34,7 +38,13 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
   // Dealer targets and all-month plans follow the same selected status buckets as its period.
   if (summary) filter = {...filter, seasonMetrics:"filters"};
   const requestedMonth = filter.view === "month" ? filter.fromMonthId : undefined;
-  const monthSeason = summary && requestedMonth ? options.seasons.find(source=>source.months.some(month=>monthKey(month)===requestedMonth || month.id===requestedMonth)) : undefined;
+  // One calendar month can sit in more than one configured season (for example Kharif ending in November
+  // while Rabi starts in October). Month Summary reads every such season, newest start first.
+  const monthSeasons = summary && requestedMonth
+    ? options.seasons.filter(source=>source.months.some(month=>monthKey(month)===requestedMonth || month.id===requestedMonth))
+      .sort((a,b)=>seasonStart(b)-seasonStart(a))
+    : [];
+  const monthSeason = monthSeasons[0];
   const season = monthSeason ?? options.seasons.find(s => s.id === seasonId);
   if (!season) throw new ApiError(422, "Choose a season from Seasons");
   let customRange: ReturnType<typeof calendarReportRange> | undefined;
@@ -48,7 +58,8 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
     : customRange?.selected ?? selectedReportMonths(months, filter);
   const selected = new Set(chosen.map(month => annual ? month.id : monthKey(month)));
   const available = new Set(months.map(month => month.id));
-  const planningScopes = annual ? await prisma.seasonPlan.findMany({
+  const sharedMonth = monthSeasons.length > 1;
+  const planningScopes = annual || sharedMonth ? await prisma.seasonPlan.findMany({
     where: { lifecycleState: "ACTIVE", planningType: "SEASONAL", officer: { groupId: { in: stateIds }, isActive: true, ...(filter.officerId ? { id: filter.officerId } : {}) } },
     select: { seasonId: true, officer: { select: { groupId: true } } },
     distinct: ["seasonId", "officerId"],
@@ -58,13 +69,16 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
     const plannedSeasons = new Set(planningScopes.filter(scope => scope.officer.groupId === stateId).map(scope => scope.seasonId));
     const scopes = annual ? options.seasons.filter(source => plannedSeasons.has(source.id)).map(source => ({ source,
       months: source.months.filter(month => available.has(monthKey(month) ?? "")), noTargets: false,
-    })).filter(scope => scope.months.length) : [{ source: season, months: season.months, noTargets: false }];
+    })).filter(scope => scope.months.length) : sharedMonth ? monthSeasons.filter(source => plannedSeasons.has(source.id))
+      .map(source => ({ source, months: source.months, noTargets: false })) : [{ source: season, months: season.months, noTargets: false }];
+    // A state without a seasonal plan in any of them still reports its actuals through the newest season.
+    if (sharedMonth && !scopes.length) scopes.push({ source: season, months: season.months, noTargets: false });
     if (annual) {
       const covered = new Set(scopes.flatMap(scope => scope.months.map(month => monthKey(month))));
       const gaps = months.filter(month => !covered.has(month.id));
       if (gaps.length) scopes.push({ source: season, months: gaps, noTargets: true });
     }
-    scopes.sort((a,b) => (b.source.startYear ?? b.source.year) * 12 + (b.source.startMonth ?? 1) - ((a.source.startYear ?? a.source.year) * 12 + (a.source.startMonth ?? 1)));
+    scopes.sort((a,b) => seasonStart(b.source) - seasonStart(a.source));
     tasks.push(...scopes.map(scope => ({ stateId, ...scope })));
   }
   const reports = [];
@@ -93,23 +107,54 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
     result.openingBalanceAvailable = result.dealerSummaryLayout !== "month" || !!monthSeason;
     if (result.dealerSummaryLayout === "month" && monthSeason) {
       const first = chosen[0];
-      const previous = monthSeason.months.filter(month=>first && (monthKey(month) ?? month.id) < (monthKey(first) ?? first.id));
-      result.openingDealerCredits = [];
-      if (previous.length) {
-        const opening = await getGroupReport(ctx,groupId,monthSeason.id,{
+      const target = first ? monthKey(first) ?? first.id : undefined;
+      // Each season's opening covers its own earlier months. A dealer uses the opening of every season that
+      // holds its plan; a dealer without a plan in any of them uses the newest season only, so overlapping
+      // earlier months are never subtracted twice for an unplanned dealer.
+      const sources = [...new Map(tasks.filter(task => !task.noTargets).map(task => [task.source.id, task.source])).values()];
+      const plannedIn = new Map<string, Set<string>>();
+      reports.forEach((report, index) => {
+        for (const row of report.dealerProducts ?? []) {
+          if (!row.seasonAmount && !row.plannedAllMonthsAmount && !row.planAmount) continue;
+          const seasons = plannedIn.get(row.dealerId) ?? new Set<string>();
+          seasons.add(tasks[index].source.id);
+          plannedIn.set(row.dealerId, seasons);
+        }
+      });
+      const applies = (dealerId: string, sourceId: string) => {
+        const planned = plannedIn.get(dealerId);
+        return planned?.size ? planned.has(sourceId) : sourceId === sources[0]?.id;
+      };
+      const existing = new Map((result.dealerProducts ?? []).map(row=>[`${row.dealerId}:${row.productId}`,row]));
+      const opened = new Set<string>();
+      const credits = new Map<string, DealerCreditRecord>();
+      for (const source of sources) {
+        const previous = source.months.filter(month=>target && (monthKey(month) ?? month.id) < target);
+        if (!previous.length) continue;
+        const opening = await getGroupReport(ctx,groupId,source.id,{
           ...filter, dealerSummary:false,financialYear:undefined,calendarFrom:undefined,calendarTo:undefined,
           view:"range",fromMonthId:previous[0].id,toMonthId:previous[previous.length-1].id,monthIds:[],groupBy:"dealer",
         });
-        const existing = new Map((result.dealerProducts ?? []).map(row=>[`${row.dealerId}:${row.productId}`,row]));
         for (const row of opening.dealerProducts ?? []) {
+          if (!applies(row.dealerId, source.id)) continue;
           const key = `${row.dealerId}:${row.productId}`;
           let current = existing.get(key);
           if (!current) { current = {...row,planAmount:0,planNbv:0,actualQty:0,actualAmount:0,actualNbv:0,nbvPending:false};existing.set(key,current); }
-          current.openingActualAmount=row.actualAmount;current.openingActualNbv=row.actualNbv;current.openingNbvPending=row.nbvPending;
+          if (!opened.has(key)) { current.openingActualAmount=0;current.openingActualNbv=0;current.openingNbvPending=false;opened.add(key); }
+          current.openingActualAmount=(current.openingActualAmount ?? 0)+row.actualAmount;
+          current.openingActualNbv=(current.openingActualNbv ?? 0)+row.actualNbv;
+          current.openingNbvPending=!!current.openingNbvPending || !!row.nbvPending;
         }
-        result.dealerProducts=[...existing.values()];
-        result.openingDealerCredits=opening.dealerCredits ?? [];
+        for (const record of opening.dealerCredits ?? []) {
+          if (!applies(record.dealerId, source.id)) continue;
+          const saved = credits.get(record.dealerId);
+          if (!saved) { credits.set(record.dealerId, structuredClone(record)); continue; }
+          saved.notes = [...new Map([...saved.notes, ...record.notes].map(note => [note.guid.toLowerCase(), note])).values()];
+          saved.unavailable ||= record.unavailable;
+        }
       }
+      result.dealerProducts=[...existing.values()];
+      result.openingDealerCredits=[...credits.values()];
     }
   }
   // Only the chosen dealer needs the full monthly-style product matrix.

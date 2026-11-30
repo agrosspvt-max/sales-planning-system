@@ -52,22 +52,29 @@ function BillDetails({ bill }: { bill: DealerSalesBill }) {
             ))}
             {!bill.items.length && <tr><td colSpan={4} className="p-3 text-muted-foreground">No Products</td></tr>}
           </tbody>
+          <tfoot aria-label="Bill tax breakdown" className="border-t-2 border-teal-300 bg-teal-100/60 text-sky-900 dark:border-teal-800 dark:bg-teal-950/60 dark:text-sky-100">
+            <tr className="font-semibold">
+              <th scope="row" colSpan={3} className="px-3 py-2 text-right">Total W/O GST</th>
+              <td className={cn("whitespace-nowrap px-3 py-2 text-right tabular-nums", negative(bill.amounts?.withoutGst) && "text-destructive")}>{money(bill.amounts?.withoutGst)}</td>
+            </tr>
+            {bill.amounts?.taxes.map((tax, index) => <tr key={index} className="text-sky-700 dark:text-sky-300">
+              <th scope="row" colSpan={3} className="px-3 py-2 text-right font-medium">{tax.name}</th>
+              <td className={cn("whitespace-nowrap px-3 py-2 text-right tabular-nums", negative(tax.amount) && "text-destructive")}>{money(tax.amount)}</td>
+            </tr>)}
+            <tr className="border-t border-teal-300 bg-teal-200/50 font-bold dark:border-teal-800 dark:bg-teal-900/40">
+              <th scope="row" colSpan={3} className="px-3 py-3 text-right">Total With GST</th>
+              <td className={cn("whitespace-nowrap px-3 py-3 text-right tabular-nums", negative(bill.amounts?.withGst) && "text-destructive")}>{money(bill.amounts?.withGst)}</td>
+            </tr>
+          </tfoot>
         </table>
       </div>
-      <dl className="ml-auto max-w-md space-y-2 rounded border p-3 text-sm" aria-label="Bill tax breakdown">
-        <div className="flex justify-between gap-4"><dt>Amount W/O GST</dt><dd className={cn("whitespace-nowrap tabular-nums", negative(bill.amounts?.withoutGst) && "text-destructive")}>{money(bill.amounts?.withoutGst)}</dd></div>
-        {bill.amounts?.taxes.map((tax, index) => <div key={index} className="flex justify-between gap-4"><dt>{tax.name}</dt><dd className={cn("whitespace-nowrap tabular-nums", negative(tax.amount) && "text-destructive")}>{money(tax.amount)}</dd></div>)}
-        <div className="flex justify-between gap-4 border-t pt-2 font-semibold"><dt>Amount With GST</dt><dd className={cn("whitespace-nowrap tabular-nums", negative(bill.amounts?.withGst) && "text-destructive")}>{money(bill.amounts?.withGst)}</dd></div>
-      </dl>
     </div>
   );
 }
 
-function BillRow({ bill }: { bill: DealerSalesBill }) {
-  const [expanded, setExpanded] = useState(false);
+function BillRow({ bill, expanded, toggle }: { bill: DealerSalesBill; expanded: boolean; toggle: () => void }) {
   const detailsId = useId();
   const reference = bill.number || "Voucher without number";
-  const toggle = () => setExpanded(value => !value);
   return (
     <Fragment>
       <TableRow onClick={toggle} className={cn("cursor-pointer focus-within:bg-muted/50", expanded && "bg-muted/30")} data-bill-id={bill.id}>
@@ -101,6 +108,7 @@ export function DealerBillList({ bills, productIds, categoryFiltered }: {
   categoryFiltered: boolean;
 }) {
   const { rootRef, activeId } = useBillProductHeading();
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const visible = bills.map(bill => ({
     ...bill,
     items: categoryFiltered ? bill.items.filter(item => item.productId && productIds.includes(item.productId)) : bill.items,
@@ -134,8 +142,8 @@ export function DealerBillList({ bills, productIds, categoryFiltered }: {
             </TableHead>
           </TableRow>}
         </TableHeader>
-        <TableBody>{visible.map(bill => <BillRow key={bill.id} bill={bill} />)}</TableBody>
-        <tfoot className="sticky bottom-0 z-20 bg-background">
+        <TableBody>{visible.map(bill => <BillRow key={bill.id} bill={bill} expanded={expandedId === bill.id} toggle={() => setExpandedId(current => current === bill.id ? null : bill.id)} />)}</TableBody>
+        <tfoot aria-label="All bills total" className="sticky bottom-0 z-20 bg-background">
           <TableRow className="border-t-2 bg-primary/10 font-bold hover:bg-primary/10">
             <TableCell colSpan={3} className="py-3 pl-4">Total</TableCell>
             <TableCell className={cn("whitespace-nowrap py-3 text-right tabular-nums", negative(totals.withoutGst) && "text-destructive")} aria-label="Total Amount W/O GST">{money(totals.withoutGst)}</TableCell>

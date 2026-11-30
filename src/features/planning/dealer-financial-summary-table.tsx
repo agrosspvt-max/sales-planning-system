@@ -6,6 +6,7 @@ import { DealerTableBody } from "@/features/dealers/dealer-table-ui";
 import { Table, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { dealerFinancialTotals, getDealerSummaryColumns, type DealerSummaryLayout } from "./group-plan-export";
 import { cn, formatCurrency, formatPercent } from "@/lib/utils";
+import { useLabelResolver } from "@/features/labels/label-ui";
 
 export interface DealerFinancialRow {
   dealerId: string;
@@ -41,15 +42,16 @@ export function DealerFinancialSummaryTable({
 }) {
   const totals = dealerFinancialTotals(rows);
   const columns = getDealerSummaryColumns(layout);
+  const t = useLabelResolver();
 
   return (
     <div className={cn("rounded-lg border bg-background", externalScroll && "w-max min-w-full")}>
       <Table stickyFirstColumn stickyHeader={externalScroll} externalScroll={externalScroll}>
         <TableHeader>
           <TableRow>
-            <TableHead>Dealer</TableHead>
+            <TableHead>{t("territory.summary.dealer")}</TableHead>
             {columns.map((column) => (
-              <TableHead key={column.key} className="text-right">{column.label}</TableHead>
+              <TableHead key={column.key} className="text-right">{t(column.labelKey)}</TableHead>
             ))}
           </TableRow>
         </TableHeader>
@@ -86,7 +88,7 @@ export function DealerFinancialSummaryTable({
         </DealerTableBody>
         <tfoot>
           <TableRow className="bg-muted/40 font-semibold">
-            <TableCell>Total</TableCell>
+            <TableCell>{t("territory.row.total")}</TableCell>
             {columns.map((column) => (
               <TableCell key={column.key} className="text-right tabular-nums">
                 {column.available?.(totals) === false ? totals.nbvPending && (column.key === "actualNbv" || column.key === "nbvAchievement") ? "Pending" : "—" : column.format === "percent" ? formatPercent(column.value(totals)) : formatCurrency(column.value(totals))}

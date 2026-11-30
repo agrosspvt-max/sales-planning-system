@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
+import { useLabelResolver } from "@/features/labels/label-ui";
 import { DealerBillList } from "./dealer-bill-list";
 import { DealerProductSalesTable } from "./dealer-product-sales-table";
 import type { DealerSalesBills } from "./dealer-sales-bills";
@@ -35,6 +36,7 @@ export function DealerSalesDrawer({
   categoryFiltered: boolean;
 }) {
   const [mode, setMode] = useState<"bill" | "product">("product");
+  const t = useLabelResolver();
   const params = new URLSearchParams(queryParams);
   params.set("dealerId", dealer.dealerId);
   const unplanned = params.get("unplanned") === "true";
@@ -78,8 +80,8 @@ export function DealerSalesDrawer({
         <div role="tablist" aria-label="Dealer sales view" className="flex gap-1 border-b px-4">
           {(
             [
-              { key: "product", label: "Product wise" },
-              { key: "bill", label: "Bill wise" },
+              { key: "product", label: t("territory.drawer.productWise") },
+              { key: "bill", label: t("territory.drawer.billWise") },
             ] as const
           ).map((tab) => (
             <button

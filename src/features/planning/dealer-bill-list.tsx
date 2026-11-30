@@ -3,6 +3,7 @@
 import { Fragment, useId, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useLabelResolver } from "@/features/labels/label-ui";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { DealerSalesBill } from "./dealer-sales-bills";
 import { isExcludedSalesProduct } from "@/features/tally/sales-reporting-products";
@@ -24,6 +25,7 @@ const unmatched = (item: DealerSalesBill["items"][number]) =>
   !item.productId && !item.excludedFromTotals && !isExcludedSalesProduct(item.productName);
 
 function BillDetails({ bill }: { bill: DealerSalesBill }) {
+  const t = useLabelResolver();
   const reference = bill.number || bill.guid;
   return (
     <div className="space-y-4 px-4 py-4 sm:px-8">
@@ -32,10 +34,10 @@ function BillDetails({ bill }: { bill: DealerSalesBill }) {
         <table className="w-full table-fixed text-xs" aria-label={`Products in bill ${reference}`} data-bill-products={bill.id}>
           <colgroup><col /><col className="w-24" /><col className="w-24" /><col className="w-40" /></colgroup>
           <thead className="bg-teal-100 text-left text-teal-950 dark:bg-teal-950 dark:text-teal-100"><tr className="h-10">
-            <th scope="col" className="p-3">Product</th>
-            <th scope="col" className="p-3 text-right">Qty</th>
-            <th scope="col" className="p-3">Unit</th>
-            <th scope="col" className="p-3 text-right">Item amount</th>
+            <th scope="col" className="p-3">{t("territory.drawer.product")}</th>
+            <th scope="col" className="p-3 text-right">{t("territory.drawer.qty")}</th>
+            <th scope="col" className="p-3">{t("territory.drawer.unit")}</th>
+            <th scope="col" className="p-3 text-right">{t("territory.drawer.itemAmount")}</th>
           </tr></thead>
           <tbody>
             {bill.items.map(item => (
@@ -54,7 +56,7 @@ function BillDetails({ bill }: { bill: DealerSalesBill }) {
           </tbody>
           <tfoot aria-label="Bill tax breakdown" className="border-t-2 border-teal-300 bg-teal-100/60 text-sky-900 dark:border-teal-800 dark:bg-teal-950/60 dark:text-sky-100">
             <tr className="font-semibold">
-              <th scope="row" colSpan={3} className="px-3 py-2 text-right">Total W/O GST</th>
+              <th scope="row" colSpan={3} className="px-3 py-2 text-right">{t("territory.drawer.totalWithoutGst")}</th>
               <td className={cn("whitespace-nowrap px-3 py-2 text-right tabular-nums", negative(bill.amounts?.withoutGst) && "text-destructive")}>{money(bill.amounts?.withoutGst)}</td>
             </tr>
             {bill.amounts?.taxes.map((tax, index) => <tr key={index} className="text-sky-700 dark:text-sky-300">
@@ -62,7 +64,7 @@ function BillDetails({ bill }: { bill: DealerSalesBill }) {
               <td className={cn("whitespace-nowrap px-3 py-2 text-right tabular-nums", negative(tax.amount) && "text-destructive")}>{money(tax.amount)}</td>
             </tr>)}
             <tr className="border-t border-teal-300 bg-teal-200/50 font-bold dark:border-teal-800 dark:bg-teal-900/40">
-              <th scope="row" colSpan={3} className="px-3 py-3 text-right">Total With GST</th>
+              <th scope="row" colSpan={3} className="px-3 py-3 text-right">{t("territory.drawer.totalWithGst")}</th>
               <td className={cn("whitespace-nowrap px-3 py-3 text-right tabular-nums", negative(bill.amounts?.withGst) && "text-destructive")}>{money(bill.amounts?.withGst)}</td>
             </tr>
           </tfoot>
@@ -109,6 +111,7 @@ export function DealerBillList({ bills, productIds, categoryFiltered }: {
 }) {
   const { rootRef, activeId } = useBillProductHeading();
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const t = useLabelResolver();
   const visible = bills.map(bill => ({
     ...bill,
     items: categoryFiltered ? bill.items.filter(item => item.productId && productIds.includes(item.productId)) : bill.items,
@@ -128,16 +131,16 @@ export function DealerBillList({ bills, productIds, categoryFiltered }: {
       <Table externalScroll className="min-w-[48rem] table-fixed" aria-label="Dealer bills">
         <colgroup><col className="w-[22%]" /><col className="w-[30%]" /><col className="w-[16%]" /><col className="w-[16%]" /><col className="w-[16%]" /></colgroup>
         <TableHeader data-bill-list-heading className="sticky top-0 z-10 bg-background"><TableRow className={activeId ? "sr-only" : "bg-muted/40"}>
-          <TableHead scope="col" className="pl-4">Date</TableHead>
-          <TableHead scope="col">Type of Voucher (Ledger Name)</TableHead>
-          <TableHead scope="col">Reference No.</TableHead>
-          <TableHead scope="col" className="text-right">Amount W/O GST</TableHead>
-          <TableHead scope="col" className="pr-6 text-right">Amount With GST</TableHead>
+          <TableHead scope="col" className="pl-4">{t("territory.drawer.date")}</TableHead>
+          <TableHead scope="col">{t("territory.drawer.voucherLedger")}</TableHead>
+          <TableHead scope="col">{t("territory.drawer.referenceNo")}</TableHead>
+          <TableHead scope="col" className="text-right">{t("territory.drawer.amountWithoutGst")}</TableHead>
+          <TableHead scope="col" className="pr-6 text-right">{t("territory.drawer.amountWithGst")}</TableHead>
         </TableRow>
           {activeId && <TableRow aria-hidden="true" className="hover:bg-background">
             <TableHead colSpan={5} className="p-0 normal-case tracking-normal">
               <div className="mx-4 grid h-10 grid-cols-[minmax(0,1fr)_6rem_6rem_10rem] items-center border-x border-teal-200 bg-teal-100 text-xs font-semibold text-teal-950 sm:mx-8 dark:border-teal-900 dark:bg-teal-950 dark:text-teal-100" data-pinned-product-heading>
-                <span className="px-3 text-left">Product</span><span className="px-3 text-right">Qty</span><span className="px-3 text-left">Unit</span><span className="px-3 text-right">Item amount</span>
+                <span className="px-3 text-left">{t("territory.drawer.product")}</span><span className="px-3 text-right">{t("territory.drawer.qty")}</span><span className="px-3 text-left">{t("territory.drawer.unit")}</span><span className="px-3 text-right">{t("territory.drawer.itemAmount")}</span>
               </div>
             </TableHead>
           </TableRow>}
@@ -145,7 +148,7 @@ export function DealerBillList({ bills, productIds, categoryFiltered }: {
         <TableBody>{visible.map(bill => <BillRow key={bill.id} bill={bill} expanded={expandedId === bill.id} toggle={() => setExpandedId(current => current === bill.id ? null : bill.id)} />)}</TableBody>
         <tfoot aria-label="All bills total" className="sticky bottom-0 z-20 bg-background">
           <TableRow className="border-t-2 bg-primary/10 font-bold hover:bg-primary/10">
-            <TableCell colSpan={3} className="py-3 pl-4">Total</TableCell>
+            <TableCell colSpan={3} className="py-3 pl-4">{t("territory.row.total")}</TableCell>
             <TableCell className={cn("whitespace-nowrap py-3 text-right tabular-nums", negative(totals.withoutGst) && "text-destructive")} aria-label="Total Amount W/O GST">{money(totals.withoutGst)}</TableCell>
             <TableCell className={cn("whitespace-nowrap py-3 pr-6 text-right tabular-nums", negative(totals.withGst) && "text-destructive")} aria-label="Total Amount With GST">{money(totals.withGst)}</TableCell>
           </TableRow>

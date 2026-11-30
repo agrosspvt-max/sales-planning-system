@@ -62,7 +62,7 @@
     "test:tally:recovery-diagnostic": "node --import tsx src/features/tally/recovery-diagnostic.test.tsx",
     "test:tally:sales-ui": "node --import tsx src/features/tally/sales-refresh.test.tsx && node --import tsx src/features/tally/sales-zero-policy.test.ts",
     "test:tally:sales-products": "node --import tsx src/lib/product-resolver.test.ts",
-    "test:territory:credits": "node --import tsx src/features/planning/dealer-credit-adjustments.test.tsx && node --import tsx src/features/planning/dealer-sales-breakdown.test.tsx && node --import tsx src/features/planning/group-report.test.ts && node --import tsx src/features/planning/dealer-summary.test.tsx",
+    "test:territory:credits": "node --import tsx src/features/planning/dealer-credit-adjustments.test.tsx && node --import tsx src/features/planning/dealer-sales-breakdown.test.tsx && node --import tsx src/features/planning/group-report.test.ts && node --import tsx src/features/planning/dealer-summary.test.tsx && node --import tsx src/features/planning/territory-labels.test.tsx",
     "test:product:credits": "node --import tsx src/features/planning/product-credit-summary.test.tsx && node --import tsx src/features/planning/product-plan-views.test.tsx"
   },
   "prisma": {

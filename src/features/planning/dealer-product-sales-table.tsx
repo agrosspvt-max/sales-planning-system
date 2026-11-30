@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useLabelResolver } from "@/features/labels/label-ui";
 import {
   Table,
   TableBody,
@@ -60,6 +61,7 @@ export function DealerProductSalesTable({
   categoryFiltered: boolean;
 }) {
   const [totalsExpanded, setTotalsExpanded] = useState(false);
+  const t = useLabelResolver();
   const salesBeforeCredits = dealer.salesBeforeCredits ?? dealer.actualAmount;
   const nbvBeforeCredits = dealer.nbvBeforeCredits ?? dealer.actualNbv;
   const splits = new Map((data?.productBreakdown ?? []).map((row) => [row.productId, row]));
@@ -200,12 +202,12 @@ export function DealerProductSalesTable({
         <colgroup><col className="w-28" /><col span={5} /></colgroup>
         <TableHeader>
           <TableRow>
-            <TableHead>Product</TableHead>
-            <TableHead className="text-right">Sales</TableHead>
-            <TableHead className="text-right">Returns</TableHead>
-            <TableHead className="text-right">Credit notes</TableHead>
-            <TableHead className="text-right" title="Sales after returns and product-linked credits, before additional credit notes">Adjusted Sales</TableHead>
-            <TableHead className="text-right">NBV Sales</TableHead>
+            <TableHead>{t("territory.drawer.product")}</TableHead>
+            <TableHead className="text-right">{t("territory.drawer.sales")}</TableHead>
+            <TableHead className="text-right">{t("territory.drawer.returns")}</TableHead>
+            <TableHead className="text-right">{t("territory.drawer.creditNotes")}</TableHead>
+            <TableHead className="text-right" title="Sales after returns and product-linked credits, before additional credit notes">{t("territory.drawer.adjustedSales")}</TableHead>
+            <TableHead className="text-right">{t("territory.drawer.nbvSales")}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -239,7 +241,7 @@ export function DealerProductSalesTable({
               <button type="button" aria-label={totalsExpanded ? "Hide original totals" : "Show original totals"}
                 aria-expanded={totalsExpanded} onClick={() => setTotalsExpanded(!totalsExpanded)}
                 className="inline-flex items-center gap-1.5 rounded-sm p-0.5">
-                <ChevronDown aria-hidden="true" className={cn("h-3 w-3 transition-transform", totalsExpanded && "rotate-180")} /> Total
+                <ChevronDown aria-hidden="true" className={cn("h-3 w-3 transition-transform", totalsExpanded && "rotate-180")} /> {t("territory.row.total")}
               </button>
             </TableCell>
             {measures.map((key) => (

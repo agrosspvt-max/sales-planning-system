@@ -3,6 +3,7 @@ import { useState } from "react";
 import { ChevronRight, MinusCircle } from "lucide-react";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { useLabelResolver } from "@/features/labels/label-ui";
 import type { DealerCreditAdjustment } from "./dealer-credit-adjustments";
 const money = (value: number | null) =>
   value === null
@@ -18,6 +19,7 @@ export function DealerCreditRows({ adjustment, productTotals }: {
   productTotals?: { sales: number | null; returns: number | null; creditNotes: number | null };
 }) {
   const [open, setOpen] = useState(false);
+  const t = useLabelResolver();
   const cell = (value: number | null) =>
     cn(
       "whitespace-nowrap text-right tabular-nums",
@@ -34,7 +36,7 @@ export function DealerCreditRows({ adjustment, productTotals }: {
             onClick={() => setOpen(!open)}
             className="inline-flex items-center gap-1.5 rounded-sm text-left focus-visible:outline focus-visible:outline-2"
           >
-            <MinusCircle aria-hidden="true" className="h-4 w-4" /> Credit Notes (
+            <MinusCircle aria-hidden="true" className="h-4 w-4" /> {t("territory.row.creditNotes")} (
             {adjustment.notes.length})
             <ChevronRight aria-hidden="true" className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-90")} />
           </button>
@@ -90,7 +92,7 @@ export function DealerCreditRows({ adjustment, productTotals }: {
         </TableRow>
       )}
       <TableRow data-financial-adjustment="net-sales" className="border-t-2 bg-primary/10 font-bold hover:bg-primary/10">
-        <TableCell className="whitespace-nowrap py-3">Net Sales</TableCell>
+        <TableCell className="whitespace-nowrap py-3">{t("territory.row.netSales")}</TableCell>
         {(["sales", "returns", "creditNotes"] as const).map((key) => (
           <TableCell key={key} className={cn(cell(productTotals?.[key] ?? null), "py-3")}
             aria-label={`Net Sales ${key === "creditNotes" ? "Credit Notes" : key === "returns" ? "Returns" : "Sales"} Total`}>

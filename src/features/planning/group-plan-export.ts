@@ -5,11 +5,14 @@ import type { GroupProductRow } from "./group-plan.server";
 import type { ProductCreditSummary } from "./product-credit-summary";
 import { proportionalCreditTotals, type DealerCreditAdjustment } from "./dealer-credit-adjustments";
 import { sumSalesMeasures } from "./dealer-sales-breakdown";
+import type { LabelKey } from "@/features/labels/labels";
 
 type Format = "quantity" | "currency" | "percent";
 interface PlanColumn<Row> {
   key: string;
   label: string;
+  /** Editable name in Labels (Territory Plan module); `label` is its default wording. */
+  labelKey: LabelKey;
   format: Format;
   value: (row: Row) => number;
 }
@@ -28,22 +31,22 @@ interface ProductColumn extends PlanColumn<ProductFigures> {
 }
 
 const productPlanColumns: ProductColumn[] = [
-  { key: "seasonQty", label: "Season Qty", title: "Total seasonal quantity planned", format: "quantity", value: (r) => r.seasonQty, sectionStart: true },
-  { key: "seasonAmount", label: "Season Amt", title: "Amount for Season Qty", format: "currency", value: (r) => r.seasonAmount, optionalAmount: true },
-  { key: "plannedAllMonths", label: "Planned (All Mo.)", title: "Quantity distributed into monthly plans across all months", format: "quantity", value: (r) => r.plannedAllMonths },
-  { key: "plannedAllMonthsAmount", label: "Planned Amt", title: "Amount for Planned (All Months)", format: "currency", value: (r) => r.plannedAllMonthsAmount, optionalAmount: true },
-  { key: "remaining", label: "Remaining", title: "Planned (All Months) − Season Qty", format: "quantity", value: (r) => r.remaining, comparison: true },
-  { key: "remainingAmount", label: "Remaining Amt", title: "Planned Amount − Season Amount", format: "currency", value: (r) => r.remainingAmount, optionalAmount: true, comparison: true },
-  { key: "seasonSales", label: "Season Sales", title: "Actual sales quantity for the complete season", format: "quantity", value: (r) => r.seasonSales },
-  { key: "seasonSalesAmount", label: "Sales Amt", title: "Amount for Season Sales", format: "currency", value: (r) => r.seasonSalesAmount, optionalAmount: true },
-  { key: "pendingSales", label: "Pending", title: "Season Sales − Season Qty", format: "quantity", value: (r) => r.pendingSales, comparison: true },
-  { key: "pendingAmount", label: "Pending Amt", title: "Sales Amount − Season Amount", format: "currency", value: (r) => r.pendingAmount, optionalAmount: true, comparison: true },
-  { key: "periodPlan", label: "Period Plan", title: "Plan for the selected period", format: "quantity", value: (r) => r.total.qty, sectionStart: true },
-  { key: "periodSold", label: "Period Sold", title: "Sold in the selected period", format: "quantity", value: (r) => r.actual.qty },
-  { key: "planAmount", label: "Plan Amt", title: "Planned Amount for the selected period", format: "currency", value: (r) => r.total.amount, sectionStart: true },
-  { key: "planNbv", label: "Plan NBV", title: "Planned NBV for the selected period", format: "currency", value: (r) => r.total.nbv },
-  { key: "actualAmount", label: "Act. Amt", title: "Actual Amount for the selected period", format: "currency", value: (r) => r.actual.amount, muted: true },
-  { key: "actualNbv", label: "Act. NBV", title: "Actual NBV for the selected period", format: "currency", value: (r) => r.actual.nbv, muted: true },
+  { key: "seasonQty", labelKey: "territory.col.seasonQty", label: "Season Qty", title: "Total seasonal quantity planned", format: "quantity", value: (r) => r.seasonQty, sectionStart: true },
+  { key: "seasonAmount", labelKey: "territory.col.seasonAmount", label: "Season Amt", title: "Amount for Season Qty", format: "currency", value: (r) => r.seasonAmount, optionalAmount: true },
+  { key: "plannedAllMonths", labelKey: "territory.col.plannedAllMonths", label: "Planned (All Mo.)", title: "Quantity distributed into monthly plans across all months", format: "quantity", value: (r) => r.plannedAllMonths },
+  { key: "plannedAllMonthsAmount", labelKey: "territory.col.plannedAllMonthsAmount", label: "Planned Amt", title: "Amount for Planned (All Months)", format: "currency", value: (r) => r.plannedAllMonthsAmount, optionalAmount: true },
+  { key: "remaining", labelKey: "territory.col.remaining", label: "Remaining", title: "Planned (All Months) − Season Qty", format: "quantity", value: (r) => r.remaining, comparison: true },
+  { key: "remainingAmount", labelKey: "territory.col.remainingAmount", label: "Remaining Amt", title: "Planned Amount − Season Amount", format: "currency", value: (r) => r.remainingAmount, optionalAmount: true, comparison: true },
+  { key: "seasonSales", labelKey: "territory.col.seasonSales", label: "Season Sales", title: "Actual sales quantity for the complete season", format: "quantity", value: (r) => r.seasonSales },
+  { key: "seasonSalesAmount", labelKey: "territory.col.seasonSalesAmount", label: "Sales Amt", title: "Amount for Season Sales", format: "currency", value: (r) => r.seasonSalesAmount, optionalAmount: true },
+  { key: "pendingSales", labelKey: "territory.col.pendingSales", label: "Pending", title: "Season Sales − Season Qty", format: "quantity", value: (r) => r.pendingSales, comparison: true },
+  { key: "pendingAmount", labelKey: "territory.col.pendingAmount", label: "Pending Amt", title: "Sales Amount − Season Amount", format: "currency", value: (r) => r.pendingAmount, optionalAmount: true, comparison: true },
+  { key: "periodPlan", labelKey: "territory.col.periodPlan", label: "Period Plan", title: "Plan for the selected period", format: "quantity", value: (r) => r.total.qty, sectionStart: true },
+  { key: "periodSold", labelKey: "territory.col.periodSold", label: "Period Sold", title: "Sold in the selected period", format: "quantity", value: (r) => r.actual.qty },
+  { key: "planAmount", labelKey: "territory.col.planAmount", label: "Plan Amt", title: "Planned Amount for the selected period", format: "currency", value: (r) => r.total.amount, sectionStart: true },
+  { key: "planNbv", labelKey: "territory.col.planNbv", label: "Plan NBV", title: "Planned NBV for the selected period", format: "currency", value: (r) => r.total.nbv },
+  { key: "actualAmount", labelKey: "territory.col.actualAmount", label: "Act. Amt", title: "Actual Amount for the selected period", format: "currency", value: (r) => r.actual.amount, muted: true },
+  { key: "actualNbv", labelKey: "territory.col.actualNbv", label: "Act. NBV", title: "Actual NBV for the selected period", format: "currency", value: (r) => r.actual.nbv, muted: true },
 ];
 
 export function getProductPlanColumns(showAmounts: boolean) {
@@ -63,12 +66,12 @@ export function productColumnTotals(rows: readonly ProductFigures[], columns: re
 type DealerFigures = Omit<DealerFinancialRow,"dealerId"|"name">;
 export type DealerSummaryLayout = "legacy" | "season" | "month" | "range";
 export const dealerPlanColumns: (PlanColumn<DealerFigures> & { available?: (row: DealerFigures) => boolean })[] = [
-  { key: "planAmount", label: "Monthly Plan", format: "currency", value: (r) => r.planAmount },
-  { key: "planNbv", label: "Planned NBV", format: "currency", value: (r) => r.planNbv },
-  { key: "actualAmount", label: "Actual Sales", format: "currency", value: (r) => r.actualAmount, available: (r) => r.actualSalesAvailable !== false },
-  { key: "actualNbv", label: "Actual NBV", format: "currency", value: (r) => r.actualNbv, available: (r) => r.actualNbvAvailable !== false },
-  { key: "salesAchievement", label: "Sales Achv %", format: "percent", value: (r) => achievement(r.actualAmount, r.planAmount), available: (r) => r.actualSalesAvailable !== false },
-  { key: "nbvAchievement", label: "NBV Achv %", format: "percent", value: (r) => achievement(r.actualNbv, r.planNbv), available: (r) => r.actualNbvAvailable !== false },
+  { key: "planAmount", labelKey: "territory.summary.monthlyPlan", label: "Monthly Plan", format: "currency", value: (r) => r.planAmount },
+  { key: "planNbv", labelKey: "territory.summary.plannedNbv", label: "Planned NBV", format: "currency", value: (r) => r.planNbv },
+  { key: "actualAmount", labelKey: "territory.summary.actualSales", label: "Actual Sales", format: "currency", value: (r) => r.actualAmount, available: (r) => r.actualSalesAvailable !== false },
+  { key: "actualNbv", labelKey: "territory.summary.actualNbv", label: "Actual NBV", format: "currency", value: (r) => r.actualNbv, available: (r) => r.actualNbvAvailable !== false },
+  { key: "salesAchievement", labelKey: "territory.summary.salesAchv", label: "Sales Achv %", format: "percent", value: (r) => achievement(r.actualAmount, r.planAmount), available: (r) => r.actualSalesAvailable !== false },
+  { key: "nbvAchievement", labelKey: "territory.summary.nbvAchv", label: "NBV Achv %", format: "percent", value: (r) => achievement(r.actualNbv, r.planNbv), available: (r) => r.actualNbvAvailable !== false },
 ];
 
 export function getDealerSummaryColumns(layout: DealerSummaryLayout = "legacy"): typeof dealerPlanColumns {
@@ -78,18 +81,18 @@ export function getDealerSummaryColumns(layout: DealerSummaryLayout = "legacy"):
     ...(layout === "season" && column.key === "nbvAchievement" ? {value:(r:DealerFigures)=>achievement(r.actualNbv,r.seasonPlanNbv??0)} : {}),
   }));
   if (layout === "season") return [
-    {key:"seasonPlanAmount",label:"Season Sales Plan",format:"currency",value:r=>r.seasonPlanAmount??0},
-    {key:"seasonPlanNbv",label:"Season Plan NBV",format:"currency",value:r=>r.seasonPlanNbv??0},
-    {key:"allMonthsPlanAmount",label:"All Months Plan",format:"currency",value:r=>r.allMonthsPlanAmount??0},
-    {key:"allMonthsPlanNbv",label:"All Months Plan NBV",format:"currency",value:r=>r.allMonthsPlanNbv??0},...common,
+    {key:"seasonPlanAmount",labelKey:"territory.summary.seasonSalesPlan",label:"Season Sales Plan",format:"currency",value:r=>r.seasonPlanAmount??0},
+    {key:"seasonPlanNbv",labelKey:"territory.summary.seasonPlanNbv",label:"Season Plan NBV",format:"currency",value:r=>r.seasonPlanNbv??0},
+    {key:"allMonthsPlanAmount",labelKey:"territory.summary.allMonthsPlan",label:"All Months Plan",format:"currency",value:r=>r.allMonthsPlanAmount??0},
+    {key:"allMonthsPlanNbv",labelKey:"territory.summary.allMonthsPlanNbv",label:"All Months Plan NBV",format:"currency",value:r=>r.allMonthsPlanNbv??0},...common,
   ];
   const plans: typeof dealerPlanColumns = [
-    {key:"planAmount",label:layout === "month" ? "This Month Plan" : "Sales Plan",format:"currency",value:r=>r.planAmount},
-    {key:"planNbv",label:layout === "month" ? "This Month Plan NBV" : "NBV Plan",format:"currency",value:r=>r.planNbv},
+    {key:"planAmount",labelKey:layout === "month" ? "territory.summary.thisMonthPlan" : "territory.summary.salesPlan",label:layout === "month" ? "This Month Plan" : "Sales Plan",format:"currency",value:r=>r.planAmount},
+    {key:"planNbv",labelKey:layout === "month" ? "territory.summary.thisMonthPlanNbv" : "territory.summary.nbvPlan",label:layout === "month" ? "This Month Plan NBV" : "NBV Plan",format:"currency",value:r=>r.planNbv},
   ];
   return layout === "month" ? [
-    {key:"seasonSalesPending",label:"Season Sales Pending",format:"currency",value:r=>(r.seasonPlanAmount??0)-(r.openingBalance?.actualAmount??0),available:r=>r.openingSalesAvailable!==false&&r.openingBalance?.actualSalesAvailable!==false},
-    {key:"seasonNbvPending",label:"Season NBV Pending",format:"currency",value:r=>(r.seasonPlanNbv??0)-(r.openingBalance?.actualNbv??0),available:r=>r.openingNbvAvailable!==false&&r.openingBalance?.actualNbvAvailable!==false},
+    {key:"seasonSalesPending",labelKey:"territory.summary.seasonSalesPending",label:"Season Sales Pending",format:"currency",value:r=>(r.seasonPlanAmount??0)-(r.openingBalance?.actualAmount??0),available:r=>r.openingSalesAvailable!==false&&r.openingBalance?.actualSalesAvailable!==false},
+    {key:"seasonNbvPending",labelKey:"territory.summary.seasonNbvPending",label:"Season NBV Pending",format:"currency",value:r=>(r.seasonPlanNbv??0)-(r.openingBalance?.actualNbv??0),available:r=>r.openingNbvAvailable!==false&&r.openingBalance?.actualNbvAvailable!==false},
     ...plans,...common,
   ] : [...plans,...common];
 }
@@ -156,7 +159,7 @@ interface ExportContext {
   category: string;
 }
 
-type PlanExport = ExportContext & (
+type PlanExport = ExportContext & { /** Current Labels wording; defaults are used when omitted. */ label?: (key: LabelKey) => string } & (
   | { view: "dealer"; rows: DealerFinancialRow[]; layout?: DealerSummaryLayout }
   | { view: "product"; rows: (ProductFigures & { productName: string })[]; showAmounts: boolean; baseline: string; creditSummary?: ProductCreditSummary;
       /** Product Plan View Type: first-column heading and the sheet's "View" line (Product View when omitted). */
@@ -164,29 +167,31 @@ type PlanExport = ExportContext & (
 );
 
 export function buildGroupPlanWorkbook(xlsx: typeof XLSX, options: PlanExport) {
-  const title = options.view === "dealer" ? "Territory Plan" : "Product Plan";
-  const firstColumn = options.view === "dealer" ? "Dealer" : options.rowLabel ?? "Product";
+  const name = (key: LabelKey, fallback: string) => options.label?.(key) ?? fallback;
+  const title = options.view === "dealer" ? "Territory Plan" : name("territory.tab.productPlan", "Product Plan");
+  const firstColumn = options.view === "dealer" ? name("territory.summary.dealer", "Dealer") : options.rowLabel ?? name("territory.col.product", "Product");
   const context = [
     [`${options.group} — ${title}`],
-    ["Season", options.season],
-    ["Period", options.period],
-    ["Team Member", options.officer],
-    ["Included Plans", options.plans],
-    ["Category", options.category],
+    [name("territory.export.season", "Season"), options.season],
+    [name("territory.export.period", "Period"), options.period],
+    [name("territory.export.teamMember", "Team Member"), options.officer],
+    [name("territory.filter.includedPlans", "Included Plans"), options.plans],
+    [name("territory.filter.category", "Category"), options.category],
   ];
   if (options.view === "product") {
-    context.push(["Season Baseline", options.baseline]);
-    if (options.viewLabel) context.push(["View", options.viewLabel]);
+    context.push([name("territory.section.seasonBaseline", "Season Baseline"), options.baseline]);
+    if (options.viewLabel) context.push([name("territory.export.view", "View"), options.viewLabel]);
   }
 
   function writeWorkbook(
-    columns: readonly { label: string; format: Format }[],
+    sourceColumns: readonly { label: string; labelKey: LabelKey; format: Format }[],
     rows: (string | number)[][],
     totals: (number | string)[],
     financialRows: { label: string; values: (number | string)[] }[] = [],
   ) {
+    const columns = sourceColumns.map((column) => ({ ...column, label: name(column.labelKey, column.label) }));
     const headerIndex = context.length + 1;
-    const cells = [...context, [], [firstColumn, ...columns.map((column) => column.label)], ...rows, ["Total", ...totals], ...financialRows.map((row) => [row.label, ...row.values])];
+    const cells = [...context, [], [firstColumn, ...columns.map((column) => column.label)], ...rows, [name("territory.row.total", "Total"), ...totals], ...financialRows.map((row) => [row.label, ...row.values])];
     const sheet = xlsx.utils.aoa_to_sheet(cells);
     for (let rowIndex = headerIndex + 1; rowIndex < cells.length; rowIndex++) {
       columns.forEach((column, index) => {
@@ -223,9 +228,9 @@ export function buildGroupPlanWorkbook(xlsx: typeof XLSX, options: PlanExport) {
   const totals = numericTotals.map((value, index) => reviewRows.some(row => productColumnReview(row, columns[index].key)) ? columns[index].key === "actualNbv" ? "Pending" : "Mixed units" : value);
   const summary = options.creditSummary;
   const financialRows = summary ? [
-    { label: "Credit Notes", sales: summary.applied ? summary.creditAmount : null, nbv: summary.applied ? summary.nbvAdjustment : null },
-    { label: "Net Sales", sales: summary.netSales, nbv: summary.netNbv },
-  ].map((row) => ({ label: row.label, values: columns.map((column, index) => column.key === "actualAmount" ? row.sales ?? "—" : column.key === "actualNbv" ? row.nbv ?? (summary.nbvPending ? "Pending" : "—") : row.label === "Net Sales" ? totals[index] : "") })) : [];
+    { id: "credits", label: name("territory.row.creditNotes", "Credit Notes"), sales: summary.applied ? summary.creditAmount : null, nbv: summary.applied ? summary.nbvAdjustment : null },
+    { id: "net", label: name("territory.row.netSales", "Net Sales"), sales: summary.netSales, nbv: summary.netNbv },
+  ].map((row) => ({ label: row.label, values: columns.map((column, index) => column.key === "actualAmount" ? row.sales ?? "—" : column.key === "actualNbv" ? row.nbv ?? (summary.nbvPending ? "Pending" : "—") : row.id === "net" ? totals[index] : "") })) : [];
   return writeWorkbook(columns,
     options.rows.map((row) => [row.productName, ...columns.map((column) => productColumnReview(row, column.key) ?? column.value(row))]),
     totals, financialRows);

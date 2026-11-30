@@ -13,6 +13,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { useLabelResolver } from "@/features/labels/label-ui";
 import type { ReportSeason } from "./group-report-period";
 import {
   MONTH_LABELS,
@@ -31,6 +32,7 @@ export function ReportPeriodPicker({
   seasons: ReportSeason[];
   onChange: (period: ReportPeriod) => void;
 }) {
+  const t = useLabelResolver();
   const [open, setOpen] = useState(false),
     [kind, setKind] = useState<ReportPeriod["kind"]>(value.kind);
   const [year, setYear] = useState(new Date().getFullYear()),
@@ -169,12 +171,12 @@ export function ReportPeriodPicker({
         <DialogTrigger asChild>
           <Button variant="outline" className="max-w-[22rem]">
             <CalendarDays className="h-4 w-4 shrink-0" />
-            <span className="truncate">Period: {reportPeriodLabel(value, seasons)}</span>
+            <span className="truncate">{t("territory.action.period")}: {reportPeriodLabel(value, seasons)}</span>
           </Button>
         </DialogTrigger>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Choose Period</DialogTitle>
+            <DialogTitle>{t("territory.period.choose")}</DialogTitle>
             <DialogDescription>
               Select a season, financial year, month or month range.
             </DialogDescription>
@@ -186,10 +188,10 @@ export function ReportPeriodPicker({
           >
             {(
               [
-                { kind: "season", label: "Season" },
-                { kind: "financial-year", label: "Financial Year" },
-                { kind: "month", label: "Month" },
-                { kind: "range", label: "Range" },
+                { kind: "season", label: t("territory.period.season") },
+                { kind: "financial-year", label: t("territory.period.financialYear") },
+                { kind: "month", label: t("territory.period.month") },
+                { kind: "range", label: t("territory.period.range") },
               ] as const
             ).map((tab) => (
               <button
@@ -285,11 +287,11 @@ export function ReportPeriodPicker({
           {kind === "range" && (
             <div className="space-y-3">
               <label className="block space-y-1 text-sm">
-                <span>From</span>
+                <span>{t("territory.period.from")}</span>
                 {monthSelect(from, setFrom, "From")}
               </label>
               <label className="block space-y-1 text-sm">
-                <span>To</span>
+                <span>{t("territory.period.to")}</span>
                 {monthSelect(to, setTo, "To")}
               </label>
               {!valid && (

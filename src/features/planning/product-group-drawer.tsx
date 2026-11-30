@@ -5,6 +5,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ClearanceTag } from "@/components/ui/clearance-tag";
 import { CategoryBadge } from "@/components/ui/category-badge";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
+import { useLabelResolver } from "@/features/labels/label-ui";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { getProductPlanColumns } from "./group-plan-export";
 import { productColumnReview } from "./group-plan-export";
@@ -26,6 +27,7 @@ function dealerQty(sale: DealerSale) {
 
 /** Dealers who sold one product in the selected period, with their Sales Officer, highest amount first. */
 export function DealerSalesTable({ product, periodLabel }: { product: ViewProduct; periodLabel: string }) {
+  const t = useLabelResolver();
   const sales = product.dealers ?? [];
   const amount = sales.reduce((sum, sale) => sum + sale.amount, 0);
   const nbv = sales.reduce((sum, sale) => sum + sale.nbv, 0);
@@ -34,18 +36,18 @@ export function DealerSalesTable({ product, periodLabel }: { product: ViewProduc
   const nbvPending = product.nbvPending || sales.some((sale) => sale.nbvPending);
   return (
     <div className="space-y-2 bg-muted/20 p-3">
-      <p className="text-xs text-muted-foreground">Sold by · {periodLabel}</p>
+      <p className="text-xs text-muted-foreground">{t("territory.section.soldBy")} · {periodLabel}</p>
       {sales.length === 0 && !other ? (
         <p className="text-xs text-muted-foreground">No dealer sales for this product in the selected period.</p>
       ) : (
         <table className="w-full text-xs">
           <thead className="text-muted-foreground">
             <tr className="border-b">
-              <th className="py-1 pr-2 text-left font-medium">Dealer</th>
-              <th className="py-1 pr-2 text-left font-medium">Sales Officer</th>
-              <th className="py-1 pr-2 text-right font-medium">Qty</th>
-              <th className="py-1 pr-2 text-right font-medium">Amount</th>
-              <th className="py-1 text-right font-medium">NBV</th>
+              <th className="py-1 pr-2 text-left font-medium">{t("territory.drawer.dealer")}</th>
+              <th className="py-1 pr-2 text-left font-medium">{t("territory.drawer.salesOfficer")}</th>
+              <th className="py-1 pr-2 text-right font-medium">{t("territory.drawer.qty")}</th>
+              <th className="py-1 pr-2 text-right font-medium">{t("territory.drawer.amount")}</th>
+              <th className="py-1 text-right font-medium">{t("territory.drawer.nbv")}</th>
             </tr>
           </thead>
           <tbody>
@@ -60,7 +62,7 @@ export function DealerSalesTable({ product, periodLabel }: { product: ViewProduc
             ))}
             {!!other && (
               <tr className="border-b text-muted-foreground">
-                <td className="py-1 pr-2" colSpan={3}>Sales without dealer detail</td>
+                <td className="py-1 pr-2" colSpan={3}>{t("territory.row.withoutDealerDetail")}</td>
                 <td className="whitespace-nowrap py-1 pr-2 text-right tabular-nums">{formatCurrency(other)}</td>
                 <td />
               </tr>
@@ -68,7 +70,7 @@ export function DealerSalesTable({ product, periodLabel }: { product: ViewProduc
           </tbody>
           <tfoot>
             <tr className="font-semibold">
-              <td className="pt-1 pr-2" colSpan={3}>Total · {sales.length} dealer{sales.length === 1 ? "" : "s"}</td>
+              <td className="pt-1 pr-2" colSpan={3}>{t("territory.row.total")} · {sales.length} dealer{sales.length === 1 ? "" : "s"}</td>
               <td className="whitespace-nowrap pt-1 pr-2 text-right tabular-nums">{formatCurrency(amount + other)}</td>
               <td className="whitespace-nowrap pt-1 text-right tabular-nums">{nbvPending ? "Pending" : formatCurrency(nbv)}</td>
             </tr>
@@ -89,6 +91,7 @@ export function ProductGroupDrawer({ group, columns, rowHeading, filterLabel, pe
   onClose: () => void;
 }) {
   const [openProductId, setOpenProductId] = useState<string | null>(null);
+  const t = useLabelResolver();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
     document.addEventListener("keydown", onKey);
@@ -126,9 +129,9 @@ export function ProductGroupDrawer({ group, columns, rowHeading, filterLabel, pe
             <Table stickyFirstColumn>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="min-w-[170px]">Product</TableHead>
+                  <TableHead className="min-w-[170px]">{t("territory.col.product")}</TableHead>
                   {columns.map((column) => (
-                    <TableHead key={column.key} className={cn("whitespace-nowrap text-right", column.sectionStart && "border-l")} title={column.title}>{column.label}</TableHead>
+                    <TableHead key={column.key} className={cn("whitespace-nowrap text-right", column.sectionStart && "border-l")} title={column.title}>{t(column.labelKey)}</TableHead>
                   ))}
                 </TableRow>
               </TableHeader>
@@ -162,7 +165,7 @@ export function ProductGroupDrawer({ group, columns, rowHeading, filterLabel, pe
               </TableBody>
               <tfoot>
                 <TableRow className="bg-muted/40 font-semibold">
-                  <TableCell>Total</TableCell>
+                  <TableCell>{t("territory.row.total")}</TableCell>
                   {columns.map((column) => cell(group, column))}
                 </TableRow>
               </tfoot>

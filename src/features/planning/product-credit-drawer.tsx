@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { ArrowLeft, ChevronRight, MinusCircle } from "lucide-react";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
+import { useLabelResolver } from "@/features/labels/label-ui";
 import {
   Dialog,
   DialogContent,
@@ -39,6 +40,7 @@ export function ProductCreditDrawer({
   trigger: HTMLButtonElement | null;
 }) {
   const [dealerId, setDealerId] = useState<string | null>(null);
+  const t = useLabelResolver();
   const dealers = summary.dealers
     .filter(
       (dealer) =>
@@ -81,7 +83,7 @@ export function ProductCreditDrawer({
           )}
           <DialogTitle className="flex items-center gap-2">
             <MinusCircle aria-hidden="true" className="h-5 w-5 text-destructive" />
-            {dealer ? <DealerName id={dealer.dealerId} name={dealer.name} /> : "Credit Notes"}
+            {dealer ? <DealerName id={dealer.dealerId} name={dealer.name} /> : t("territory.row.creditNotes")}
           </DialogTitle>
           <DialogDescription>{periodLabel}</DialogDescription>
         </DialogHeader>
@@ -104,13 +106,13 @@ export function ProductCreditDrawer({
               )}
               <dl className="grid grid-cols-2 gap-3 rounded border bg-destructive/5 p-3 text-sm">
                 <div>
-                  <dt className="text-muted-foreground">Credit Notes</dt>
+                  <dt className="text-muted-foreground">{t("territory.row.creditNotes")}</dt>
                   <dd className="font-semibold text-destructive">
                     {summary.applied ? money(adjustment.creditAmount) : "Not applied to category"}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-muted-foreground">NBV adjustment</dt>
+                  <dt className="text-muted-foreground">{t("territory.drawer.nbvAdjustment")}</dt>
                   <dd className="font-semibold text-destructive">
                     {summary.applied ? money(adjustment.nbvAdjustment) : "—"}
                   </dd>
@@ -138,21 +140,21 @@ export function ProductCreditDrawer({
                     </span>
                   </summary>
                   <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-t p-3 text-sm">
-                    <dt className="text-muted-foreground">Date</dt>
+                    <dt className="text-muted-foreground">{t("territory.drawer.date")}</dt>
                     <dd>{note.date}</dd>
-                    <dt className="text-muted-foreground">Voucher type</dt>
+                    <dt className="text-muted-foreground">{t("territory.drawer.voucherType")}</dt>
                     <dd>{note.type}</dd>
-                    <dt className="text-muted-foreground">Month</dt>
+                    <dt className="text-muted-foreground">{t("territory.drawer.month")}</dt>
                     <dd>{note.monthKey}</dd>
-                    <dt className="text-muted-foreground">Credit amount (excl. GST)</dt>
+                    <dt className="text-muted-foreground">{t("territory.drawer.creditAmount")}</dt>
                     <dd>{money(note.amount)}</dd>
                     {note.taxes?.map((tax, index) => <div key={index} className="contents">
                       <dt className="text-muted-foreground">{tax.name}</dt><dd>{money(Number(tax.amount))}</dd>
                     </div>)}
                     {note.grossAmount !== undefined && <>
-                      <dt className="text-muted-foreground">Original bill total</dt><dd>{money(note.grossAmount)}</dd>
+                      <dt className="text-muted-foreground">{t("territory.drawer.originalBillTotal")}</dt><dd>{money(note.grossAmount)}</dd>
                     </>}
-                    <dt className="text-muted-foreground">Source reference</dt>
+                    <dt className="text-muted-foreground">{t("territory.drawer.sourceReference")}</dt>
                     <dd className="break-all">{note.guid}</dd>
                   </dl>
                 </details>
@@ -167,18 +169,18 @@ export function ProductCreditDrawer({
             <>
               <div className="flex flex-wrap justify-between gap-3 rounded border bg-destructive/5 p-3 text-sm font-semibold">
                 <span>
-                  Credit Notes:{" "}
+                  {t("territory.row.creditNotes")}:{" "}
                   {summary.applied ? money(summary.creditAmount) : "Not applied to category"}
                 </span>
-                <span>NBV adjustment: {summary.applied ? money(summary.nbvAdjustment) : "—"}</span>
+                <span>{t("territory.drawer.nbvAdjustment")}: {summary.applied ? money(summary.nbvAdjustment) : "—"}</span>
               </div>
               <Table aria-label="Credit Notes by dealer">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Dealer</TableHead>
-                    <TableHead className="text-right">Notes</TableHead>
-                    <TableHead className="text-right">Credit Notes</TableHead>
-                    <TableHead className="text-right">NBV adjustment</TableHead>
+                    <TableHead>{t("territory.drawer.dealer")}</TableHead>
+                    <TableHead className="text-right">{t("territory.drawer.notes")}</TableHead>
+                    <TableHead className="text-right">{t("territory.row.creditNotes")}</TableHead>
+                    <TableHead className="text-right">{t("territory.drawer.nbvAdjustment")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>

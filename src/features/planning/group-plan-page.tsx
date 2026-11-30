@@ -38,12 +38,16 @@ import { ProductCreditFooter } from "./product-credit-footer";
 import { ProductCreditDrawer } from "./product-credit-drawer";
 import { PRODUCT_PLAN_VIEWS, categoryViewRows, dealerSalesIndex, planViewRows, viewTotal, type PlanSplit, type ProductPlanView } from "./product-plan-views";
 import { ProductGroupDrawer, mixedUnitsTitle } from "./product-group-drawer";
+import { useLabelResolver } from "@/features/labels/label-ui";
+import type { LabelKey } from "@/features/labels/labels";
 
 /* ------------------------------- Shared types ----------------------------- */
 
 export type StatusBucket = "approved" | "submitted" | "draft";
 export const ALL_BUCKETS: StatusBucket[] = ["approved", "submitted", "draft"];
 export const BUCKET_LABEL: Record<StatusBucket, string> = { approved: "Approved", submitted: "Submitted", draft: "Draft" };
+/** Editable names (Labels → Territory Plan) for the plan-status buckets; BUCKET_LABEL holds their defaults. */
+export const BUCKET_KEY: Record<StatusBucket, LabelKey> = { approved: "territory.filter.approved", submitted: "territory.filter.submitted", draft: "territory.filter.draft" };
 
 interface Contribution {
   bucket: StatusBucket; officerId: string; officerName: string; dealerId: string; dealerName: string;
@@ -118,6 +122,7 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false }: { g
   const [stateIds, setStateIds] = useState<string[]>([groupId]);
   const [officerId, setOfficerId] = useState("");
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
+  const t = useLabelResolver();
   useEffect(() => { setStateIds([groupId]); setOfficerId(""); }, [groupId]);
   const { data: reportOptions, error: optionsError } = useQuery<{ states: { id: string; name: string }[]; seasons: ReportSeason[] }>({ queryKey: ["group-report-options", groupId], queryFn: () => api.get(`/api/planning/groups/${groupId}/report-options`) });
   const seasons = reportOptions?.seasons ?? [];
@@ -135,19 +140,19 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false }: { g
       title={`${selectedStateLabel} — Territory Plan`} subtitle="Read-only planning and sales across the selected team.">
       <div className="flex flex-wrap items-center gap-2" aria-label="Report filters">
         <details className="relative">
-          <summary className="max-w-52 cursor-pointer truncate rounded-md border bg-background px-3 py-2 text-sm">States: {selectedStateLabel}</summary>
+          <summary className="max-w-52 cursor-pointer truncate rounded-md border bg-background px-3 py-2 text-sm">{t("territory.action.states")}: {selectedStateLabel}</summary>
           <div className="absolute left-0 z-30 mt-1 min-w-48 rounded-md border bg-background p-3 shadow-lg">
             {(reportOptions?.states ?? []).map(state => <label key={state.id} className="flex items-center gap-2 py-1 text-sm"><input type="checkbox" checked={stateIds.includes(state.id)} onChange={() => { setOfficerId(""); setStateIds(current => current.includes(state.id) ? current.length > 1 ? current.filter(id => id !== state.id) : current : [...current,state.id]); }} />{state.name}</label>)}
           </div>
         </details>
-        <NativeSelect aria-label="Team Member" className="w-48" options={[{ value: "", label: "All Team Members" }, ...(officers ?? []).map(officer => ({value:officer.id,label:officer.name}))]} value={officerId} onChange={event => setOfficerId(event.target.value)} />
+        <NativeSelect aria-label="Team Member" className="w-48" options={[{ value: "", label: t("territory.action.allTeamMembers") }, ...(officers ?? []).map(officer => ({value:officer.id,label:officer.name}))]} value={officerId} onChange={event => setOfficerId(event.target.value)} />
         <ReportPeriodPicker value={selection} seasons={seasons} onChange={setPeriod}/>
         <div ref={setToolbarTarget} className="contents"/>
       </div>
     </PageHeader>
     {optionsError && <p role="alert" className="text-sm text-destructive">Unable to load report filters. Refresh the page.</p>}
     <div className="flex flex-wrap gap-1 border-b">
-      {([{ key: "territory", label: "Dealer Summary" }, { key: "product", label: "Product Plan" }, { key: "dealer-plan", label: "Dealer Plan" }, { key: "recovery", label: "Territory Recovery" }] as { key: Tab; label: string }[]).map(item => <button key={item.key} onClick={() => setTab(item.key)} className={cn("border-b-2 px-3 py-2 text-sm font-medium transition-colors",tab === item.key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>{item.label}</button>)}
+      {([{ key: "territory", labelKey: "territory.tab.dealerSummary" }, { key: "product", labelKey: "territory.tab.productPlan" }, { key: "dealer-plan", labelKey: "territory.tab.dealerPlan" }, { key: "recovery", labelKey: "territory.tab.recovery" }] as { key: Tab; labelKey: LabelKey }[]).map(item => <button key={item.key} onClick={() => setTab(item.key)} className={cn("border-b-2 px-3 py-2 text-sm font-medium transition-colors",tab === item.key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>{t(item.labelKey)}</button>)}
     </div>
     {tab === "recovery" ? <GroupRecovery stateIds={stateIds} periodQuery={periodQuery} toolbarTarget={toolbarTarget} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} showUnplanned={showUnplanned}/>
       : <GroupSalesPlan stateIds={stateIds} periodQuery={periodQuery} periodCaption={periodCaption} toolbarTarget={toolbarTarget} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} officerLabel={officers?.find(officer => officer.id === officerId)?.name ?? "All Team Members"} showUnplanned={showUnplanned} dealerView={tab === "territory"}/>}
@@ -163,6 +168,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
   const dealerName = useDealerNameResolver();
+  const t = useLabelResolver();
   const orderDealers = useTaggedDealersFirst();
   const [includeUnplanned, setIncludeUnplanned] = useState(false);
   const { view, financialYear } = periodQuery;
@@ -221,11 +227,13 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
   // Category / Plan rows are sums of the same visible product rows, so the footer totals never change.
   // Dealer sales behind each product (selected period) for the sidebar's product drill-down.
   const dealerIndex = activeView === "product" ? undefined : dealerSalesIndex(visibleProducts, data?.creditDealerProducts ?? []);
-  const viewRows = activeView === "category" ? categoryViewRows(visibleProducts, categories, dealerIndex)
-    : activeView === "plan" ? planViewRows(visibleProducts, dealerIndex) : null;
+  const groupRowKey: Record<string, LabelKey> = { planned: "territory.row.planned", unplanned: "territory.row.unplanned", uncategorized: "territory.row.uncategorized" };
+  const viewRows = (activeView === "category" ? categoryViewRows(visibleProducts, categories, dealerIndex)
+    : activeView === "plan" ? planViewRows(visibleProducts, dealerIndex) : null)
+    ?.map((row) => (groupRowKey[row.key] ? { ...row, label: t(groupRowKey[row.key]) } : row)) ?? null;
   const drawerGroup = viewRows?.find((row) => row.key === drawerGroupKey);
-  const viewLabel = PRODUCT_PLAN_VIEWS.find((option) => option.value === activeView)?.label ?? "Product View";
-  const rowHeading = activeView === "category" ? "Category" : activeView === "plan" ? "Plan" : "Product";
+  const viewLabel = t(PRODUCT_PLAN_VIEWS.find((option) => option.value === activeView)?.labelKey ?? "territory.view.product");
+  const rowHeading = t(activeView === "category" ? "territory.col.category" : activeView === "plan" ? "territory.col.plan" : "territory.col.product");
   const dealers = useMemo(() => dealerView ? dealerSummaryRows(data?.dealerProducts ?? [], categoryFilter, categories, data?.dealerCredits, data?.openingDealerCredits,data?.openingBalanceAvailable) : [],
     [dealerView, data?.dealerProducts, data?.dealerCredits, data?.openingDealerCredits,data?.openingBalanceAvailable,categoryFilter, categories]);
   const productCredits = !dealerView && data?.creditDealerProducts && data.dealerCredits
@@ -262,8 +270,8 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
   const periodLabel = periodCaption;
   const selectedPeriodLabel = periodCaption;
   const seasonSpan = showAmounts ? 10 : 5;
-  const plansLabel = [...data.filter.buckets.map((b) => BUCKET_LABEL[b]), ...(data.filter.includeUnplanned ? ["Unplanned"] : [])].join(", ");
-  const baselineLabel = seasonMetrics === "approved" ? "Approved" : "Follow Selected Filters";
+  const plansLabel = [...data.filter.buckets.map((b) => t(BUCKET_KEY[b])), ...(data.filter.includeUnplanned ? [t("territory.filter.unplanned")] : [])].join(", ");
+  const baselineLabel = seasonMetrics === "approved" ? t("territory.view.approvedBaseline") : t("territory.view.followFilters");
 
   async function exportPlan() {
     if (!data || isPlaceholderData || exporting) return;
@@ -285,14 +293,14 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
         const { durationColumns, durationValues, durationReview } = await import("./dealer-duration-values");
         const xlsx = await import("xlsx");
         const rows = (data.dealerProducts ?? []).filter(row => (!planDealerId || row.dealerId === planDealerId) && !(row.nbvPending && categoryFilter) && matchesCategoryFilter(row.nbvPercent, categoryFilter, categories));
-        const sheet = xlsx.utils.aoa_to_sheet([[data.groupName, data.seasonName, selectedPeriodLabel, officerLabel, plansLabel, category], ["Dealer", "Product", ...durationColumns], ...rows.map(row => [dealerName(row.dealerId,row.name), row.productName, ...durationValues(row).map((value,index) => durationReview(row,index) ?? value)])]);
+        const sheet = xlsx.utils.aoa_to_sheet([[data.groupName, data.seasonName, selectedPeriodLabel, officerLabel, plansLabel, category], [t("territory.summary.dealer"), t("territory.col.product"), ...durationColumns.map((column) => t(column.labelKey))], ...rows.map(row => [dealerName(row.dealerId,row.name), row.productName, ...durationValues(row).map((value,index) => durationReview(row,index) ?? value)])]);
         const book = xlsx.utils.book_new(); xlsx.utils.book_append_sheet(book,sheet,"Dealer Plan"); xlsx.writeFile(book,"Dealer Plan.xlsx");
       } else if (dealerView) {
         const rows = orderDealers(dealers, (row) => row.dealerId)
           .map((row) => ({ ...row, name: dealerName(row.dealerId, row.name) }));
-        await downloadGroupPlan({ ...context, view: "dealer", rows,layout:data.dealerSummaryLayout });
+        await downloadGroupPlan({ ...context, label: t, view: "dealer", rows,layout:data.dealerSummaryLayout });
       } else {
-        await downloadGroupPlan({ ...context, view: "product", showAmounts, baseline: baselineLabel, creditSummary: productCredits,
+        await downloadGroupPlan({ ...context, label: t, view: "product", showAmounts, baseline: baselineLabel, creditSummary: productCredits,
           ...(viewRows ? { rows: viewRows.map((row) => ({ ...row, productName: row.label })), rowLabel: rowHeading, viewLabel } : { rows: visibleProducts }) });
       }
     } catch {
@@ -305,16 +313,16 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
   const extraCount = Number(categoryFilter !== "") + Number(includeUnplanned) + Number(buckets.join(",") !== "approved") + Number(seasonMetrics !== "approved") + Number(activeView !== "product");
   const resetFilters = () => { setCategoryFilter(""); setIncludeUnplanned(false); setBuckets(["approved"]); setSeasonMetrics("approved"); setProductView("product"); };
   const toolbar = <>
-    <ReportFilterDialog count={extraCount} onReset={resetFilters}>
+    <ReportFilterDialog title={t("territory.action.moreFilters")} count={extraCount} onReset={resetFilters}>
       <StatusFilter compact buckets={buckets} onToggle={toggleBucket} unplanned={showUnplanned ? {checked:includeUnplanned,onToggle:()=>{if(includeUnplanned&&!buckets.length)setBuckets(["approved"]);setIncludeUnplanned(!includeUnplanned);}} : undefined}/>
-      <label className="block space-y-1 text-sm"><span>Category</span><CategoryFilter categories={categories} value={categoryFilter} onChange={setCategoryFilter} className="w-full"/></label>
+      <label className="block space-y-1 text-sm"><span>{t("territory.filter.category")}</span><CategoryFilter categories={categories} value={categoryFilter} onChange={setCategoryFilter} className="w-full"/></label>
       {productTab && <div className="space-y-1 text-sm">
-        <label className="block space-y-1"><span>View Type</span><NativeSelect aria-label="View Type" value={productView} onChange={event=>setProductView(event.target.value as ProductPlanView)} options={PRODUCT_PLAN_VIEWS}/></label>
+        <label className="block space-y-1"><span>{t("territory.filter.viewType")}</span><NativeSelect aria-label={t("territory.filter.viewType")} value={productView} onChange={event=>setProductView(event.target.value as ProductPlanView)} options={PRODUCT_PLAN_VIEWS.map((option) => ({ value: option.value, label: t(option.labelKey) }))}/></label>
         {productView === "plan" && <p className="text-xs text-muted-foreground">Planned: the dealer has a seasonal target for the product. Unplanned: plans and sales without one. This is separate from the Unplanned checkbox above, which covers months without an approved monthly plan.</p>}
       </div>}
-      {!dealerView && !dealerPlanView && <label className="block space-y-1 text-sm"><span>Season Metrics</span><NativeSelect value={seasonMetrics} onChange={event=>setSeasonMetrics(event.target.value as "approved"|"filters")} options={[{value:"approved",label:"Approved Baseline"},{value:"filters",label:"Follow Selected Filters"}]}/></label>}
+      {!dealerView && !dealerPlanView && <label className="block space-y-1 text-sm"><span>{t("territory.filter.seasonMetrics")}</span><NativeSelect value={seasonMetrics} onChange={event=>setSeasonMetrics(event.target.value as "approved"|"filters")} options={[{value:"approved",label:t("territory.view.approvedBaseline")},{value:"filters",label:t("territory.view.followFilters")}]}/></label>}
     </ReportFilterDialog>
-    {!dealerView && !dealerPlanView && <details className="relative"><summary className="cursor-pointer rounded-md border bg-background px-3 py-2 text-sm">Display</summary><div className="absolute right-0 z-30 mt-1 w-44 rounded-md border bg-background p-3 shadow-lg"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={showAmounts} onChange={toggleAmounts}/>Show Amounts</label></div></details>}
+    {!dealerView && !dealerPlanView && <details className="relative"><summary className="cursor-pointer rounded-md border bg-background px-3 py-2 text-sm">{t("territory.action.display")}</summary><div className="absolute right-0 z-30 mt-1 w-44 rounded-md border bg-background p-3 shadow-lg"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={showAmounts} onChange={toggleAmounts}/>{t("territory.action.showAmounts")}</label></div></details>}
         <Button
           type="button"
           variant="outline"
@@ -323,7 +331,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
           disabled={exporting || isPlaceholderData || (dealerPlanView ? !planDealerId || !data.dealerProducts?.length : dealerView ? dealers.length === 0 : visibleProducts.length === 0 && !hasCreditOnlyData)}
         >
           <Download className="h-4 w-4" aria-hidden="true" />
-          {exporting ? "Exporting…" : "Export Excel"}
+          {exporting ? "Exporting…" : t("territory.action.exportExcel")}
         </Button>
   </>;
   return (
@@ -331,8 +339,8 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
       {toolbarTarget ? createPortal(toolbar,toolbarTarget) : <div className="flex flex-wrap gap-2">{toolbar}</div>}
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <OfficersBadge officers={data.officers}/><span>{plansLabel}</span>
-        {categoryFilter && <button className="rounded-full border px-2 py-1" aria-label="Remove category filter" onClick={()=>setCategoryFilter("")}>{categories.find(category=>category.id===categoryFilter)?.name ?? "Uncategorized"} ×</button>}
-        {extraCount>0&&<button className="text-primary underline" onClick={resetFilters}>Reset filters</button>}
+        {categoryFilter && <button className="rounded-full border px-2 py-1" aria-label="Remove category filter" onClick={()=>setCategoryFilter("")}>{categories.find(category=>category.id===categoryFilter)?.name ?? t("territory.row.uncategorized")} ×</button>}
+        {extraCount>0&&<button className="text-primary underline" onClick={resetFilters}>{t("territory.action.resetFilters")}</button>}
         {isFetching&&<span role="status">updating…</span>}
       </div>
       {exportError&&<p role="alert" className="text-sm text-destructive">{exportError}</p>}
@@ -373,15 +381,15 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
               {/* Grouping row: SEASON BASELINE never changes with the period; THIS PERIOD + FINANCIALS do. */}
               <TableRow className="text-[11px] uppercase tracking-wide text-muted-foreground">
                 <TableHead className="min-w-[170px]" />
-                <TableHead className="border-l text-center" colSpan={seasonSpan}>Season Baseline · {seasonMetrics === "approved" ? "Approved" : "Filters"}</TableHead>
-                <TableHead className="border-l text-center" colSpan={2}>This Period · {periodLabel}</TableHead>
-                <TableHead className="border-l text-center" colSpan={4}>Financials · {periodLabel}</TableHead>
+                <TableHead className="border-l text-center" colSpan={seasonSpan}>{t("territory.section.seasonBaseline")} · {t(seasonMetrics === "approved" ? "territory.section.baselineApproved" : "territory.section.baselineFilters")}</TableHead>
+                <TableHead className="border-l text-center" colSpan={2}>{t("territory.section.thisPeriod")} · {periodLabel}</TableHead>
+                <TableHead className="border-l text-center" colSpan={4}>{t("territory.section.financials")} · {periodLabel}</TableHead>
               </TableRow>
               <TableRow>
                 <TableHead className="min-w-[170px]">{rowHeading}</TableHead>
                 {productColumns.map((column) => (
                   <TableHead key={column.key} className={cn("text-right", column.sectionStart && "border-l")} title={column.title}>
-                    {column.label}
+                    {t(column.labelKey)}
                   </TableHead>
                 ))}
               </TableRow>
@@ -469,7 +477,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
           key={drawerProduct.productId}
           product={drawerProduct}
           seasonName={data.seasonName}
-          filterLabel={`${selectedPeriodLabel} · ${[...buckets.map((b) => BUCKET_LABEL[b]), ...(includeUnplanned ? ["Unplanned sales"] : [])].join(", ")}`}
+          filterLabel={`${selectedPeriodLabel} · ${[...buckets.map((b) => t(BUCKET_KEY[b])), ...(includeUnplanned ? [t("territory.filter.unplanned")] : [])].join(", ")}`}
           onClose={() => setDrawerProductId(null)}
         />
       )}
@@ -485,19 +493,20 @@ export function StatusFilter({ buckets, onToggle, unplanned, compact = false }: 
   onToggle: (b: StatusBucket) => void;
   unplanned?: { checked: boolean; onToggle: () => void; title?: string };
 }) {
+  const t = useLabelResolver();
   return (
     <div className={cn("items-center gap-3 text-sm", compact ? "flex flex-wrap" : "inline-flex rounded-md border bg-background px-3 py-1.5")}>
-      <span className="font-medium text-muted-foreground">Included Plans</span>
+      <span className="font-medium text-muted-foreground">{t("territory.filter.includedPlans")}</span>
       {ALL_BUCKETS.map((b) => (
         <label key={b} className="flex cursor-pointer items-center gap-1.5">
           <input type="checkbox" className="h-4 w-4" checked={buckets.includes(b)} onChange={() => onToggle(b)} />
-          {BUCKET_LABEL[b]}
+          {t(BUCKET_KEY[b])}
         </label>
       ))}
       {unplanned && (
         <label className="flex cursor-pointer items-center gap-1.5" title={unplanned.title ?? "Actuals for months without an approved monthly plan"}>
           <input type="checkbox" className="h-4 w-4" checked={unplanned.checked} onChange={unplanned.onToggle} />
-          Unplanned
+          {t("territory.filter.unplanned")}
         </label>
       )}
     </div>
@@ -511,6 +520,7 @@ const BUCKET_DOT: Record<StatusBucket, string> = { approved: "text-emerald-600",
 export function OfficersBadge({ officers }: { officers: GroupOfficerBreakdown }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const t = useLabelResolver();
   useEffect(() => {
     if (!open) return;
     const onDoc = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
@@ -521,14 +531,14 @@ export function OfficersBadge({ officers }: { officers: GroupOfficerBreakdown })
   return (
     <div ref={ref} className="relative" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
       <button type="button" onClick={() => setOpen((o) => !o)} className="inline-flex items-center gap-1.5 rounded-md border bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground hover:bg-secondary/80">
-        <Users2 className="h-3.5 w-3.5" /> Officers: {officers.includedCount} / {officers.total}
+        <Users2 className="h-3.5 w-3.5" /> {t("territory.action.officers")}: {officers.includedCount} / {officers.total}
       </button>
       {open && (
         <div className="absolute left-0 top-full z-20 mt-1 w-72 rounded-md border bg-popover p-3 text-xs shadow-md">
           {ALL_BUCKETS.map((b) => (
             <div key={b} className="mb-2">
               <div className="mb-1 flex items-center gap-1.5 font-semibold text-foreground">
-                <CheckCircle2 className={cn("h-3.5 w-3.5", BUCKET_DOT[b])} /> {BUCKET_LABEL[b]} ({officers.byBucket[b].length})
+                <CheckCircle2 className={cn("h-3.5 w-3.5", BUCKET_DOT[b])} /> {t(BUCKET_KEY[b])} ({officers.byBucket[b].length})
               </div>
               {officers.byBucket[b].length === 0 ? (
                 <p className="pl-5 text-muted-foreground">None</p>
@@ -571,10 +581,10 @@ export function OfficersBadge({ officers }: { officers: GroupOfficerBreakdown })
 
 interface OfficerGroup { officerId: string; officerName: string; qty: number; amount: number; nbv: number; dealers: Map<string, { dealerId: string; name: string; qty: number; amount: number; nbv: number }> }
 
-const METRIC_MODES: { id: MetricMode; label: string }[] = [
-  { id: "seasonPlan", label: "Season Plan" },
-  { id: "seasonSales", label: "Season Sales" },
-  { id: "periodSales", label: "Period Sales" },
+const METRIC_MODES: { id: MetricMode; labelKey: LabelKey }[] = [
+  { id: "seasonPlan", labelKey: "territory.drawer.seasonPlan" },
+  { id: "seasonSales", labelKey: "territory.drawer.seasonSales" },
+  { id: "periodSales", labelKey: "territory.drawer.periodSales" },
 ];
 
 function ProductDrawer({ product, seasonName, filterLabel, onClose }: { product: GroupProductRow; seasonName: string; filterLabel: string; onClose: () => void }) {
@@ -582,6 +592,7 @@ function ProductDrawer({ product, seasonName, filterLabel, onClose }: { product:
   const [openOfficer, setOpenOfficer] = useState<string | null>(null);
   // Default to PERIOD SALES every time a product opens (the drawer remounts per product via `key`).
   const [metricMode, setMetricMode] = useState<MetricMode>("periodSales");
+  const t = useLabelResolver();
 
   // ONE dataset, three synchronized measures. The selected mode drives grand + officer + dealer alike, so
   // levels can never mix plan and actual. Reuses the server's drawer aggregation (never re-derived here).
@@ -634,14 +645,14 @@ function ProductDrawer({ product, seasonName, filterLabel, onClose }: { product:
           {METRIC_MODES.map((mm) => (
             <button key={mm.id} type="button" onClick={() => setMetricMode(mm.id)}
               className={cn("rounded-t-md border border-b-0 px-3 py-1.5 text-xs font-medium", metricMode === mm.id ? "border-border bg-background text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>
-              {mm.label}
+              {t(mm.labelKey)}
             </button>
           ))}
         </div>
         <div className="grid grid-cols-3 gap-2 border-b bg-muted/30 p-4 text-center text-sm">
-          <div><div className="text-xs text-muted-foreground">Grand Qty</div><div className="font-semibold tabular-nums">{drawerQty(grand.qty)}</div></div>
-          <div><div className="text-xs text-muted-foreground">Grand Amount</div><div className="font-semibold tabular-nums">{formatCurrency(grand.amount)}</div></div>
-          <div><div className="text-xs text-muted-foreground">Grand NBV</div><div className="font-semibold tabular-nums">{drawerNbv(grand.nbv)}</div></div>
+          <div><div className="text-xs text-muted-foreground">{t("territory.drawer.grandQty")}</div><div className="font-semibold tabular-nums">{drawerQty(grand.qty)}</div></div>
+          <div><div className="text-xs text-muted-foreground">{t("territory.drawer.grandAmount")}</div><div className="font-semibold tabular-nums">{formatCurrency(grand.amount)}</div></div>
+          <div><div className="text-xs text-muted-foreground">{t("territory.drawer.grandNbv")}</div><div className="font-semibold tabular-nums">{drawerNbv(grand.nbv)}</div></div>
         </div>
 
         <div className="flex-1 overflow-auto p-3 text-sm">
@@ -652,7 +663,7 @@ function ProductDrawer({ product, seasonName, filterLabel, onClose }: { product:
                 <button className="flex w-full items-center justify-between gap-2 p-2.5 text-left" onClick={() => setOpenBucket((x) => (x === b ? null : b))}>
                   <span className="flex items-center gap-1.5 font-semibold">
                     <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", openBucket === b && "rotate-90")} />
-                    {b === "unplanned" ? "Unplanned" : BUCKET_LABEL[b]} <span className="text-xs font-normal text-muted-foreground">({bt.officerCount} officer{bt.officerCount === 1 ? "" : "s"})</span>
+                    {b === "unplanned" ? t("territory.filter.unplanned") : t(BUCKET_KEY[b])} <span className="text-xs font-normal text-muted-foreground">({bt.officerCount} officer{bt.officerCount === 1 ? "" : "s"})</span>
                   </span>
                   <span className="text-xs tabular-nums text-muted-foreground">{drawerQty(bt.qty)} · {formatCurrency(bt.amount)} · {drawerNbv(bt.nbv)}</span>
                 </button>

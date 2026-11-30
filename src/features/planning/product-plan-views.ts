@@ -1,11 +1,12 @@
 import { categoryForNbv, type Category } from "@/lib/product-category";
+import type { LabelKey } from "@/features/labels/labels";
 
 /** Product Plan "View Type": the original product rows, NBV categories, or seasonal-target split. */
 export type ProductPlanView = "product" | "category" | "plan";
-export const PRODUCT_PLAN_VIEWS: { value: ProductPlanView; label: string }[] = [
-  { value: "product", label: "Product View" },
-  { value: "category", label: "Category View" },
-  { value: "plan", label: "Plan View" },
+export const PRODUCT_PLAN_VIEWS: { value: ProductPlanView; label: string; labelKey: LabelKey }[] = [
+  { value: "product", label: "Product View", labelKey: "territory.view.product" },
+  { value: "category", label: "Category View", labelKey: "territory.view.category" },
+  { value: "plan", label: "Plan View", labelKey: "territory.view.plan" },
 ];
 
 type Units = { unit: string; quantity: number }[];

@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, MinusCircle } from "lucide-react";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { ProductCreditSummary } from "./product-credit-summary";
+import { useLabelResolver } from "@/features/labels/label-ui";
 const money = (value: number) =>
   value.toLocaleString("en-IN", {
     style: "currency",
@@ -31,16 +32,17 @@ export function ProductCreditFooter({
   onOpenCredits: (trigger: HTMLButtonElement) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const t = useLabelResolver();
   const quantity = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 6 });
   const rows = summary
     ? [
         {
-          label: "Credit Notes",
+          label: t("territory.row.creditNotes"),
           sales: summary.applied ? summary.creditAmount : null,
           nbv: summary.applied ? summary.nbvAdjustment : null,
           adjustment: true,
         },
-        { label: "Net Sales", sales: summary.netSales, nbv: summary.netNbv, adjustment: false },
+        { label: t("territory.row.netSales"), sales: summary.netSales, nbv: summary.netNbv, adjustment: false },
       ]
     : [];
   return (
@@ -58,7 +60,7 @@ export function ProductCreditFooter({
               aria-hidden="true"
               className={cn("h-3 w-3 transition-transform", expanded && "rotate-180")}
             />{" "}
-            Total
+            {t("territory.row.total")}
           </button>
         </TableCell>
         {columns.map((column, index) => (

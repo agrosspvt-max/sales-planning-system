@@ -1080,6 +1080,7 @@ async function main() {
   console.log("Territory approval filters, missing-plan capture, returns and deduplication: PASS");
 
   modules["./group-plan.server"] = territory;
+  modules["./dealer-bill-presentation"] = load("src/features/planning/dealer-bill-presentation.ts");
   modules["./dealer-sales-breakdown"] = load("src/features/planning/dealer-sales-breakdown.ts");
   const billService = load<typeof import("@/features/planning/dealer-sales-bills.server")>(
     "src/features/planning/dealer-sales-bills.server.ts",
@@ -1194,6 +1195,9 @@ async function main() {
     assert.equal(splitProduct.net.amount, Number(beforeSplitActual.amount.add(75)));
     assert.equal(splitRead.bills.find((row) => row.number === "SPLIT-3")!.unallocatedAmount, -12);
     const ledgerBill = splitRead.bills.find(row => row.number === "SPLIT-3")!;
+    assert.equal(ledgerBill.amounts?.withoutGst, "-12.00");
+    assert.equal(ledgerBill.amounts?.withGst, "-14.16");
+    assert.deepEqual(JSON.parse(JSON.stringify(ledgerBill.ledgerNames)), ["Credit adjustment"]);
     assert.deepEqual(ledgerBill.ledgerEntries?.map(entry => [entry.name, entry.amount]), [
       [sourceBill.partyName, "14.16"], ["Credit adjustment", "-12.00"], ["CGST", "-1.08"], ["SGST", "-1.08"],
     ], "Bill wise API forwards original ledger names, signs and paise without recalculating them");

@@ -9,6 +9,12 @@ export interface DealerSalesBill {
   optional: boolean;
   unallocatedAmount?: number | null;
   ledgerEntries?: { name: string; amount: string }[];
+  ledgerNames?: string[];
+  amounts?: {
+    withoutGst: string | null;
+    withGst: string | null;
+    taxes: { name: string; kind: string; amount: string }[];
+  };
   items: {
     lineNo: number;
     productName: string;

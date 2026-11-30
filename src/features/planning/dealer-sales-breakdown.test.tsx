@@ -5,6 +5,7 @@ import { testLoader } from "../dealer-tags/test-loader";
 import { isExcludedSalesProduct, salesReportingSummary } from "@/features/tally/sales-reporting-products";
 import { dealerSalesBreakdown, sameSalesMeasure, sumSalesMeasures } from "./dealer-sales-breakdown";
 import type { DealerSalesBill } from "./dealer-sales-bills";
+import { dealerBillFinancials } from "./dealer-bill-presentation";
 import type { TerritoryDealerSummary } from "./group-dealer-summary";
 
 const bill = (
@@ -220,7 +221,8 @@ assert.match(pendingHtml, /Are JONSON PLUS and JONSON the same product/);
 assert.match(pendingHtml, /8 kg/);
 assert.match(pendingHtml, /aria-label="Net Sales NBV Total"[^>]*>Pending/);
 assert.match(pendingHtml, /aria-label="Net Sales Total"[^>]*>₹750/);
-const { DealerBillList } = load<typeof import("./dealer-bill-list")>("src/features/planning/dealer-bill-list.tsx");
+const { DealerBillList } = expandedLoad<typeof import("./dealer-bill-list")>("src/features/planning/dealer-bill-list.tsx");
+const { DealerBillList: ClosedBillList } = load<typeof import("./dealer-bill-list")>("src/features/planning/dealer-bill-list.tsx");
 const bagBillHtml = renderToStaticMarkup(<DealerBillList bills={bagOnly.map(row => ({ ...row, items: row.items.map(item => ({ ...item, productId: null })) }))} productIds={[]} categoryFiltered={false} />);
 assert.match(bagBillHtml, /BAG/);
 assert.match(bagBillHtml, /₹70/);
@@ -234,39 +236,69 @@ assert.equal(mixedSplit.net.quantity, 0);
 assert.deepEqual(mixedSplit.net.units, [{ unit: "kg", quantity: 10 }, { unit: "litre", quantity: 20 }]);
 const mixedBillsHtml = renderToStaticMarkup(<DealerBillList bills={mixedBills} productIds={["Same"]} categoryFiltered={false} />);
 assert.ok(mixedBillsHtml.includes(">Kg<") && mixedBillsHtml.includes(">LITRE<"), "bill view keeps the exact recorded units");
-const financialCredit: DealerSalesBill = { ...bill("CN-NO-PRODUCT", "Credit Note", "CREDIT NOTE-OTHER", "", 0, 0), items: [], unallocatedAmount: -51355.94 };
-const beforeCredit = JSON.stringify(financialCredit);
-const creditHtml = renderToStaticMarkup(<DealerBillList bills={[financialCredit]} productIds={[]} categoryFiltered={false} />);
-assert.match(creditHtml.match(/<summary[^>]*>(.*?)<\/summary>/)![1], /-₹51,355.94/);
-assert.match(creditHtml, /Credit note without product lines \(excl. GST\)/);
-assert.equal((creditHtml.match(/-₹51,355.94/g) ?? []).length, 2, "amount appears in collapsed row and expanded details");
-assert.doesNotMatch(creditHtml, /₹60,600/, "do not substitute the gross credit including GST");
-assert.equal(JSON.stringify(financialCredit), beforeCredit, "rendering does not deduct or change the credit again");
-const zeroCredit = renderToStaticMarkup(<DealerBillList bills={[{ ...financialCredit, unallocatedAmount: 0 }]} productIds={[]} categoryFiltered={false} />);
-assert.match(zeroCredit, /₹0.00/);
-assert.doesNotMatch(zeroCredit, /Amount not recorded/);
-const unknownCredit = renderToStaticMarkup(<DealerBillList bills={[{ ...financialCredit, unallocatedAmount: null }]} productIds={[]} categoryFiltered={false} />);
-assert.match(unknownCredit, /Amount not recorded/);
-assert.doesNotMatch(unknownCredit, /₹0.00/);
-const filteredCredit = renderToStaticMarkup(<DealerBillList bills={[financialCredit]} productIds={[]} categoryFiltered />);
-assert.doesNotMatch(filteredCredit, /CN-NO-PRODUCT|-₹51,355.94/);
 for (const name of ["Freight Discount-5%-(CG)", "PRICE DIFFERENCE CREDIT NOTE MP", "FINANCIAL CREDIT NOTE-MP"]) {
-  const creditWithLedgers = { ...financialCredit, ledgerEntries: [
+  const ledgerEntries = [
     { name: "Dealer <original>", amount: "60600.00" },
     { name, amount: "-51355.93" }, { name: "CGST", amount: "-4622.03" },
     { name: "SGST", amount: "-4622.03" }, { name: "Round off", amount: "-0.01" },
-  ] };
-  const originalLedgerBill = JSON.stringify(creditWithLedgers);
-  const ledgerHtml = renderToStaticMarkup(<DealerBillList bills={[creditWithLedgers]} productIds={[]} categoryFiltered={false} />);
-  assert.ok(ledgerHtml.includes(name), "the adjustment ledger name is exposed in Bill wise");
-  assert.match(ledgerHtml, /-₹51,355\.93/);
-  assert.match(ledgerHtml, /-₹0\.01/);
-  assert.match(ledgerHtml, /Dealer &lt;original&gt;/);
-  assert.doesNotMatch(ledgerHtml, /<original>/);
-  assert.equal((ledgerHtml.match(/<details\b/g) ?? []).length, 1, "ledgers need no extra disclosure after opening the bill");
-  assert.equal(JSON.stringify(creditWithLedgers), originalLedgerBill);
+  ];
+  const financialCredit: DealerSalesBill = {
+    ...bill("CN-NO-PRODUCT", "Credit Note", "CREDIT NOTE-OTHER", "", 0, 0),
+    date: "2026-11-19", number: "MP/SR/26-27/0106", items: [], ledgerEntries,
+    ...dealerBillFinancials("Dealer <original>", ledgerEntries),
+  };
+  const originalLedgerBill = JSON.stringify(financialCredit);
+  assert.equal(financialCredit.amounts!.withoutGst, "-51355.94");
+  assert.equal(financialCredit.amounts!.withGst, "-60600.00");
+  assert.deepEqual(financialCredit.ledgerNames, [name], "brackets exclude party, taxes and round-off");
+  const closed = renderToStaticMarkup(<ClosedBillList bills={[financialCredit]} productIds={[]} categoryFiltered={false} />);
+  assert.match(closed, /19\/11\/2026/);
+  assert.ok(closed.includes(` (${name})`));
+  assert.match(closed, /MP\/SR\/26-27\/0106/);
+  assert.match(closed, /-₹51,355.94/);
+  assert.match(closed, /-₹60,600.00/);
+  assert.match(closed, /text-destructive/);
+  assert.match(closed, /aria-expanded="false"/);
+  assert.doesNotMatch(closed, /Products in bill|Bill tax breakdown/);
+  const heads = [...closed.match(/<thead[^>]*>(.*?)<\/thead>/)![1].matchAll(/<th\b[^>]*>(.*?)<\/th>/g)].map(row => row[1]);
+  assert.deepEqual(heads, ["Date", "Type of Voucher (Ledger Name)", "Reference No.", "Amount W/O GST", "Amount With GST"]);
+  const opened = renderToStaticMarkup(<DealerBillList bills={[financialCredit]} productIds={[]} categoryFiltered={false} />);
+  assert.match(opened, /aria-expanded="true"/);
+  assert.match(opened, /colSpan="5"|colspan="5"/);
+  assert.match(opened, /This voucher has no product lines/);
+  assert.match(opened, /-₹51,355.93/);
+  assert.match(opened, /-₹0.01/);
+  assert.match(opened, /Dealer &lt;original&gt;/);
+  assert.doesNotMatch(opened, /<original>/);
+  assert.equal(JSON.stringify(financialCredit), originalLedgerBill);
+  const filtered = renderToStaticMarkup(<DealerBillList bills={[financialCredit]} productIds={[]} categoryFiltered />);
+  assert.doesNotMatch(filtered, /MP\/SR\/26-27\/0106|-₹51,355.94/);
 }
-assert.match(creditHtml, /Ledger entries were not recorded in this saved bill/);
-console.log(
-  "Sales / Returns / Credit notes split: signed source movements, zero-quantity and zero-net credits, status/category/held guards, exact reconciliation, preserved original net and unavailable-history rendering: PASS",
-);
+const zeroBill = { ...bills[0], ...dealerBillFinancials("Dealer", [{ name: "Dealer", amount: "0.00" }]) };
+assert.equal(zeroBill.amounts.withGst, "0.00");
+assert.match(renderToStaticMarkup(<ClosedBillList bills={[zeroBill]} productIds={[]} categoryFiltered={false} />), /₹0.00/);
+const unknownBill = { ...bills[0], ...dealerBillFinancials("Dealer", [{ name: "Financial adjustment", amount: "-100.00" }]) };
+const unknownHtml = renderToStaticMarkup(<ClosedBillList bills={[unknownBill]} productIds={[]} categoryFiltered={false} />);
+assert.match(unknownHtml, /original bill amount was not recorded/);
+assert.doesNotMatch(unknownHtml, /₹0.00|₹1,000/);
+const sourceSale = [
+  { name: "Dealer", amount: "-118.01" }, { name: "SALES ACCOUNTS GST (MP)", amount: "100.00" },
+  { name: "CGST", amount: "9.00" }, { name: "SGST", amount: "9.00" }, { name: "ROUND OFF", amount: "0.01" },
+];
+const saleFields = dealerBillFinancials("Dealer", sourceSale);
+assert.equal(saleFields.amounts.withoutGst, "100.01", "retain recorded rounding and non-GST charges");
+assert.equal(saleFields.amounts.withGst, "118.01");
+assert.deepEqual(saleFields.ledgerNames, ["SALES ACCOUNTS GST (MP)"], "a sales ledger containing GST is not itself a tax ledger");
+const categoryBill = { ...bills[0], ...saleFields, items: [...bills[0].items, { ...bills[0].items[0], lineNo: 1, productId: "outside", productName: "Outside product" }] };
+const categoryHtml = renderToStaticMarkup(<DealerBillList bills={[categoryBill]} productIds={[bills[0].items[0].productId!]} categoryFiltered />);
+assert.match(categoryHtml, /₹118.01/);
+assert.doesNotMatch(categoryHtml, /Outside product/);
+assert.match(categoryHtml, /whole original bill/);
+const unsorted = [{ ...zeroBill, id: "old", date: "2026-06-01" }, { ...zeroBill, id: "new", date: "2026-10-01", cancelled: true }, { ...zeroBill, id: "optional", date: "2026-09-01", optional: true }];
+const beforeSort = JSON.stringify(unsorted);
+const sortedHtml = renderToStaticMarkup(<DealerBillList bills={unsorted} productIds={[]} categoryFiltered={false} />);
+assert.ok(sortedHtml.indexOf('data-bill-id="new"') < sortedHtml.indexOf('data-bill-id="old"'));
+assert.match(sortedHtml, /Cancelled|Optional/);
+assert.match(sortedHtml, /excluded from sales totals/);
+assert.equal(JSON.stringify(unsorted), beforeSort);
+console.log("Sales movement split and Bill wise table: date/columns, signed GST amounts, ledger labels, expandable details, units, missing/zero/category/BAG/status guards and unchanged source totals: PASS");

@@ -11,6 +11,7 @@ import type { DealerSalesBills } from "./dealer-sales-bills";
 import { dealerSalesBreakdown } from "./dealer-sales-breakdown";
 import { recordedCreditAmount } from "./dealer-credit-adjustments";
 import { isExcludedSalesProduct } from "@/features/tally/sales-reporting-products";
+import { dealerBillFinancials } from "./dealer-bill-presentation";
 
 const reviewSummary = z.object({ held: z.array(z.object({ dealerId: z.string() })).optional() });
 const ledgerEntriesSchema = z.array(z.object({ name: z.string(), amount: z.string().regex(/^-?\d+\.\d{2}$/) }));
@@ -96,6 +97,7 @@ export async function getDealerSalesBills(
     cancelled: v.cancelled,
     optional: v.optional,
     ledgerEntries: savedLedgerEntries(v.ledgerEntries),
+    ...dealerBillFinancials(v.partyName, savedLedgerEntries(v.ledgerEntries)),
     unallocatedAmount:
       v.family === "Credit Note" && !v.items.length
         ? recordedCreditAmount(v.partyName, v.ledgerEntries)

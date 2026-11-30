@@ -31,7 +31,7 @@ const ADMIN = { userId: "admin", role: Role.SUPER_ADMIN, username: "admin", grou
 async function main() {
 /* ---------------------------------------------- Sales Upload: preview + commit ---------------------------------------------- */
 {
-  const created: Row[] = [], runs: Row[] = [];
+  const created: Row[] = [], runs: Row[] = [], stored: Row[] = [], monthUpdates: Row[] = [];
   const prisma = {
     seasonMonth: { findUnique: async () => ({ id: "m1", name: "October", calendarMonth: 10, calendarYear: 2026, season: { id: "s1", name: "Rabi", year: 2026 } }) },
     planDealer: {
@@ -45,6 +45,11 @@ async function main() {
     user: { findMany: async () => [{ id: "o1", groupId: null }] },
     groupProductCatalogue: { findMany: async () => [] },
     salesUploadRun: { create: async ({ data }: { data: Row }) => { runs.push(data); return { id: "run1" }; } },
+    salesUploadMonth: {
+      upsert: async ({ where }: { where: Row }) => ({ id: `month-${where.monthKey}`, complete: false, coveredDealerIds: [] }),
+      update: async ({ data }: { data: Row }) => { monthUpdates.push(data); return {}; },
+    },
+    salesUploadActual: { deleteMany: async () => ({ count: 0 }), createMany: async ({ data }: { data: Row[] }) => { stored.push(...data); return { count: data.length }; } },
     $transaction: async (ops: Promise<unknown>[]) => Promise.all(ops),
   };
   const load = testLoader({
@@ -65,6 +70,12 @@ async function main() {
   assert.deepEqual(JSON.parse(JSON.stringify(saved)), { "pl-bc": [0, -1655.93], "pl-mo": [20, 30219.05], "pl-o": [10, 5000] }, "commit stores quantity 0 / -1655.93 for BLACK CAT and 20 / 30219.05 for MAXX OPEN, the other dealer unchanged");
   assert.deepEqual([result.rowsImported, result.dealersUpdated, result.unknownDealers], [3, 2, 0]);
   assert.equal(runs.length, 1, "one run record");
+  // Territory Plan's month store keeps the same matched rows (every matched dealer, planned or not).
+  const kept = Object.fromEntries(stored.map((c) => [`${c.dealerId}|${c.productId}`, [c.quantity, Math.round((c.amount as number) * 100) / 100, c.monthId]]));
+  assert.deepEqual(JSON.parse(JSON.stringify(kept)), {
+    "d-ganesh|p-bc": [0, -1655.93, "month-2026-10"], "d-ganesh|p-mo": [20, 30219.05, "month-2026-10"], "d-other|p-mo": [10, 5000, "month-2026-10"],
+  }, "the October 2026 month store holds the same signed figures");
+  assert.deepEqual(JSON.parse(JSON.stringify(monthUpdates)), [{ complete: true, coveredDealerIds: [] }], "an all-officer upload covers the whole month");
 }
 
 /* ---------------------------------------------- Scheme Upload: same parser, isolated persistence ---------------------------------------------- */

@@ -657,6 +657,7 @@ model Product {
   schemeEligibleProducts SchemeEligibleProduct[]
   schemeRequirements     SchemeRequirementProduct[]
   schemeSales            SchemeSale[]
+  salesUploadActuals     SalesUploadActual[]
 
   @@index([categoryId])
   @@index([brandId])
@@ -718,6 +719,7 @@ model Dealer {
   statusRequests            DealerStatusRequest[]
   billingExceptions         BillingException[]
   paymentReceipts           DealerPaymentReceipt[]
+  salesUploadActuals        SalesUploadActual[]
   billingTasks              BillingExceptionTask[]
   lastPayment               DealerLastPayment?
 
@@ -1516,6 +1518,36 @@ model DealerTagRequest {
 /// Audit/history record for a Sales Upload (Tally actual-sales import). Metadata only — the
 /// workbook is never stored. Actual quantities/values are written onto MonthlyEntry.saleQty /
 /// saleValue (no duplicate per-row store).
+/// Sales Register uploads kept per calendar month for EVERY matched dealer, planned or not, so Territory
+/// Plan can show unplanned sales. A full upload replaces the whole month; a one-officer upload replaces
+/// only that officer's current dealers. MonthlyEntry actuals are still written for the planning screens.
+model SalesUploadMonth {
+  id               String              @id @default(cuid())
+  /// Calendar month, "YYYY-MM".
+  monthKey         String              @unique
+  /// True once an all-officer upload covered this month: every dealer's sales come from this month.
+  complete         Boolean             @default(false)
+  /// Before a full upload, only these dealers (from one-officer uploads) are covered.
+  coveredDealerIds String[]            @default([])
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  actuals          SalesUploadActual[]
+}
+
+model SalesUploadActual {
+  monthId   String
+  dealerId  String
+  productId String
+  quantity  Int
+  amount    Decimal          @db.Decimal(14, 4)
+  month     SalesUploadMonth @relation(fields: [monthId], references: [id], onDelete: Cascade)
+  dealer    Dealer           @relation(fields: [dealerId], references: [id], onDelete: Cascade)
+  product   Product          @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@id([monthId, dealerId, productId])
+  @@index([dealerId])
+}
+
 model SalesUploadRun {
   id              String       @id @default(cuid())
   uploadedById    String

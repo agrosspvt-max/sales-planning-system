@@ -43,8 +43,12 @@ interface ResolvedRow {
   amount: number;
 }
 interface Resolution {
-  targetMonth: { id: string; name: string; seasonId: string; seasonName: string };
+  targetMonth: { id: string; name: string; seasonId: string; seasonName: string; monthKey: string | null };
   rows: ResolvedRow[];
+  // EVERY matched dealer + matched product in the file, planned or not (Territory Plan's monthly store).
+  matched: { dealerId: string; productId: string; qty: number; amount: number }[];
+  // Dealers whose approved seasonal plan was matched (in SELECT mode: the chosen officer's plan only).
+  planDealerIds: string[];
   // Matched dealer + matched product that has sales but no PlanLine yet, and whose dealer HAS an active
   // seasonal PlanDealer — i.e. exactly the rows the commit auto-adds as AUTO ADDED lines. Always built
   // (independent of the report) so the import path can create them without the admin toggling anything.
@@ -266,6 +270,7 @@ async function resolveWorkbook(parsed: ParsedSalesWorkbook, seasonMonthId: strin
   const dealersWithoutPlan: string[] = [];
   const dealersMatched = new Set<string>();
   const productsMatched = new Set<string>();
+  const matched: Resolution["matched"] = [];
 
   // Report accumulators (only used when withReport).
   const officersMap = new Map<string, Map<string, ReportDealer>>();
@@ -310,6 +315,7 @@ async function resolveWorkbook(parsed: ParsedSalesWorkbook, seasonMonthId: strin
         continue;
       }
       productsMatched.add(product.id);
+      matched.push({ dealerId: dealer.id, productId: product.id, qty: p.qty, amount: p.amount });
       if (withReport) salesPairs.add(`${dealer.id}|${product.id}`);
       const planLineId = planLineByKey.get(`${dealer.id}|${product.id}`);
       if (!planLineId) {
@@ -366,8 +372,11 @@ async function resolveWorkbook(parsed: ParsedSalesWorkbook, seasonMonthId: strin
   }
 
   return {
-    targetMonth: { id: month.id, name: monthLabel(month), seasonId: month.season.id, seasonName: `${month.season.name} ${month.season.year}` },
+    targetMonth: { id: month.id, name: monthLabel(month), seasonId: month.season.id, seasonName: `${month.season.name} ${month.season.year}`,
+      monthKey: month.calendarYear && month.calendarMonth ? `${month.calendarYear}-${String(month.calendarMonth).padStart(2, "0")}` : null },
     rows,
+    matched,
+    planDealerIds: [...dealersWithPlan],
     unplannedPairs: [...unplannedByKey.values()],
     unknownDealers,
     unknownProducts: [...unknownProducts],
@@ -413,7 +422,7 @@ export async function analyzeSalesUpload(
   const warnings: string[] = [];
   if (res.unknownDealers.length > 0) warnings.push(`${res.unknownDealers.length} dealer(s) could not be matched — add a Dealer Alias or master.`);
   if (res.unknownProducts.length > 0) warnings.push(`${res.unknownProducts.length} product(s) could not be matched to the Product Master.`);
-  if (res.dealersWithoutPlan.length > 0) warnings.push(`${res.dealersWithoutPlan.length} matched dealer(s) have no approved plan for this season — their sales will be skipped.`);
+  if (res.dealersWithoutPlan.length > 0) warnings.push(`${res.dealersWithoutPlan.length} matched dealer(s) have no approved plan for this season — their sales are kept for Territory Plan (Unplanned) but are not added to any plan.`);
   if (res.rows.length === 0) warnings.push("No rows resolved to an approved plan line — nothing would be imported.");
 
   return {
@@ -624,6 +633,8 @@ export async function commitSalesUpload(
       );
     }
 
+    if (res.targetMonth.monthKey) await saveUploadedMonth(res.targetMonth.monthKey, res.matched, input.officerId, res.planDealerIds);
+
     // NOT wrapped in withDbRetry: SalesUploadRun has no unique key, so retrying a create whose INSERT
     // may have already committed (ack lost on a dropped connection) would append a DUPLICATE run row.
     // A transient failure here instead throws → the catch records FAILED and a re-import (idempotent)
@@ -692,6 +703,42 @@ export async function commitSalesUpload(
     unknownProducts: res.unknownProducts.length,
     autoAddedLines,
   };
+}
+
+/**
+ * Territory Plan's monthly sales store: every matched dealer × product of the upload, planned or not.
+ * An all-officer upload replaces the whole calendar month (a dealer missing from the file has no sales);
+ * a SELECT-officer upload replaces only that officer's dealers (current assignments + matched plan) and
+ * leaves every other dealer as previously uploaded. Quantities are rounded per row exactly like the
+ * MonthlyEntry actuals so both stores agree. Delete + insert run in one transaction, so a retry is safe.
+ */
+export async function saveUploadedMonth(monthKey: string, matched: Resolution["matched"], officerId: string | undefined, planDealerIds: string[]) {
+  let scope: Set<string> | null = null;
+  if (officerId) {
+    const assigned = (await prisma.dealerAssignment.findMany({
+      where: { officerId, effectiveTo: null }, select: { dealerId: true },
+    })) as { dealerId: string }[];
+    scope = new Set([...assigned.map((row) => row.dealerId), ...planDealerIds]);
+  }
+  const rows = new Map<string, { dealerId: string; productId: string; quantity: number; amount: number }>();
+  for (const row of matched) {
+    if (scope && !scope.has(row.dealerId)) continue;
+    const key = `${row.dealerId}|${row.productId}`;
+    const current = rows.get(key) ?? { dealerId: row.dealerId, productId: row.productId, quantity: 0, amount: 0 };
+    current.quantity += Math.round(row.qty);
+    current.amount += row.amount;
+    rows.set(key, current);
+  }
+  const data = [...rows.values()].filter((row) => row.quantity !== 0 || row.amount !== 0);
+  const month = (await withDbRetry(() => prisma.salesUploadMonth.upsert({
+    where: { monthKey }, create: { monthKey }, update: {}, select: { id: true, complete: true, coveredDealerIds: true },
+  }))) as { id: string; complete: boolean; coveredDealerIds: string[] };
+  const covered = scope && !month.complete ? [...new Set([...month.coveredDealerIds, ...scope])] : [];
+  await withDbRetry(() => prisma.$transaction([
+    prisma.salesUploadActual.deleteMany({ where: { monthId: month.id, ...(scope ? { dealerId: { in: [...scope] } } : {}) } }),
+    prisma.salesUploadActual.createMany({ data: data.map((row) => ({ ...row, monthId: month.id })) }),
+    prisma.salesUploadMonth.update({ where: { id: month.id }, data: scope ? { coveredDealerIds: covered } : { complete: true, coveredDealerIds: [] } }),
+  ]));
 }
 
 /** Existing active Sales Officers for the "SELECT SALES OFFICER" dropdown (no new officer is ever created). */

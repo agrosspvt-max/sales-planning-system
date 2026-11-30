@@ -107,7 +107,15 @@ async function main() {
   assert.ok(!(v2?.dealers ?? []).map((d) => d.dealerId).includes(D1), "after reverse, Shivveer no longer shows D1");
   console.log("  ok  reverse reassignment (→ Sunil) follows current owner");
 
-  console.log("\n2 group-recovery ownership integration tests passed");
+  // Recovery for dealers without a plan is not available from uploads: the Unplanned flag is ignored.
+  const ignored = await loadService(makeFakePrisma(), new Map([[D1, SHIV], [D2, SHIV]]))
+    .getGroupRecovery(ADMIN, GROUP, SEASON, MONTH, ["approved"], undefined, true);
+  assert.equal(ignored.filter.includeUnplanned, false);
+  assert.ok(ignored.rows.every((row) => row.bucket !== "unplanned"));
+  assert.equal(ignored.officers.withUnplannedRecovery, undefined);
+  console.log("  ok  Unplanned recovery stays off (no Daybook receipts for dealers without a plan)");
+
+  console.log("\n3 group-recovery ownership and unplanned integration tests passed");
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });

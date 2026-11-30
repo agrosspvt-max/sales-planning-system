@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import { testLoader, TestApiError } from "../dealer-tags/test-loader";
+import { computePlanSplits } from "./product-plan-views";
+
+// Territory Plan actuals from the uploaded Sales Register months (no Tally).
+// July is uploaded into the new month store; August was uploaded before it existed (MonthlyEntry only).
+const O1 = "officer-1", A = "dealer-planned", B = "dealer-without-plan", X = "product-x", Y = "product-y";
+const product = (id: string) => ({ name: id === X ? "XENON" : "YARROW", technicalName: null, rate: 10, nbvPercent: 50 });
+const line = (productId: string, target: number, entries: { seasonMonthId: string; saleQty: number; saleValue: number }[]) => ({
+  productId, inputMode: "TOTAL_QUANTITY", inputValue: target, rateSnapshot: 10, nbvPercentSnapshot: 50, packs: [],
+  product: product(productId),
+  monthlyEntries: entries.map((entry) => ({ ...entry, planQty: 0, planValue: 0 })),
+});
+const planDealers = [{
+  seasonPlanId: "plan-1",
+  dealer: { id: A, name: "Planned Dealer", isActive: true, status: "ACTIVE" },
+  lines: [
+    line(X, 100, [{ seasonMonthId: "jul", saleQty: 5, saleValue: 50 }, { seasonMonthId: "aug", saleQty: 7, saleValue: 70 }]),
+    // AUTO ADDED by an earlier upload: no seasonal target.
+    line(Y, 0, [{ seasonMonthId: "jul", saleQty: 2, saleValue: 30 }]),
+  ],
+}];
+const actual = (dealerId: string, productId: string, quantity: number, amount: number) => ({
+  dealerId, productId, quantity, amount,
+  dealer: { id: dealerId, name: dealerId === A ? "Planned Dealer" : "Dealer Without Plan" },
+  product: product(productId),
+});
+function fakePrisma(uploads: unknown[]) {
+  return {
+    userGroup: { findUnique: async () => ({ name: "CG" }) },
+    season: { findUnique: async () => ({ name: "Kharif", year: 2026, seasonalMode: "TOTAL_QUANTITY", monthlyMode: "TOTAL_QUANTITY",
+      months: [
+        { id: "jul", name: "July", order: 1, calendarMonth: 7, calendarYear: 2026 },
+        { id: "aug", name: "August", order: 2, calendarMonth: 8, calendarYear: 2026 },
+      ] }) },
+    packSize: { findMany: async () => [] },
+    user: { findMany: async () => [{ id: O1, name: "Officer One" }] },
+    seasonPlan: { findMany: async () => [{ id: "plan-1", officerId: O1, version: 1, status: "APPROVED", isActiveVersion: true }] },
+    // July has an approved monthly plan; August has none.
+    monthlyPlan: { findMany: async () => [{ seasonPlanId: "plan-1", seasonMonthId: "jul", status: "APPROVED" }] },
+    planDealer: { findMany: async () => structuredClone(planDealers) },
+    salesUploadMonth: { findMany: async () => structuredClone(uploads) },
+  };
+}
+const july = { monthKey: "2026-07", complete: true, coveredDealerIds: [], actuals: [actual(A, X, 10, 100), actual(A, Y, 2, 30), actual(B, X, 4, 40)] };
+
+function service(uploads: unknown[]) {
+  return testLoader({
+    "@/lib/prisma": { prisma: fakePrisma(uploads) },
+    "@/lib/http": { ApiError: TestApiError },
+    "@/lib/scope": { getCurrentOwnerByDealer: async (ids: string[]) => new Map(ids.map((id) => [id, O1])) },
+    "@/features/users/catalogue.server": { clearanceMapForGroup: async () => new Map() },
+    "@/features/products/merge.server": { loadEffectiveProduct: async () => ({ effId: (id: string) => id, meta: () => null }) },
+    "@/lib/dealer-display-name.server": { loadDealerAliasNameMap: async () => new Map() },
+  })<typeof import("./group-plan.server")>("src/features/planning/group-plan.server.ts");
+}
+const admin = { userId: "admin", role: "SUPER_ADMIN" } as never;
+const filter = (includeUnplanned: boolean) => ({ buckets: ["approved" as const], view: "total" as const, monthIds: [], seasonMetrics: "approved" as const, includeUnplanned, collectCalendarActuals: true });
+// Values built inside the loaded module come from another realm: compare them as plain JSON.
+const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
+const row = (report: { products: { productId: string; seasonSales: number; actual: { qty: number; amount: number } }[] }, id: string) => report.products.find((product) => product.productId === id)!;
+
+async function main() {
+  const { getGroupProductPlan } = service([july]);
+
+  // Approved only: July (approved monthly plan) from the upload store, not the older MonthlyEntry 5.
+  const approved = await getGroupProductPlan(admin, "cg", "kharif", filter(false));
+  assert.equal(row(approved, X).seasonSales, 10, "July X comes from the uploaded month, replacing the older plan-line actual");
+  assert.equal(row(approved, X).actual.qty, 10);
+  assert.equal(row(approved, Y).actual.qty, 2);
+  assert.equal(approved.filter.includeUnplanned, false);
+  console.log("  ok  approved months read the uploaded month store; older plan-line actuals are replaced");
+
+  // Unplanned: the dealer without any plan (July) and the planned dealer's August without a monthly plan.
+  const all = await getGroupProductPlan(admin, "cg", "kharif", filter(true));
+  assert.equal(row(all, X).actual.qty, 10 + 4 + 7, "July upload (A 10, B 4) + August fallback (A 7)");
+  assert.equal(row(all, X).actual.amount, 100 + 40 + 70);
+  assert.deepEqual(plain(all.officers.withUnplannedSales?.map((officer) => officer.id)), [O1]);
+  assert.ok(all.creditDealerProducts?.some((dealer) => dealer.dealerId === B), "sidebar rows list the dealer without a plan");
+  console.log("  ok  Unplanned adds dealers without a plan and months without a monthly plan");
+
+  // Plan View: Planned = dealer has a seasonal target for the product; everything else is Unplanned.
+  const splits = computePlanSplits(all.products, all.dealerProducts ?? []);
+  assert.equal(splits.get(X)!.planned.actual.qty, 17, "dealer A has a target for X");
+  assert.equal(splits.get(X)!.unplanned.actual.qty, 4, "dealer B has no plan");
+  assert.deepEqual(plain(splits.get(X)!.plannedDealerIds), [A]);
+  assert.equal(splits.get(Y)!.unplanned.actual.qty, 2, "auto-added product without a target is Unplanned");
+  assert.equal(splits.get(Y)!.planned.actual.qty, 0);
+  console.log("  ok  Plan View splits uploaded sales into Planned and Unplanned");
+
+  // Before the store has a month, every dealer keeps its MonthlyEntry actuals (no double counting).
+  const legacy = await service([]).getGroupProductPlan(admin, "cg", "kharif", filter(true));
+  assert.equal(row(legacy, X).actual.qty, 5 + 7);
+  assert.ok(!legacy.creditDealerProducts?.some((dealer) => dealer.dealerId === B));
+  // A one-officer upload covering only B: A keeps its plan-line actual for July.
+  const partial = await service([{ ...july, complete: false, coveredDealerIds: [B], actuals: [actual(B, X, 4, 40), actual(A, X, 99, 990)] }])
+    .getGroupProductPlan(admin, "cg", "kharif", filter(true));
+  assert.equal(row(partial, X).actual.qty, 5 + 4 + 7, "uncovered A uses MonthlyEntry; covered B uses the upload");
+  console.log("  ok  months or dealers not in the store fall back to plan-line actuals");
+
+  // Sales Upload writes the month store: a full upload replaces the month, one officer only their dealers.
+  const calls: { op: string; args: Record<string, unknown> }[] = [];
+  const month = { id: "m-7", complete: false, coveredDealerIds: ["old"] };
+  const uploadPrisma = {
+    salesUploadMonth: {
+      upsert: async () => month,
+      update: async (args: Record<string, unknown>) => { calls.push({ op: "update", args }); return month; },
+    },
+    salesUploadActual: {
+      deleteMany: async (args: Record<string, unknown>) => { calls.push({ op: "delete", args }); return { count: 0 }; },
+      createMany: async (args: Record<string, unknown>) => { calls.push({ op: "create", args }); return { count: 0 }; },
+    },
+    dealerAssignment: { findMany: async () => [{ dealerId: B }] },
+    $transaction: async (ops: Promise<unknown>[]) => Promise.all(ops),
+  };
+  const { saveUploadedMonth } = testLoader({
+    "@/lib/prisma": { prisma: uploadPrisma },
+    "@/lib/http": { ApiError: TestApiError },
+    "@/lib/audit": {},
+    "@/lib/dealer-resolver": {},
+    "@/lib/product-resolver": {},
+  })<typeof import("@/features/sales-upload/service.server")>("src/features/sales-upload/service.server.ts");
+  const matched = [
+    { dealerId: A, productId: X, qty: 2.4, amount: 24 }, { dealerId: A, productId: X, qty: 1.4, amount: 14 },
+    { dealerId: B, productId: X, qty: 4, amount: 40 }, { dealerId: B, productId: Y, qty: 0, amount: 0 },
+  ];
+  await saveUploadedMonth("2026-07", matched, undefined, [A]);
+  assert.deepEqual(plain(calls.find((call) => call.op === "delete")!.args), { where: { monthId: "m-7" } });
+  assert.deepEqual(plain(calls.find((call) => call.op === "create")!.args.data), [
+    { dealerId: A, productId: X, quantity: 3, amount: 38, monthId: "m-7" },
+    { dealerId: B, productId: X, quantity: 4, amount: 40, monthId: "m-7" },
+  ], "rows merge per dealer-product, quantities round per row like plan-line actuals, empty rows drop");
+  assert.deepEqual(plain(calls.find((call) => call.op === "update")!.args.data), { complete: true, coveredDealerIds: [] });
+
+  calls.length = 0;
+  await saveUploadedMonth("2026-07", matched, O1, []);
+  assert.deepEqual(plain(calls.find((call) => call.op === "delete")!.args), { where: { monthId: "m-7", dealerId: { in: [B] } } });
+  assert.deepEqual(plain((calls.find((call) => call.op === "create")!.args.data as { dealerId: string }[]).map((row) => row.dealerId)), [B]);
+  assert.deepEqual(plain(calls.find((call) => call.op === "update")!.args.data), { coveredDealerIds: ["old", B] });
+  console.log("  ok  Sales Upload replaces the month (all officers) or only the selected officer's dealers");
+
+  console.log("\nTerritory Plan uploaded sales: 5 checks passed");
+}
+
+main().catch((error) => { console.error(error); process.exit(1); });

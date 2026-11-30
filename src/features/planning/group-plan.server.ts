@@ -2,6 +2,7 @@ import { inOpenPlanningPeriod } from "@/lib/open-planning-period";
 import "server-only";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
 
+import { configuredSeasonMonths } from "./group-report-period";
 import { SEASON_MONTH_ORDER, calendarRows } from "@/lib/season-calendar";
 import { Role, PlanStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -12,7 +13,11 @@ import { loadEffectiveProduct } from "@/features/products/merge.server";
 import { loadDealerAliasNameMap } from "@/lib/dealer-display-name.server";
 import { getCurrentOwnerByDealer } from "@/lib/scope";
 import { isCurrentlyOwnedBy } from "@/lib/dealer-ownership";
+import { compareSalesPlans, includesTerritorySale } from "./territory-sales";
 import { deriveTerritoryPlanMetrics } from "./group-plan-metrics";
+import type { DealerProductFinancialRow } from "./group-dealer-summary";
+import type { PlanSplit } from "./product-plan-views";
+import { isExcludedSalesProduct } from "@/lib/sales-reporting-products";
 
 function num(d: unknown): number {
   return typeof d === "object" && d !== null ? Number(d.toString()) : Number(d);
@@ -54,8 +59,25 @@ export function bucketOfStatus(status: string): StatusBucket | null {
 
 export interface GroupPlanFilter {
   buckets: StatusBucket[];
+  includeUnplanned?: boolean;
   view: "total" | "month" | "range";
   monthIds: string[];
+  fromMonthId?: string;
+  toMonthId?: string;
+  groupBy?: "dealer";
+  stateIds?: string[];
+  financialYear?: number;
+  calendarFrom?: string;
+  calendarTo?: string;
+  dealerPlan?: boolean;
+  dealerSummary?: boolean;
+  // Product Plan "Plan View": attach each product's Planned / Unplanned split to the report.
+  productView?: "plan";
+  planDealerId?: string;
+  // Internal report scope; callers resolve these from the authorized calendar, never raw query data.
+  calendarMonths?: GroupProductPlan["months"];
+  noSeasonTargets?: boolean;
+  collectCalendarActuals?: boolean;
   officerId?: string; // optional: restrict the whole aggregation to ONE Sales Officer in the group
   // Season Baseline mode. "approved" (default) → the 5 Season columns always use APPROVED seasonal +
   // APPROVED monthly plans regardless of the selected buckets. "filters" → they follow the selected buckets.
@@ -88,6 +110,10 @@ export interface BucketTotal {
 export interface GroupProductRow {
   productId: string;
   productName: string;
+  nbvPending?: boolean;
+  reviewNotice?: string;
+  seasonSalesUnits?: { unit: string; quantity: number }[];
+  periodSalesUnits?: { unit: string; quantity: number }[];
   technicalName: string | null;
   rate: number;
   nbvPercent: number;
@@ -116,10 +142,12 @@ export interface GroupProductRow {
   // measures. Built from the baseline (Approved by default) seasonal plans + their monthly actuals, so it
   // sums to the grid's season columns. The drawer's metric switcher just picks which triple to display.
   drawer: DrawerContribution[];
+  // Product Plan "Plan View" only: this product split by whether the dealer holds a seasonal target.
+  planSplit?: PlanSplit;
 }
 export interface DrawerMeasure { qty: number; amount: number; nbv: number }
 export interface DrawerContribution {
-  bucket: StatusBucket; officerId: string; officerName: string; dealerId: string; dealerName: string;
+  bucket: StatusBucket | "unplanned"; officerId: string; officerName: string; dealerId: string; dealerName: string;
   seasonPlan: DrawerMeasure;   // approved seasonal plan figures
   seasonSales: DrawerMeasure;  // TOTAL actual sales for the whole season
   periodSales: DrawerMeasure;  // actual sales for the currently selected Territory Plan period
@@ -133,6 +161,14 @@ export interface GroupOfficerBreakdown {
   includedCount: number;
   byBucket: Record<StatusBucket, OfficerRef[]>;
   excluded: { name: string; reason: string }[];
+  withUnplannedSales?: OfficerRef[];
+  withUnplannedRecovery?: OfficerRef[];
+}
+export interface CalendarActual {
+  monthKey: string; dealerId: string; productId: string;
+  qty: number; amount: number; nbv: number;
+  season: boolean; period: boolean; nbvPending?: boolean;
+  units: { unit: string; quantity: number }[];
 }
 export interface GroupProductPlan {
   groupName: string;
@@ -144,6 +180,17 @@ export interface GroupProductPlan {
   months: { id: string; name: string; order: number; calendarMonth?: number | null; calendarYear?: number | null }[];
   packSizes: { id: string; name: string }[];
   products: GroupProductRow[];
+  dealerProducts?: DealerProductFinancialRow[];
+  dealerOptions?: { id: string; name: string }[];
+  dealerCredits?: import("./dealer-credit-adjustments").DealerCreditRecord[];
+  openingDealerCredits?: import("./dealer-credit-adjustments").DealerCreditRecord[];
+  dealerSummaryLayout?: "season" | "month" | "range";
+  openingBalanceAvailable?: boolean;
+  creditDealerProducts?: DealerProductFinancialRow[];
+  dealerBillScope?: { snapshotId: string; monthKey: string }[];
+  dealerBillHistoryIncomplete?: boolean;
+  calendarActuals?: CalendarActual[];
+  calendarCredits?: { guid: string; observedAt: string; snapshotId: string; noteId: string | null }[];
 }
 
 const emptyBucketTotals = (): Record<StatusBucket, BucketTotal> => ({
@@ -162,14 +209,15 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
   if (ctx.role === Role.REGIONAL_MANAGER && ctx.groupId !== groupId) {
     throw new ApiError(403, "You can only view your own group's planning");
   }
-  const buckets = filter.buckets.length ? filter.buckets : (["approved"] as StatusBucket[]);
+  const includeUnplanned = filter.includeUnplanned === true;
+  const buckets = filter.buckets.length || includeUnplanned ? filter.buckets : (["approved"] as StatusBucket[]);
   const selected = new Set(buckets);
 
   const [group, season, packSizes] = (await Promise.all([
     prisma.userGroup.findUnique({ where: { id: groupId }, select: { name: true } }),
     prisma.season.findUnique({
       where: inOpenPlanningPeriod("season", { id: seasonId }),
-      select: { name: true, year: true, seasonalMode: true, monthlyMode: true, months: { where: { status: "OPEN" }, orderBy: SEASON_MONTH_ORDER, select: { id: true, name: true, order: true, calendarMonth: true, calendarYear: true } } },
+      select: { startMonth: true, startYear: true, endMonth: true, endYear: true, name: true, year: true, seasonalMode: true, monthlyMode: true, months: { where: { status: "OPEN" }, orderBy: SEASON_MONTH_ORDER, select: { id: true, name: true, order: true, calendarMonth: true, calendarYear: true } } },
     }),
     prisma.packSize.findMany({ where: { isActive: true, isPlanning: true }, orderBy: { displayOrder: "asc" }, select: { id: true, name: true } }),
   ])) as [
@@ -180,10 +228,26 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
   if (!group) throw new ApiError(404, "Group not found");
   if (!season) throw new ApiError(404, "Season not found");
 
+  season.months = filter.calendarMonths ?? configuredSeasonMonths(season);
   const monthlyMode = (season.monthlyMode ?? "PACK_SIZE") as PlanningMode;
   const seasonalMode = (season.seasonalMode ?? "PACK_SIZE") as PlanningMode;
   const monthNameById = new Map(season.months.map((m) => [m.id, m.name] as const));
-  const base = { groupName: group.name, seasonName: `${season.name} ${season.year}`, monthlyMode, seasonalMode, months: calendarRows(season.months), packSizes, filter: { ...filter, buckets } };
+  const monthKeyById = new Map(season.months.map(month => [month.id, month.calendarYear && month.calendarMonth ? `${month.calendarYear}-${String(month.calendarMonth).padStart(2,"0")}` : month.id]));
+  const months = calendarRows(season.months);
+  const firstMonth = months[0];
+  const lastMonth = months.at(-1);
+  const fromMonth = months.find((month) => month.id === filter.fromMonthId) ?? firstMonth;
+  const toMonth = months.find((month) => month.id === filter.toMonthId) ?? lastMonth;
+  let monthIds = filter.monthIds;
+  if (filter.fromMonthId !== undefined && fromMonth && toMonth) {
+    if (filter.view === "month") monthIds = [fromMonth.id];
+    if (filter.view === "range") {
+      const start = Math.min(fromMonth.order, toMonth.order);
+      const end = Math.max(fromMonth.order, toMonth.order);
+      monthIds = months.filter((month) => month.order >= start && month.order <= end).map((month) => month.id);
+    }
+  }
+  const base = { groupName: group.name, seasonName: `${season.name} ${season.year}`, monthlyMode, seasonalMode, months, packSizes, filter: { ...filter, buckets, includeUnplanned, monthIds } };
 
   // Contributors to a state's Territory Plan = every Sales Officer in the group PLUS the group's own
   // Regional Manager (the RM also plans their own dealers). The groupId constraint stays, so an officerId
@@ -199,7 +263,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
     total: officers.length,
     includedCount: 0,
     byBucket: { approved: [], submitted: [], draft: [] },
-    excluded: officers.map((o) => ({ name: o.name, reason: "No plan in the selected states" })),
+    excluded: officers.map((o) => ({ name: o.name, reason: "No plan or sales for this selection" })),
   });
   if (officers.length === 0) return { ...base, officers: emptyOfficers(), products: [] };
 
@@ -233,7 +297,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
   const baselineRepIds = new Set<string>(); // representative seasonal plan ids for the baseline buckets
   for (const [key, p] of repByOfficerBucket) {
     const b = key.split(":")[1] as StatusBucket;
-    if (baselineBuckets.has(b)) baselineRepIds.add(p.id);
+    if (!filter.noSeasonTargets && baselineBuckets.has(b)) baselineRepIds.add(p.id);
   }
 
   // Product Merge (Phase 12): resolve each line's product to its EFFECTIVE (survivor) identity so a
@@ -280,7 +344,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
 
   // Drawer dataset accumulator: productId → key(`bucket:officer:dealer`) → DrawerContribution.
   const drawerByProduct = new Map<string, Map<string, DrawerContribution>>();
-  const ensureDrawer = (productId: string, bucket: StatusBucket, officerId: string, dealerId: string, dealerName: string): DrawerContribution => {
+  const ensureDrawer = (productId: string, bucket: DrawerContribution["bucket"], officerId: string, dealerId: string, dealerName: string): DrawerContribution => {
     let m = drawerByProduct.get(productId);
     if (!m) { m = new Map(); drawerByProduct.set(productId, m); }
     const key = `${bucket}:${officerId}:${dealerId}`;
@@ -305,8 +369,30 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
   };
 
   const valueMonthly = !isQuantityMode(monthlyMode);
-  const selectedMonthSet = new Set(filter.monthIds.filter((id) => monthNameById.has(id)));
+  const selectedMonthSet = new Set(monthIds.filter((id) => monthNameById.has(id)));
+  const dealerView = filter.groupBy === "dealer";
+  const dealerProducts = new Map<string, DealerProductFinancialRow>();
+  const calendarActuals: CalendarActual[] = [];
+  const calendarCredits: NonNullable<GroupProductPlan["calendarCredits"]> = [];
+  const officersByBucket: Record<StatusBucket, Set<string>> = { approved: new Set(), submitted: new Set(), draft: new Set() };
+  function dealerFinancials(dealer: { id: string; name: string }, product: GroupProductRow) {
+    const key = `${dealer.id}:${product.productId}`;
+    let row = dealerProducts.get(key);
+    if (!row) {
+      row = {
+        dealerId: dealer.id, name: dealer.name,
+        productId: product.productId, productName: product.productName, nbvPercent: product.nbvPercent,
+        planAmount: 0, planNbv: 0, actualQty: 0, actualAmount: 0, actualNbv: 0,
+        seasonQty: 0, seasonAmount: 0, seasonNbv: 0, plannedAllMonths: 0, plannedAllMonthsAmount: 0, plannedAllMonthsNbv: 0, seasonSales: 0, seasonSalesAmount: 0, planQty: 0,
+      };
+      dealerProducts.set(key, row);
+    }
+    return row;
+  }
   const isTotal = filter.view === "total";
+  const excludedProduct = (line: Parameters<typeof ensureRow>[0]) =>
+    isExcludedSalesProduct(line.product.name) ||
+    isExcludedSalesProduct(eff.meta(eff.effId(line.productId))?.name ?? "");
 
   // ===== SEASONAL pass (ALWAYS runs). Loads BOTH the Season-Baseline representative plans and the
   // period (Seasonal-Total) representative plans in ONE query. Baseline plans feed Season Qty / Season
@@ -342,7 +428,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
         nbvPercentSnapshot: unknown;
         product: { name: string; technicalName: string | null; rate: unknown; nbvPercent: unknown };
         packs: { quantity: number }[];
-        monthlyEntries: { seasonMonthId: string; saleQty: number; saleValue: unknown }[];
+        monthlyEntries: { seasonMonthId: string; saleQty: unknown; saleValue: unknown }[];
       }[];
     }[];
 
@@ -356,7 +442,9 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
       if (!isCurrentlyOwnedBy(seasonalOwnerByDealer.get(pd.dealer.id), plan.officerId)) continue;
       const isBaseline = baselineRepIds.has(pd.seasonPlanId);
       const periodBucket = repPlanBucket.get(pd.seasonPlanId); // set only for period (selected) reps
+      if (!isBaseline && (!isTotal || !periodBucket)) continue;
       for (const l of pd.lines) {
+        if (excludedProduct(l)) continue;
         const row = ensureRow(l);
         // Snapshot-first pricing (frozen on the line) with live-Master fallback.
         const rate = num(l.rateSnapshot ?? l.product.rate);
@@ -364,32 +452,21 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
         const lineMode = (l.inputMode as PlanningMode | null) ?? "PACK_SIZE";
         const input = lineMode === "PACK_SIZE" ? l.packs.reduce((s, pk) => s + pk.quantity, 0) : l.inputValue !== null ? num(l.inputValue) : 0;
         const fig = figuresForMode(lineMode, input, rate, nbvPct);
-        let soldQty = 0, soldAmt = 0;
-        for (const e of l.monthlyEntries) { soldQty += e.saleQty; soldAmt += num(e.saleValue ?? 0); }
         // Season Baseline (qty + amount) — from the baseline representative plans.
         if (isBaseline) {
+          const dealerBaseline = filter.collectCalendarActuals ? dealerFinancials(pd.dealer, row) : undefined;
+          if (dealerBaseline) { dealerBaseline.seasonQty! += fig.totalQty ?? 0; dealerBaseline.seasonAmount! += fig.amount ?? 0; dealerBaseline.seasonNbv! += fig.nbv ?? 0; }
           row.seasonQty += fig.totalQty ?? 0;
           row.seasonAmount += fig.amount ?? 0;
-          row.seasonSales += soldQty;
-          row.seasonSalesAmount += soldAmt;
           // Drawer dataset (per officer+dealer): season plan, whole-season sales, and selected-period sales.
           const dBucket = bucketOfStatus(plan.status);
           if (dBucket) {
-            let periodQty = 0, periodAmt = 0;
-            for (const e of l.monthlyEntries) {
-              if (isTotal || selectedMonthSet.has(e.seasonMonthId)) { periodQty += e.saleQty; periodAmt += num(e.saleValue ?? 0); }
-            }
             const dc = ensureDrawer(row.productId, dBucket, plan.officerId, pd.dealer.id, pd.dealer.name);
             dc.seasonPlan.qty += fig.totalQty ?? 0; dc.seasonPlan.amount += fig.amount ?? 0; dc.seasonPlan.nbv += fig.nbv ?? 0;
-            dc.seasonSales.qty += soldQty; dc.seasonSales.amount += soldAmt; dc.seasonSales.nbv += calcNbv(soldAmt, nbvPct);
-            dc.periodSales.qty += periodQty; dc.periodSales.amount += periodAmt; dc.periodSales.nbv += calcNbv(periodAmt, nbvPct);
           }
         }
         // Period columns (Seasonal-Total view) — from the selected-bucket representative plans.
         if (isTotal && periodBucket) {
-          row.actual.qty += soldQty;
-          row.actual.amount += soldAmt;
-          row.actual.nbv += calcNbv(soldAmt, nbvPct);
           addContribution(row, {
             bucket: periodBucket, officerId: plan.officerId, officerName: officerName.get(plan.officerId) ?? plan.officerId,
             dealerId: pd.dealer.id, dealerName: pd.dealer.name, planId: plan.id, planType: "SEASONAL",
@@ -405,29 +482,16 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
   // bucket → Planned (All Months) for every product (sum across ALL months). In Month/Range view this
   // SAME pass also emits the period columns from the SELECTED months. Reuses figuresForMode / calcNbv.
   const allPlanIds = seasonPlans.map((p) => p.id);
-  if (allPlanIds.length > 0) {
-    const monthlyPlans = (await prisma.monthlyPlan.findMany({
+  const [monthlyPlans, monthlyDealers] = await Promise.all([
+    prisma.monthlyPlan.findMany({
       where: inOpenPlanningPeriod("monthlyPlan", { seasonPlanId: { in: allPlanIds } }),
       select: { seasonPlanId: true, seasonMonthId: true, status: true },
-    })) as { seasonPlanId: string; seasonMonthId: string; status: string }[];
-    // Two month gates: `mpBucket` = months in a SELECTED bucket (period columns); `mpBaseline` = months in
-    // a BASELINE bucket (Planned All Months). Both keyed by (seasonPlanId:monthId).
-    const mpBucket = new Map<string, { bucket: StatusBucket; status: string }>();
-    const mpBaseline = new Set<string>();
-    for (const mp of monthlyPlans) {
-      const b = bucketOfStatus(mp.status);
-      if (!b) continue;
-      const key = `${mp.seasonPlanId}:${mp.seasonMonthId}`;
-      if (selected.has(b)) mpBucket.set(key, { bucket: b, status: mp.status });
-      if (baselineBuckets.has(b)) mpBaseline.add(key);
-    }
-
-    if (mpBucket.size > 0 || mpBaseline.size > 0) {
-      const planDealers = (await prisma.planDealer.findMany({
-        where: { seasonPlanId: { in: allPlanIds }, dealer: { isActive: true, status: { not: "DEFAULTER" } } },
+    }),
+    prisma.planDealer.findMany({
+        where: { seasonPlanId: { in: allPlanIds }, dealer: { deletedAt: null } },
         select: {
           seasonPlanId: true,
-          dealer: { select: { id: true, name: true } },
+          dealer: { select: { id: true, name: true, isActive: true, status: true } },
           lines: {
             select: {
               productId: true,
@@ -438,60 +502,220 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
             },
           },
         },
-      })) as {
-        seasonPlanId: string;
-        dealer: { id: string; name: string };
-        lines: {
-          productId: string;
-          rateSnapshot: unknown;
-          nbvPercentSnapshot: unknown;
-          product: { name: string; technicalName: string | null; rate: unknown; nbvPercent: unknown };
-          monthlyEntries: { seasonMonthId: string; planQty: number; saleQty: number; planValue: unknown; saleValue: unknown }[];
-        }[];
-      }[];
+    }),
+  ]);
+  const monthlyOwnerByDealer = await getCurrentOwnerByDealer(monthlyDealers.map((pd) => pd.dealer.id));
+  const monthlyStatus = new Map(monthlyPlans.map((p) => [`${p.seasonPlanId}:${p.seasonMonthId}`, p.status]));
+  const mpBucket = new Map<string, { bucket: StatusBucket; status: string }>();
+  const mpBaseline = new Set<string>();
+  for (const mp of monthlyPlans) {
+    const b = bucketOfStatus(mp.status);
+    if (!b) continue;
+    const key = `${mp.seasonPlanId}:${mp.seasonMonthId}`;
+    if (selected.has(b)) mpBucket.set(key, { bucket: b, status: mp.status });
+    if (baselineBuckets.has(b)) mpBaseline.add(key);
+  }
 
-      // CURRENT-OWNERSHIP filter (same rule as the seasonal pass): a reassigned dealer is excluded from its OLD
-      // officer's aggregation. Historical MonthlyEntry/PlanDealer rows are preserved, just not shown/counted here.
-      const monthlyOwnerByDealer = await getCurrentOwnerByDealer(planDealers.map((pd) => pd.dealer.id));
-      for (const pd of planDealers) {
-        const plan = planById.get(pd.seasonPlanId);
-        if (!plan) continue;
-        if (!isCurrentlyOwnedBy(monthlyOwnerByDealer.get(pd.dealer.id), plan.officerId)) continue;
-        for (const l of pd.lines) {
-          const row = ensureRow(l);
-          // Snapshot-first pricing (frozen on the line) with live-Master fallback.
-          const rate = num(l.rateSnapshot ?? l.product.rate);
-          const nbvPct = num(l.nbvPercentSnapshot ?? l.product.nbvPercent);
-          for (const e of l.monthlyEntries) {
-            const key = `${pd.seasonPlanId}:${e.seasonMonthId}`;
-            const inBaseline = mpBaseline.has(key);
-            const mp = mpBucket.get(key);
-            if (!inBaseline && !mp) continue; // this month is in neither the baseline nor a selected bucket
-            const planInput = valueMonthly ? num(e.planValue ?? 0) : e.planQty;
-            const fig = figuresForMode(monthlyMode, planInput, rate, nbvPct);
-            // Planned (All Months) baseline — qty + amount — every baseline-gated month, always.
-            if (inBaseline) {
-              row.plannedAllMonths += fig.totalQty ?? 0;
-              row.plannedAllMonthsAmount += fig.amount ?? 0;
-            }
-            // Period columns (Month/Range view) — only the SELECTED months in a selected bucket.
-            if (mp && !isTotal && selectedMonthSet.has(e.seasonMonthId)) {
-              const sold = num(e.saleValue ?? 0);
-              row.actual.qty += e.saleQty;
-              row.actual.amount += sold;
-              row.actual.nbv += calcNbv(sold, nbvPct);
-              addContribution(row, {
-                bucket: mp.bucket, officerId: plan.officerId, officerName: officerName.get(plan.officerId) ?? plan.officerId,
-                dealerId: pd.dealer.id, dealerName: pd.dealer.name, planId: plan.id, planType: "MONTHLY",
-                version: plan.version, status: mp.status, monthId: e.seasonMonthId, monthName: monthNameById.get(e.seasonMonthId) ?? null,
-                qty: fig.totalQty ?? 0, amount: fig.amount ?? 0, nbv: fig.nbv ?? 0,
-              });
-            }
+  if (mpBucket.size > 0 || mpBaseline.size > 0) {
+    for (const pd of monthlyDealers) {
+      if (!pd.dealer.isActive || pd.dealer.status === "DEFAULTER") continue;
+      const plan = planById.get(pd.seasonPlanId);
+      if (!plan) continue;
+      if (!isCurrentlyOwnedBy(monthlyOwnerByDealer.get(pd.dealer.id), plan.officerId)) continue;
+      for (const l of pd.lines) {
+        if (excludedProduct(l) || !l.monthlyEntries.some(entry => monthNameById.has(entry.seasonMonthId))) continue;
+        const row = ensureRow(l);
+        // Snapshot-first pricing (frozen on the line) with live-Master fallback.
+        const rate = num(l.rateSnapshot ?? l.product.rate);
+        const nbvPct = num(l.nbvPercentSnapshot ?? l.product.nbvPercent);
+        for (const e of l.monthlyEntries) {
+          const key = `${pd.seasonPlanId}:${e.seasonMonthId}`;
+          if (!monthNameById.has(e.seasonMonthId)) continue;
+          const inBaseline = mpBaseline.has(key);
+          const mp = mpBucket.get(key);
+          if (!inBaseline && !mp) continue; // this month is in neither the baseline nor a selected bucket
+          const planInput = valueMonthly ? num(e.planValue ?? 0) : num(e.planQty);
+          const fig = figuresForMode(monthlyMode, planInput, rate, nbvPct);
+          // Planned (All Months) baseline — qty + amount — every baseline-gated month, always.
+          if (inBaseline) {
+            if (filter.collectCalendarActuals) { const dealer = dealerFinancials(pd.dealer, row); dealer.plannedAllMonths! += fig.totalQty ?? 0; dealer.plannedAllMonthsAmount! += fig.amount ?? 0; dealer.plannedAllMonthsNbv! += fig.nbv ?? 0; }
+            row.plannedAllMonths += fig.totalQty ?? 0;
+            row.plannedAllMonthsAmount += fig.amount ?? 0;
+          }
+          // Dealer Summary uses monthly plan amounts for the whole season or selected months.
+          // Product Plan uses seasonal targets for Seasonal Total.
+          if (!mp || (!isTotal && !selectedMonthSet.has(e.seasonMonthId))) continue;
+          if (dealerView || filter.collectCalendarActuals) {
+            const dealer = dealerFinancials(pd.dealer, row);
+            dealer.planQty! += fig.totalQty ?? 0;
+            dealer.planAmount += fig.amount ?? 0;
+            dealer.planNbv += fig.nbv ?? 0;
+            officersByBucket[mp.bucket].add(plan.officerId);
+          }
+          if (!isTotal) {
+            addContribution(row, {
+              bucket: mp.bucket, officerId: plan.officerId, officerName: officerName.get(plan.officerId) ?? plan.officerId,
+              dealerId: pd.dealer.id, dealerName: pd.dealer.name, planId: plan.id, planType: "MONTHLY",
+              version: plan.version, status: mp.status, monthId: e.seasonMonthId, monthName: monthNameById.get(e.seasonMonthId) ?? null,
+              qty: fig.totalQty ?? 0, amount: fig.amount ?? 0, nbv: fig.nbv ?? 0,
+            });
           }
         }
       }
     }
   }
+  const unplannedOfficers = new Set<string>();
+  {
+    // Actual sales come from the uploaded Sales Register months (every matched dealer, planned or not), so
+    // unplanned dealers and months without a monthly plan can be shown. A dealer-month the upload store
+    // does not cover yet (uploaded before it existed) keeps its existing MonthlyEntry actuals.
+    type DealerPlan = (typeof monthlyDealers)[number];
+    const dealerPlans = new Map<string, DealerPlan>();
+    for (const pd of monthlyDealers) {
+      const plan = planById.get(pd.seasonPlanId)!;
+      if (!isCurrentlyOwnedBy(monthlyOwnerByDealer.get(pd.dealer.id), plan.officerId)) continue;
+      const existing = dealerPlans.get(pd.dealer.id);
+      if (!existing || compareSalesPlans(plan, planById.get(existing.seasonPlanId)!) < 0)
+        dealerPlans.set(pd.dealer.id, pd);
+    }
+
+    const monthByKey = new Map<string, string>(season.months.flatMap((m) => m.calendarYear && m.calendarMonth
+      ? [[`${m.calendarYear}-${String(m.calendarMonth).padStart(2, "0")}`, m.id] as const] : []));
+    const uploads = await prisma.salesUploadMonth.findMany({
+      where: { monthKey: { in: [...monthByKey.keys()] } },
+      select: {
+        monthKey: true,
+        complete: true,
+        coveredDealerIds: true,
+        actuals: {
+          where: {
+            dealer: {
+              deletedAt: null,
+              OR: [
+                { id: { in: [...dealerPlans.keys()] } },
+                { assignments: { some: { officerId: { in: [...officerName.keys()] }, effectiveTo: null } } },
+              ],
+            },
+          },
+          select: {
+            dealerId: true, productId: true, quantity: true, amount: true,
+            dealer: { select: { id: true, name: true } },
+            product: { select: { name: true, technicalName: true, rate: true, nbvPercent: true } },
+          },
+        },
+      },
+    });
+    const uploadByMonth = new Map(uploads.map((upload) => [monthByKey.get(upload.monthKey)!, upload]));
+    const covered = (monthId: string, dealerId: string) => {
+      const upload = uploadByMonth.get(monthId);
+      return !!upload && (upload.complete || upload.coveredDealerIds.includes(dealerId));
+    };
+    const actualOwners = await getCurrentOwnerByDealer(uploads.flatMap((upload) => upload.actuals.map((actual) => actual.dealerId)));
+    function addActual(
+      dealer: { id: string; name: string },
+      monthId: string,
+      line: Parameters<typeof ensureRow>[0],
+      qty: number,
+      amount: number,
+      nbvPercent: number,
+      review?: { notice?: string; nbvPending?: boolean; units: { unit: string; quantity: string }[] },
+    ) {
+      if (excludedProduct(line)) return;
+      if (!qty && !amount) return;
+      const pd = dealerPlans.get(dealer.id);
+      const officerId = actualOwners.get(dealer.id) ?? monthlyOwnerByDealer.get(dealer.id)
+        ?? (pd ? planById.get(pd.seasonPlanId)?.officerId : undefined);
+      if (!officerId || !officerName.has(officerId)) return;
+      const state = pd ? monthlyStatus.get(`${pd.seasonPlanId}:${monthId}`) : undefined;
+      const bucket = state ? bucketOfStatus(state) : null;
+      const inSeason = includesTerritorySale(bucket, baselineBuckets, includeUnplanned);
+      const inPeriod = (isTotal || selectedMonthSet.has(monthId))
+        && includesTerritorySale(bucket, selected, includeUnplanned);
+      if (!inSeason && !inPeriod) return;
+      const row = ensureRow(line);
+      const nbv = review?.nbvPending ? 0 : calcNbv(amount, nbvPercent);
+      const addUnits = (current: { unit: string; quantity: number }[] = []) => {
+        const units = new Map(current.map(row => [row.unit, row.quantity]));
+        for (const entry of review?.units ?? []) units.set(entry.unit, (units.get(entry.unit) ?? 0) + Number(entry.quantity));
+        return [...units].map(([unit, quantity]) => ({ unit, quantity }));
+      };
+      if (filter.collectCalendarActuals) calendarActuals.push({
+        monthKey: monthKeyById.get(monthId) ?? monthId,
+        dealerId: dealer.id, productId: row.productId, qty, amount, nbv,
+        season: inSeason, period: inPeriod, nbvPending: review?.nbvPending,
+        units: (review?.units ?? []).map(unit => ({ unit: unit.unit, quantity: Number(unit.quantity) })),
+      });
+      const drawerBucket = includeUnplanned && bucket !== "approved" ? "unplanned" : bucket;
+      const drawer = ensureDrawer(row.productId, drawerBucket ?? "unplanned", officerId, dealer.id, dealer.name);
+      if (inSeason) {
+        const financials = dealerFinancials(dealer, row);
+        financials.seasonUnits = addUnits(financials.seasonUnits);
+        financials.seasonSales! += qty;
+        financials.seasonSalesAmount! += amount;
+        row.seasonSalesUnits = addUnits(row.seasonSalesUnits);
+        row.seasonSales += qty;
+        row.seasonSalesAmount += amount;
+        drawer.seasonSales.qty += qty;
+        drawer.seasonSales.amount += amount;
+        drawer.seasonSales.nbv += nbv;
+      }
+      if (inPeriod) {
+        if (review?.nbvPending) row.nbvPending = true;
+        if (review?.notice) row.reviewNotice = review.notice;
+        row.periodSalesUnits = addUnits(row.periodSalesUnits);
+        row.actual.qty += qty;
+        row.actual.amount += amount;
+        row.actual.nbv += nbv;
+        drawer.periodSales.qty += qty;
+        drawer.periodSales.amount += amount;
+        drawer.periodSales.nbv += nbv;
+        {
+          const financials = dealerFinancials(dealer, row);
+          if (review?.nbvPending) financials.nbvPending = true;
+          if (review?.notice) financials.reviewNotice = review.notice;
+          financials.actualUnits = addUnits(financials.actualUnits);
+          financials.actualQty += qty;
+          financials.actualAmount += amount;
+          financials.actualNbv += nbv;
+          if (dealerView && drawerBucket && drawerBucket !== "unplanned")
+            officersByBucket[drawerBucket].add(officerId);
+        }
+        if (includeUnplanned && bucket !== "approved") unplannedOfficers.add(officerId);
+      }
+    }
+
+    for (const upload of uploads) {
+      const monthId = monthByKey.get(upload.monthKey)!;
+      for (const actual of upload.actuals) {
+        if (!covered(monthId, actual.dealerId)) continue;
+        const pd = dealerPlans.get(actual.dealerId);
+        const survivor = eff.effId(actual.productId);
+        const line = pd?.lines.find((line) => line.productId === survivor);
+        addActual(actual.dealer, monthId, actual, num(actual.quantity), num(actual.amount),
+          num(line?.nbvPercentSnapshot ?? eff.meta(survivor)?.nbvPercent ?? actual.product.nbvPercent));
+      }
+    }
+    // Keep existing Sales Upload actuals for dealer/months the upload store does not cover yet.
+    for (const pd of dealerPlans.values()) {
+      for (const line of pd.lines) {
+        for (const entry of line.monthlyEntries) {
+          if (!monthNameById.has(entry.seasonMonthId) || covered(entry.seasonMonthId, pd.dealer.id))
+            continue;
+          addActual(pd.dealer, entry.seasonMonthId, line, num(entry.saleQty), num(entry.saleValue ?? 0),
+            num(line.nbvPercentSnapshot ?? line.product.nbvPercent));
+        }
+      }
+    }
+  }
+
+  // Quantities in different units have no single scalar total. The original unit
+  // balances stay available for display; amounts and known NBV remain complete.
+  for (const row of productRows.values()) {
+    if ((row.seasonSalesUnits?.length ?? 0) > 1) row.seasonSales = 0;
+    if ((row.periodSalesUnits?.length ?? 0) > 1) row.actual.qty = 0;
+  }
+  for (const row of dealerProducts.values())
+    if ((row.actualUnits?.length ?? 0) > 1) row.actualQty = 0;
 
   // Derived Territory Plan comparison columns. Source aggregates above remain unchanged; only the
   // signed Territory Plan direction is applied here (operational monthly/sales position minus season baseline).
@@ -504,9 +728,10 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
   }
 
   // Officer breakdown — derived from the SAME contributions (no separate logic).
-  const officersByBucket: Record<StatusBucket, Set<string>> = { approved: new Set(), submitted: new Set(), draft: new Set() };
-  for (const c of contributions) officersByBucket[c.bucket].add(c.officerId);
-  const includedOfficerIds = new Set<string>([...officersByBucket.approved, ...officersByBucket.submitted, ...officersByBucket.draft]);
+  if (!dealerView) {
+    for (const c of contributions) officersByBucket[c.bucket].add(c.officerId);
+  }
+  const includedOfficerIds = new Set<string>([...officersByBucket.approved, ...officersByBucket.submitted, ...officersByBucket.draft, ...unplannedOfficers]);
   const refs = (ids: Set<string>): OfficerRef[] => [...ids].map((id) => ({ id, name: officerName.get(id) ?? id })).sort((a, b) => a.name.localeCompare(b.name));
   // Per-product officer counts per bucket.
   for (const row of productRows.values()) {
@@ -520,8 +745,16 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
     total: officers.length,
     includedCount: includedOfficerIds.size,
     byBucket: { approved: refs(officersByBucket.approved), submitted: refs(officersByBucket.submitted), draft: refs(officersByBucket.draft) },
-    excluded: officers.filter((o) => !includedOfficerIds.has(o.id)).map((o) => ({ name: o.name, reason: "No plan in the selected states" })),
+    ...(includeUnplanned ? { withUnplannedSales: refs(unplannedOfficers) } : {}),
+    excluded: officers.filter((o) => !includedOfficerIds.has(o.id)).map((o) => ({ name: o.name, reason: "No plan or sales for this selection" })),
   };
+
+  if (dealerView) {
+    const rows = [...dealerProducts.values()];
+    const names = await loadDealerAliasNameMap([...new Set(rows.map((dealer) => dealer.dealerId))]);
+    for (const row of rows) row.name = names.get(row.dealerId) ?? row.name;
+    return { ...base, officers: officerBreakdown, products: [], dealerProducts: rows, ...(filter.collectCalendarActuals ? { calendarActuals, calendarCredits } : {}) };
+  }
 
   // Annotate clearance (group-specific, by groupId + productId) — display-only.
   const clearance = await clearanceMapForGroup(groupId);
@@ -543,9 +776,13 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
       for (const d of row.drawer) { const a = drawerAliasNames.get(d.dealerId); if (a) d.dealerName = a; }
       for (const c of row.contributions) { const a = drawerAliasNames.get(c.dealerId); if (a) c.dealerName = a; }
     }
+    for (const row of dealerProducts.values()) row.name = drawerAliasNames.get(row.dealerId) ?? row.name;
   }
 
   // Season-stable ordering so products don't disappear/reorder when only the period selection changes.
   const products = [...productRows.values()].sort((a, b) => b.seasonQty - a.seasonQty || b.total.amount - a.total.amount);
-  return { ...base, officers: officerBreakdown, products };
+  return { ...base, officers: officerBreakdown, products, ...(filter.collectCalendarActuals ? { calendarActuals, calendarCredits } : {}),
+    ...(filter.collectCalendarActuals ? { dealerProducts: [...dealerProducts.values()] } : {}),
+    // Dealer-product rows behind every product: the Category / Plan View sidebars list who sold each one.
+    creditDealerProducts: [...dealerProducts.values()] };
 }

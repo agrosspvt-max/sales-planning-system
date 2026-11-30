@@ -13,6 +13,7 @@ import { loadDealerAliasNameMap } from "@/lib/dealer-display-name.server";
 import { saveMonthlySchema } from "@/lib/validations/planning";
 import { figuresForMode, isQuantityMode, type PlanningMode } from "@/lib/calc";
 import { getEditableMonthMap, assertMonthOpen } from "./planning-state.server";
+import { configuredSeasonMonths } from "./group-report-period";
 import { isMonthEditable, type MonthStatus } from "./planning-state";
 
 function num(d: unknown): number {
@@ -46,7 +47,7 @@ export async function getMonthly(ctx: AuthContext, planId: string) {
   const [season, planDealers, months] = await Promise.all([
     prisma.season.findUnique({
       where: inOpenPlanningPeriod("season", { id: plan.seasonId }),
-      select: { name: true, year: true, monthlyMode: true },
+      select: { name: true, year: true, monthlyMode: true, startMonth:true,startYear:true,endMonth:true,endYear:true },
     }),
     prisma.planDealer.findMany({
       where: { seasonPlanId: planId },
@@ -84,6 +85,7 @@ export async function getMonthly(ctx: AuthContext, planId: string) {
       const status = ((m as { status?: string }).status as MonthStatus) ?? "OPEN";
       return { id: m.id, name: m.name, calendarMonth: m.calendarMonth, calendarYear: m.calendarYear, order: m.order, status, editable: isMonthEditable(status) };
     }),
+    summaryMonths: calendarRows(configuredSeasonMonths({...season,months})).map(m=>({...m,status:m.status as MonthStatus,editable:false})),
     dealers: buildMonthlyDealers(planDealers, months, monthlyMode, eff, clearance, aliasNames),
   };
 }
@@ -127,7 +129,7 @@ export function buildMonthlyDealers(
                 : 0;
           const seasonalFig = figuresForMode(seasonalMode, seasonalInput, rate, nbvPercent);
           const target = targetForMonthlyMode(seasonalFig, monthlyMode);
-          return { line, rate, nbvPercent, target };
+          return { line, rate, nbvPercent, target, seasonalFig };
         })
         .filter(
           (x) =>
@@ -141,7 +143,7 @@ export function buildMonthlyDealers(
             x.line.monthlyEntries.length > 0,
         )
         .sort((a, b) => a.line.product.name.localeCompare(b.line.product.name))
-        .map(({ line, rate, nbvPercent, target }) => {
+        .map(({ line, rate, nbvPercent, target, seasonalFig }) => {
           const entryByMonth = new Map(line.monthlyEntries.map((e) => [e.seasonMonthId, e]));
           return {
             planLineId: line.id,
@@ -158,11 +160,13 @@ export function buildMonthlyDealers(
             // State Product Master NBV% (live master, ignores the plan snapshot) — used for Planned NBV.
             masterNbvPercent: num(line.product.nbvPercent),
             target,
+            seasonPlanAmount: seasonalFig.amount ?? 0,
+            seasonPlanNbv: seasonalFig.nbv ?? 0,
             monthly: Object.fromEntries(
               months.map((m) => {
                 const e = entryByMonth.get(m.id);
                 const plan = valueMode ? num(e?.planValue ?? 0) : e?.planQty ?? 0;
-                const sale = valueMode ? num(e?.saleValue ?? 0) : e?.saleQty ?? 0;
+                const sale = valueMode ? num(e?.saleValue ?? 0) : num(e?.saleQty ?? 0);
                 // Actual SALES VALUE comes only from the uploaded Sales file.
                 const saleAmount = num(e?.saleValue ?? 0);
                 return [m.id, { plan, sale, saleAmount }];
@@ -176,7 +180,8 @@ export function buildMonthlyDealers(
 interface MonthlyEntryRow {
   seasonMonthId: string;
   planQty: number;
-  saleQty: number;
+  // Prisma returns Decimal(18,6). Keep it unknown like the other numeric DB fields and convert with num().
+  saleQty: unknown;
   planValue: unknown;
   saleValue: unknown;
 }

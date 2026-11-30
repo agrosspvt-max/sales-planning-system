@@ -1,0 +1,238 @@
+import { categoryForNbv, type Category } from "@/lib/product-category";
+
+/** Product Plan "View Type": the original product rows, NBV categories, or seasonal-target split. */
+export type ProductPlanView = "product" | "category" | "plan";
+export const PRODUCT_PLAN_VIEWS: { value: ProductPlanView; label: string }[] = [
+  { value: "product", label: "Product View" },
+  { value: "category", label: "Category View" },
+  { value: "plan", label: "Plan View" },
+];
+
+type Units = { unit: string; quantity: number }[];
+type Measure = { qty: number; amount: number; nbv: number };
+
+/** Additive Product Plan figures. Remaining and Pending are derived, exactly as for a product row. */
+export interface PlanFigures {
+  seasonQty: number;
+  seasonAmount: number;
+  plannedAllMonths: number;
+  plannedAllMonthsAmount: number;
+  seasonSales: number;
+  seasonSalesAmount: number;
+  total: Measure;
+  actual: Measure;
+}
+export interface PlanSplit {
+  planned: PlanFigures;
+  unplanned: PlanFigures;
+}
+
+/** The figures a Product Plan table row renders. */
+export interface ViewFigures extends PlanFigures {
+  remaining: number;
+  remainingAmount: number;
+  pendingSales: number;
+  pendingAmount: number;
+  nbvPending?: boolean;
+  seasonSalesUnits?: Units;
+  periodSalesUnits?: Units;
+}
+export interface ViewProduct extends ViewFigures {
+  productId: string;
+  productName: string;
+  nbvPercent: number;
+  isClearance?: boolean;
+  clearanceQty?: number | null;
+}
+export interface ViewGroup extends ViewFigures {
+  key: string;
+  label: string;
+  category?: Category | null;
+  /** Products behind this row, highest Act. Amt (selected period) first. */
+  products: ViewProduct[];
+}
+
+interface SourceProduct extends ViewFigures {
+  productId: string;
+  productName: string;
+  nbvPercent: number;
+  isClearance?: boolean;
+  clearanceQty?: number | null;
+  planSplit?: PlanSplit;
+}
+
+// Subtraction of sums can leave float dust (1e-12); keep quantities at 6 and money at 4 decimals.
+const roundQty = (value: number) => Math.round(value * 1e6) / 1e6 || 0;
+const roundMoney = (value: number) => Math.round(value * 1e4) / 1e4 || 0;
+const emptyMeasure = (): Measure => ({ qty: 0, amount: 0, nbv: 0 });
+export const emptyPlanFigures = (): PlanFigures => ({
+  seasonQty: 0, seasonAmount: 0, plannedAllMonths: 0, plannedAllMonthsAmount: 0,
+  seasonSales: 0, seasonSalesAmount: 0, total: emptyMeasure(), actual: emptyMeasure(),
+});
+
+function addFigures(target: PlanFigures, source: PlanFigures, sign = 1) {
+  target.seasonQty += sign * source.seasonQty;
+  target.seasonAmount += sign * source.seasonAmount;
+  target.plannedAllMonths += sign * source.plannedAllMonths;
+  target.plannedAllMonthsAmount += sign * source.plannedAllMonthsAmount;
+  target.seasonSales += sign * source.seasonSales;
+  target.seasonSalesAmount += sign * source.seasonSalesAmount;
+  for (const key of ["total", "actual"] as const) {
+    target[key].qty += sign * source[key].qty;
+    target[key].amount += sign * source[key].amount;
+    target[key].nbv += sign * source[key].nbv;
+  }
+}
+function rounded(figures: PlanFigures): PlanFigures {
+  const measure = (m: Measure) => ({ qty: roundQty(m.qty), amount: roundMoney(m.amount), nbv: roundMoney(m.nbv) });
+  return {
+    seasonQty: roundQty(figures.seasonQty), seasonAmount: roundMoney(figures.seasonAmount),
+    plannedAllMonths: roundQty(figures.plannedAllMonths), plannedAllMonthsAmount: roundMoney(figures.plannedAllMonthsAmount),
+    seasonSales: roundQty(figures.seasonSales), seasonSalesAmount: roundMoney(figures.seasonSalesAmount),
+    total: measure(figures.total), actual: measure(figures.actual),
+  };
+}
+function baseFigures(row: PlanFigures): PlanFigures {
+  return {
+    seasonQty: row.seasonQty, seasonAmount: row.seasonAmount,
+    plannedAllMonths: row.plannedAllMonths, plannedAllMonthsAmount: row.plannedAllMonthsAmount,
+    seasonSales: row.seasonSales, seasonSalesAmount: row.seasonSalesAmount,
+    total: { ...row.total }, actual: { ...row.actual },
+  };
+}
+/** Same Territory Plan rules as a product row: Remaining = Planned (All Months) − Season; Pending = Sales − Season. */
+function derive(figures: PlanFigures, extra: Pick<ViewFigures, "nbvPending" | "seasonSalesUnits" | "periodSalesUnits">): ViewFigures {
+  return {
+    ...figures,
+    remaining: roundQty(figures.plannedAllMonths - figures.seasonQty),
+    remainingAmount: roundMoney(figures.plannedAllMonthsAmount - figures.seasonAmount),
+    pendingSales: roundQty(figures.seasonSales - figures.seasonQty),
+    pendingAmount: roundMoney(figures.seasonSalesAmount - figures.seasonAmount),
+    ...(extra.nbvPending ? { nbvPending: true } : {}),
+    ...(extra.seasonSalesUnits?.length ? { seasonSalesUnits: extra.seasonSalesUnits } : {}),
+    ...(extra.periodSalesUnits?.length ? { periodSalesUnits: extra.periodSalesUnits } : {}),
+  };
+}
+function unitUnion(rows: (Units | undefined)[]): Units | undefined {
+  const map = new Map<string, number>();
+  for (const units of rows) for (const unit of units ?? []) map.set(unit.unit, (map.get(unit.unit) ?? 0) + unit.quantity);
+  return map.size ? [...map].map(([unit, quantity]) => ({ unit, quantity })) : undefined;
+}
+const hasFigures = (row: ViewFigures) =>
+  [row.seasonQty, row.seasonAmount, row.plannedAllMonths, row.plannedAllMonthsAmount, row.seasonSales, row.seasonSalesAmount,
+    row.total.qty, row.total.amount, row.total.nbv, row.actual.qty, row.actual.amount, row.actual.nbv].some(Boolean);
+const bySales = (a: ViewProduct, b: ViewProduct) =>
+  b.actual.amount - a.actual.amount || b.seasonSalesAmount - a.seasonSalesAmount || a.productName.localeCompare(b.productName);
+
+function viewProduct(row: SourceProduct, figures: PlanFigures): ViewProduct {
+  return {
+    productId: row.productId, productName: row.productName, nbvPercent: row.nbvPercent,
+    ...(row.isClearance ? { isClearance: true, clearanceQty: row.clearanceQty ?? null } : {}),
+    ...derive(figures, row),
+  };
+}
+function group(key: string, label: string, products: ViewProduct[], category?: Category | null): ViewGroup {
+  const sum = emptyPlanFigures();
+  for (const product of products) addFigures(sum, product);
+  return {
+    key, label, ...(category !== undefined ? { category } : {}),
+    ...derive(rounded(sum), {
+      nbvPending: products.some((product) => product.nbvPending),
+      seasonSalesUnits: unitUnion(products.map((product) => product.seasonSalesUnits)),
+      periodSalesUnits: unitUnion(products.map((product) => product.periodSalesUnits)),
+    }),
+    products: [...products].sort(bySales),
+  };
+}
+
+/** One row per NBV category (category list order), then Uncategorized; a row's figures are the sum of its products. */
+export function categoryViewRows(products: readonly SourceProduct[], categories: readonly Category[]): ViewGroup[] {
+  const buckets = new Map<string, { category: Category | null; products: ViewProduct[] }>();
+  for (const row of products) {
+    const category = row.nbvPending ? null : categoryForNbv(row.nbvPercent, [...categories]);
+    const key = category?.id ?? "uncategorized";
+    const bucket = buckets.get(key) ?? { category, products: [] };
+    bucket.products.push(viewProduct(row, baseFigures(row)));
+    buckets.set(key, bucket);
+  }
+  const order = new Map(categories.map((category, index) => [category.id, index]));
+  return [...buckets.entries()]
+    .sort(([a], [b]) => (order.get(a) ?? Number.MAX_SAFE_INTEGER) - (order.get(b) ?? Number.MAX_SAFE_INTEGER))
+    .map(([key, bucket]) => group(key, bucket.category?.name ?? "Uncategorized", bucket.products, bucket.category));
+}
+
+/** Planned (dealer has a seasonal target for the product) and Unplanned rows; together they equal the product totals. */
+export function planViewRows(products: readonly SourceProduct[]): ViewGroup[] {
+  const planned: ViewProduct[] = [], unplanned: ViewProduct[] = [];
+  for (const row of products) {
+    if (!row.planSplit) {
+      // Without a split (e.g. a cached response), everything stays visible and unclassified as Unplanned.
+      unplanned.push(viewProduct(row, baseFigures(row)));
+      continue;
+    }
+    const plannedPart = viewProduct(row, row.planSplit.planned);
+    const unplannedPart = viewProduct(row, row.planSplit.unplanned);
+    if (hasFigures(plannedPart)) planned.push(plannedPart);
+    if (hasFigures(unplannedPart)) unplanned.push(unplannedPart);
+  }
+  return [group("planned", "Planned", planned), group("unplanned", "Unplanned", unplanned)];
+}
+
+interface SplitDealerRow {
+  dealerId: string;
+  productId: string;
+  seasonQty?: number;
+  seasonAmount?: number;
+  plannedAllMonths?: number;
+  plannedAllMonthsAmount?: number;
+  seasonSales?: number;
+  seasonSalesAmount?: number;
+  actualQty: number;
+  actualAmount: number;
+  actualNbv: number;
+}
+interface SplitProductRow extends PlanFigures {
+  productId: string;
+  contributions: { dealerId: string; qty: number; amount: number; nbv: number }[];
+}
+
+/**
+ * Split each product by whether the dealer holds a seasonal target (Season Baseline) for it.
+ * Planned takes the targeted dealers' season, all-month, sales and period-plan figures; Unplanned is the
+ * remainder of the product row, so Planned + Unplanned always equals the Product View figures.
+ */
+export function computePlanSplits(products: readonly SplitProductRow[], dealerRows: readonly SplitDealerRow[]) {
+  const targeted = new Set<string>();
+  const plannedByProduct = new Map<string, PlanFigures>();
+  for (const row of dealerRows) {
+    if (!((row.seasonQty ?? 0) > 0 || (row.seasonAmount ?? 0) > 0)) continue;
+    targeted.add(`${row.dealerId}:${row.productId}`);
+    const planned = plannedByProduct.get(row.productId) ?? emptyPlanFigures();
+    planned.seasonQty += row.seasonQty ?? 0;
+    planned.seasonAmount += row.seasonAmount ?? 0;
+    planned.plannedAllMonths += row.plannedAllMonths ?? 0;
+    planned.plannedAllMonthsAmount += row.plannedAllMonthsAmount ?? 0;
+    planned.seasonSales += row.seasonSales ?? 0;
+    planned.seasonSalesAmount += row.seasonSalesAmount ?? 0;
+    planned.actual.qty += row.actualQty;
+    planned.actual.amount += row.actualAmount;
+    planned.actual.nbv += row.actualNbv;
+    plannedByProduct.set(row.productId, planned);
+  }
+  const splits = new Map<string, PlanSplit>();
+  for (const product of products) {
+    const planned = plannedByProduct.get(product.productId) ?? emptyPlanFigures();
+    // Period Plan follows the same contributions the product total is built from (seasonal targets in
+    // Seasonal Total, monthly plans for a month or range), counted Planned for targeted dealers only.
+    for (const contribution of product.contributions)
+      if (targeted.has(`${contribution.dealerId}:${product.productId}`)) {
+        planned.total.qty += contribution.qty;
+        planned.total.amount += contribution.amount;
+        planned.total.nbv += contribution.nbv;
+      }
+    const unplanned = baseFigures(product);
+    addFigures(unplanned, planned, -1);
+    splits.set(product.productId, { planned: rounded(planned), unplanned: rounded(unplanned) });
+  }
+  return splits;
+}

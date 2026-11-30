@@ -158,12 +158,14 @@ interface ExportContext {
 
 type PlanExport = ExportContext & (
   | { view: "dealer"; rows: DealerFinancialRow[]; layout?: DealerSummaryLayout }
-  | { view: "product"; rows: (ProductFigures & { productName: string })[]; showAmounts: boolean; baseline: string; creditSummary?: ProductCreditSummary }
+  | { view: "product"; rows: (ProductFigures & { productName: string })[]; showAmounts: boolean; baseline: string; creditSummary?: ProductCreditSummary;
+      /** Product Plan View Type: first-column heading and the sheet's "View" line (Product View when omitted). */
+      rowLabel?: string; viewLabel?: string }
 );
 
 export function buildGroupPlanWorkbook(xlsx: typeof XLSX, options: PlanExport) {
   const title = options.view === "dealer" ? "Territory Plan" : "Product Plan";
-  const firstColumn = options.view === "dealer" ? "Dealer" : "Product";
+  const firstColumn = options.view === "dealer" ? "Dealer" : options.rowLabel ?? "Product";
   const context = [
     [`${options.group} — ${title}`],
     ["Season", options.season],
@@ -172,7 +174,10 @@ export function buildGroupPlanWorkbook(xlsx: typeof XLSX, options: PlanExport) {
     ["Included Plans", options.plans],
     ["Category", options.category],
   ];
-  if (options.view === "product") context.push(["Season Baseline", options.baseline]);
+  if (options.view === "product") {
+    context.push(["Season Baseline", options.baseline]);
+    if (options.viewLabel) context.push(["View", options.viewLabel]);
+  }
 
   function writeWorkbook(
     columns: readonly { label: string; format: Format }[],

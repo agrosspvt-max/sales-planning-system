@@ -7,6 +7,7 @@ import { getGroupProductPlan, type GroupPlanFilter, type GroupProductPlan } from
 import { calendarReportRange, configuredSeasonMonths, financialYearMonths, monthKey, selectedReportMonths } from "./group-report-period";
 import { mergeGroupReports } from "./group-report-merge";
 import type { DealerCreditRecord } from "./dealer-credit-adjustments";
+import { computePlanSplits } from "./product-plan-views";
 
 const seasonStart = (source: { year: number; startYear?: number | null; startMonth?: number | null }) =>
   (source.startYear ?? source.year) * 12 + (source.startMonth ?? 1);
@@ -102,6 +103,11 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
   result.seasonName = customRange ? "Calendar period" : annual ? `FY ${filter.financialYear}–${String(filter.financialYear! + 1).slice(-2)}` : `${season.name} ${season.year}`;
   result.months = months;
   result.filter = { ...filter, buckets: reports[0].filter.buckets, monthIds: chosen.map(month => month.id), includeUnplanned: reports.some(r => r.filter.includeUnplanned) };
+  // Plan View: split before dealer rows lose their season fields and products lose their contributions.
+  if (filter.productView === "plan" && !summary && !filter.dealerPlan && filter.groupBy !== "dealer" && !dealerId) {
+    const splits = computePlanSplits(result.products, result.dealerProducts ?? []);
+    for (const row of result.products) row.planSplit = splits.get(row.productId);
+  }
   if (summary) {
     result.dealerSummaryLayout = filter.view === "month" ? "month" : !annual && filter.view === "total" ? "season" : "range";
     result.openingBalanceAvailable = result.dealerSummaryLayout !== "month" || !!monthSeason;

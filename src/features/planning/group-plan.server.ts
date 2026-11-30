@@ -18,6 +18,7 @@ import { deriveTerritoryPlanMetrics } from "./group-plan-metrics";
 import type { DealerProductFinancialRow } from "./group-dealer-summary";
 import { salesPartyNames } from "@/features/tally/sales-party-names";
 import type { DealerCreditRecord } from "./dealer-credit-adjustments";
+import type { PlanSplit } from "./product-plan-views";
 import { salesProductReview } from "@/features/tally/sales-product-review";
 import { recordedLedgerAmounts } from "@/lib/tally-ledger-amounts";
 import { isExcludedSalesProduct } from "@/features/tally/sales-reporting-products";
@@ -74,6 +75,8 @@ export interface GroupPlanFilter {
   calendarTo?: string;
   dealerPlan?: boolean;
   dealerSummary?: boolean;
+  // Product Plan "Plan View": attach each product's Planned / Unplanned split to the report.
+  productView?: "plan";
   planDealerId?: string;
   // Internal report scope; callers resolve these from the authorized calendar, never raw query data.
   calendarMonths?: GroupProductPlan["months"];
@@ -143,6 +146,8 @@ export interface GroupProductRow {
   // measures. Built from the baseline (Approved by default) seasonal plans + their monthly actuals, so it
   // sums to the grid's season columns. The drawer's metric switcher just picks which triple to display.
   drawer: DrawerContribution[];
+  // Product Plan "Plan View" only: this product split by whether the dealer holds a seasonal target.
+  planSplit?: PlanSplit;
 }
 export interface DrawerMeasure { qty: number; amount: number; nbv: number }
 export interface DrawerContribution {

@@ -89,6 +89,7 @@ function load<T>(file: string): T {
     Map,
     Buffer,
     JSON,
+    structuredClone,
     URL,
   });
   return mod.exports as T;
@@ -988,6 +989,7 @@ async function main() {
   modules["@/lib/dealer-display-name.server"] = { loadDealerAliasNameMap: async () => new Map() };
   modules["@/lib/dealer-ownership"] = load("src/lib/dealer-ownership.ts");
   modules["@/lib/scope"] = load("src/lib/scope.ts");
+  modules["./group-report-period"] = load("src/features/planning/group-report-period.ts");
   const territory = load<typeof import("@/features/planning/group-plan.server")>(
     "src/features/planning/group-plan.server.ts",
   );
@@ -1080,6 +1082,33 @@ async function main() {
   console.log("Territory approval filters, missing-plan capture, returns and deduplication: PASS");
 
   modules["./group-plan.server"] = territory;
+  modules["./group-report-merge"] = load("src/features/planning/group-report-merge.ts");
+  const durationService = load<typeof import("@/features/planning/group-report.server")>("src/features/planning/group-report.server.ts");
+  modules["./group-report.server"] = durationService;
+  const durationReport = await durationService.getGroupReport(actor,group.id,"sales-season",{buckets:["approved"],includeUnplanned:true,view:"month",monthIds:[],fromMonthId:"sales-old",groupBy:"dealer",dealerPlan:true,planDealerId:"a"});
+  const durationA = durationReport.dealerProducts!.find(row => row.dealerId === "a" && row.productId === "sales-product")!;
+  assert.equal(durationA.planAmount,5500);
+  assert.equal(durationA.planQty,55);
+  assert.equal(durationA.actualAmount,1040);
+  assert.equal(durationA.actualQty,14.4);
+  assert.equal(durationA.planNbv,2750);
+  assert.equal(durationReport.dealerProducts!.reduce((sum,row)=>sum+row.actualAmount,0),1040);
+  assert.ok(durationReport.dealerOptions!.some(row=>row.id==="a"));
+  await assert.rejects(()=>durationService.getGroupReport({...actor,role:db.Role.REGIONAL_MANAGER,groupId:group.id},group.id,"sales-season",{buckets:["approved"],view:"total",monthIds:[],stateIds:["unauthorized-state"]}), (error: unknown) => error instanceof ApiError && error.status === 403);
+  const annualReport = await durationService.getGroupReport(actor,group.id,"sales-season",{buckets:["approved"],includeUnplanned:true,view:"month",monthIds:[],fromMonthId:"2026-04",financialYear:2026,groupBy:"dealer"});
+  assert.equal(annualReport.months.length,12);
+  assert.equal(annualReport.months[0].id,"2026-04");
+  assert.equal(annualReport.months[11].id,"2027-03");
+  assert.equal(annualReport.dealerProducts!.reduce((sum,row)=>sum+row.actualAmount,0),1740,"FY selected April uses exactly April evidence");
+  const emptyHistoricalYear = await durationService.getGroupReport(actor,group.id,"sales-season",{buckets:["approved"],includeUnplanned:true,view:"total",monthIds:[],financialYear:2025,groupBy:"dealer"});
+  assert.equal(emptyHistoricalYear.dealerProducts!.reduce((sum,row)=>sum+row.actualAmount,0),0,"2025–26 cannot include April/November 2026");
+  await prisma.season.update({where:{id:"sales-season"},data:{startMonth:4,startYear:2026,endMonth:10,endYear:2026}});
+  const trimmed = await durationService.getGroupReport(actor,group.id,"sales-season",{buckets:["approved"],includeUnplanned:true,view:"total",monthIds:[],groupBy:"dealer"});
+  assert.equal(trimmed.months.some(month=>month.calendarMonth===11),false,"old November month retained in storage is outside configured duration");
+  assert.equal(trimmed.dealerProducts!.reduce((sum,row)=>sum+row.actualAmount,0),1740);
+  assert.ok(await prisma.seasonMonth.findUnique({where:{id:"sales-month"}}),"boundary correction preserves historical months");
+  await prisma.season.update({where:{id:"sales-season"},data:{startMonth:null,startYear:null,endMonth:null,endYear:null}});
+  console.log("Dealer duration report: monthly quantity/amount/NBV, exact selected sales and unauthorized-state rejection: PASS");
   modules["./dealer-bill-presentation"] = load("src/features/planning/dealer-bill-presentation.ts");
   modules["./dealer-sales-breakdown"] = load("src/features/planning/dealer-sales-breakdown.ts");
   const billService = load<typeof import("@/features/planning/dealer-sales-bills.server")>(

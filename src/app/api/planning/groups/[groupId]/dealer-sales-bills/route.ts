@@ -1,3 +1,4 @@
+export const maxDuration = 120;
 import { type NextRequest } from "next/server";
 import { handle, ok, requireAuth, ApiError } from "@/lib/http";
 import { readGroupPlanFilter } from "@/features/planning/group-plan-query.server";

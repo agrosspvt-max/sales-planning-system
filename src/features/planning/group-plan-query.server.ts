@@ -5,6 +5,10 @@ import { ALL_BUCKETS, type GroupPlanFilter, type StatusBucket } from "./group-pl
 export function readGroupPlanFilter(q: URLSearchParams): GroupPlanFilter {
   const rawView = q.get("view") ?? "total";
   return {
+    dealerPlan: q.get("dealerPlan") === "true",
+    planDealerId: q.get("planDealerId")?.trim() || undefined,
+    stateIds: q.get("states")?.split(",").map(s => s.trim()).filter(Boolean),
+    financialYear: q.has("financialYear") ? Number(q.get("financialYear")) : undefined,
     buckets: (q.get("buckets") ?? "approved")
       .split(",")
       .map((s) => s.trim())

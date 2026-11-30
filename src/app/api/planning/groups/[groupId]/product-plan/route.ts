@@ -1,7 +1,9 @@
+export const maxDuration = 120;
 import { type NextRequest } from "next/server";
 import { handle, ok, requireAuth, ApiError } from "@/lib/http";
-import { getGroupProductPlan } from "@/features/planning/group-plan.server";
+import { getGroupReport } from "@/features/planning/group-report.server";
 
+import { encodeGroupReport } from "@/features/planning/group-report-transport";
 import { readGroupPlanFilter } from "@/features/planning/group-plan-query.server";
 
 /**
@@ -20,6 +22,6 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ groupId: st
     const seasonId = q.get("seasonId");
     if (!seasonId) throw new ApiError(422, "seasonId is required");
 
-    return ok(await getGroupProductPlan(auth, groupId, seasonId, readGroupPlanFilter(q)));
+    return ok(encodeGroupReport(await getGroupReport(auth, groupId, seasonId, readGroupPlanFilter(q))));
   });
 }

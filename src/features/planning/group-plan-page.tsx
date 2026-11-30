@@ -18,6 +18,9 @@ import { CategoryBadge } from "@/components/ui/category-badge";
 import { CategoryFilter } from "@/components/ui/category-filter";
 import { useCategories } from "@/lib/use-categories";
 import { categoryForNbv, matchesCategoryFilter, UNCATEGORIZED } from "@/lib/product-category";
+import { decodeGroupReport, type GroupReportWire } from "./group-report-transport";
+import { GroupDealerPlan } from "./group-dealer-plan";
+import { type ReportSeason } from "./group-report-period";
 import { GroupRecovery } from "./group-recovery-page";
 import { isNegativeTerritoryPlanMetric } from "./group-plan-metrics";
 import { downloadGroupPlan, getProductPlanColumns, productColumnTotals, productColumnReview } from "./group-plan-export";
@@ -35,7 +38,6 @@ export type StatusBucket = "approved" | "submitted" | "draft";
 export const ALL_BUCKETS: StatusBucket[] = ["approved", "submitted", "draft"];
 export const BUCKET_LABEL: Record<StatusBucket, string> = { approved: "Approved", submitted: "Submitted", draft: "Draft" };
 
-interface Season { id: string; name: string; year: number }
 interface Contribution {
   bucket: StatusBucket; officerId: string; officerName: string; dealerId: string; dealerName: string;
   planId: string; planType: "SEASONAL" | "MONTHLY"; version: number; status: string;
@@ -84,11 +86,12 @@ interface GroupProductPlan {
   packSizes: { id: string; name: string }[];
   products: GroupProductRow[];
   dealerProducts?: DealerProductFinancialRow[];
+  dealerOptions?: { id: string; name: string }[];
   dealerCredits?: DealerCreditRecord[];
   creditDealerProducts?: DealerProductFinancialRow[];
 }
 
-type Tab = "territory" | "product" | "recovery";
+type Tab = "territory" | "product" | "dealer-plan" | "recovery";
 type View = "total" | "month" | "range";
 const qtyFmt = (n: number) => new Intl.NumberFormat("en-IN", { maximumFractionDigits: 6 }).format(n);
 
@@ -100,29 +103,40 @@ const qtyFmt = (n: number) => new Intl.NumberFormat("en-IN", { maximumFractionDi
 interface OfficerOpt { id: string; name: string }
 
 export function GroupPlanPage({ groupId, groupName, showUnplanned = false }: { groupId: string; groupName: string; showUnplanned?: boolean }) {
-  const [tab, setTab] = useState<Tab>("product");
+  const [tab, setTab] = useState<Tab>("territory");
   const [seasonId, setSeasonId] = useState("");
+  const [stateIds, setStateIds] = useState<string[]>([groupId]);
+  const [financialYear, setFinancialYear] = useState("");
   const [officerId, setOfficerId] = useState(""); // "" = all officers in the group
+  useEffect(() => { setStateIds([groupId]); setOfficerId(""); }, [groupId]);
 
   // Active (OPEN) seasons only — a CLOSED season must not be selectable for Territory planning/recovery.
-  const { data: seasons } = useQuery<Season[]>({ queryKey: ["seasons", "active"], queryFn: () => api.get("/api/seasons?active=true") });
+  const { data: reportOptions, error: optionsError } = useQuery<{ states: { id: string; name: string }[]; seasons: ReportSeason[] }>({ queryKey: ["group-report-options", groupId], queryFn: () => api.get(`/api/planning/groups/${groupId}/report-options`) });
+  const seasons = reportOptions?.seasons;
+  const selectedStateLabel = reportOptions?.states.filter(state => stateIds.includes(state.id)).map(state => state.name).join(", ") || groupName;
   // Contributors of THIS group — Sales Officers PLUS the group's Regional Manager (roles=all), matching the
   // Territory Plan aggregation. The endpoint is group-scoped for RMs (their own group only), so the
   // dropdown can never list contributors outside the viewed group.
   const { data: officers } = useQuery<OfficerOpt[]>({
-    queryKey: ["officers", groupId, "group-territory"],
-    queryFn: () => api.get<OfficerOpt[]>(`/api/users/officers?groupId=${groupId}&filter=active&roles=all`),
+    queryKey: ["officers", stateIds.join(","), "group-territory"],
+    queryFn: async () => (await Promise.all(stateIds.map(id => api.get<OfficerOpt[]>(`/api/users/officers?groupId=${id}&filter=active&roles=all`)))).flat(),
   });
-  const effectiveSeason = seasonId || seasons?.[0]?.id || "";
+  const effectiveSeason = seasonId || seasons?.find(season => season.status === "OPEN")?.id || seasons?.[0]?.id || "";
 
   return (
     <div className="space-y-4">
       <PageHeader
         crumbs={[{ label: "Masters" }, { label: "Users", href: "/masters/users" }, { label: groupName }, { label: "Territory Plan" }]}
-        title={`${groupName} — Territory Plan`}
+        title={`${selectedStateLabel} — Territory Plan`}
         subtitle="Read-only analytics aggregated across every team member (Sales Officers + Regional Manager) in this group. Nothing here is editable."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <details className="relative">
+              <summary className="cursor-pointer rounded-md border bg-background px-3 py-2 text-sm">States: {selectedStateLabel}</summary>
+              <div className="absolute left-0 z-30 mt-1 min-w-48 rounded-md border bg-background p-3 shadow-lg">
+                {(reportOptions?.states ?? []).map(state => <label key={state.id} className="flex items-center gap-2 py-1 text-sm"><input type="checkbox" checked={stateIds.includes(state.id)} onChange={() => { setOfficerId(""); setStateIds(current => current.includes(state.id) ? current.length > 1 ? current.filter(id => id !== state.id) : current : [...current,state.id]); }} />{state.name}</label>)}
+              </div>
+            </details>
             <span className="text-sm text-muted-foreground">Team Member</span>
             <NativeSelect
               className="w-52"
@@ -135,15 +149,19 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false }: { g
               className="w-56"
               placeholder="Choose a season…"
               options={(seasons ?? []).map((s) => ({ value: s.id, label: `${s.name} ${s.year}` }))}
+              disabled={!!financialYear}
               value={effectiveSeason}
               onChange={(e) => setSeasonId(e.target.value)}
             />
+            <span className="text-sm text-muted-foreground">Financial Year</span>
+            <NativeSelect aria-label="Financial Year" className="w-44" value={financialYear} onChange={e => setFinancialYear(e.target.value)} options={[{value:"",label:"Use season duration"}, ...Array.from({length:7},(_,i) => { const year = new Date().getFullYear() + 1 - i; return {value:String(year),label:`${year}–${String(year+1).slice(-2)} (Apr–Mar)`}; })]} />
           </div>
         }
       />
+      {optionsError && <p role="alert" className="text-sm text-destructive">Unable to load report filters. Refresh the page.</p>}
 
       <div className="flex gap-1 border-b">
-        {([{ key: "territory", label: "Territory Plan" }, { key: "product", label: "Product Plan" }, { key: "recovery", label: "Territory Recovery" }] as { key: Tab; label: string }[]).map((t) => (
+        {([{ key: "territory", label: "Dealer Summary" }, { key: "product", label: "Product Plan" }, { key: "dealer-plan", label: "Dealer Plan" }, { key: "recovery", label: "Territory Recovery" }] as { key: Tab; label: string }[]).map((t) => (
           <button
             key={t.key}
             onClick={() => setTab(t.key)}
@@ -155,9 +173,9 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false }: { g
       </div>
 
       {tab === "recovery" ? (
-        <GroupRecovery groupId={groupId} seasonId={effectiveSeason} officerId={officerId} showUnplanned={showUnplanned} />
+        <GroupRecovery stateIds={stateIds} financialYear={financialYear} groupId={groupId} seasonId={effectiveSeason} officerId={officerId} showUnplanned={showUnplanned} />
       ) : (
-        <GroupSalesPlan groupId={groupId} seasonId={effectiveSeason} officerId={officerId}
+        <GroupSalesPlan stateIds={stateIds} financialYear={financialYear} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={effectiveSeason} officerId={officerId}
           officerLabel={officers?.find((officer) => officer.id === officerId)?.name ?? "All Team Members"}
           showUnplanned={showUnplanned} dealerView={tab === "territory"} />
       )}
@@ -167,9 +185,10 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false }: { g
 
 /* ----------------------------- Territory sales ---------------------------- */
 
-function GroupSalesPlan({ groupId, seasonId, officerId = "", officerLabel, showUnplanned = false, dealerView }: {
-  groupId: string; seasonId: string; officerId?: string; officerLabel: string; showUnplanned?: boolean; dealerView: boolean;
+function GroupSalesPlan({ stateIds, financialYear, dealerPlanView, groupId, seasonId, officerId = "", officerLabel, showUnplanned = false, dealerView }: {
+  stateIds: string[]; financialYear: string; dealerPlanView: boolean; groupId: string; seasonId: string; officerId?: string; officerLabel: string; showUnplanned?: boolean; dealerView: boolean;
 }) {
+  const [planDealerId, setPlanDealerId] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
   const dealerName = useDealerNameResolver();
@@ -206,16 +225,17 @@ function GroupSalesPlan({ groupId, seasonId, officerId = "", officerLabel, showU
 
   const bucketsKey = [...buckets].sort().join(",");
   const params = new URLSearchParams({
-    seasonId, buckets: bucketsKey, unplanned: String(includeUnplanned), view,
+    seasonId, states: stateIds.join(","), ...(financialYear ? {financialYear} : {}), buckets: bucketsKey, unplanned: String(includeUnplanned), view,
     fromMonth: view === "total" ? "" : monthA,
     toMonth: view === "range" ? monthB : "",
     officerId, seasonMetrics,
   });
-  if (dealerView) params.set("groupBy", "dealer");
+  if (dealerView || dealerPlanView) params.set("groupBy", "dealer");
+  if (dealerPlanView) { params.set("dealerPlan", "true"); if (planDealerId) params.set("planDealerId", planDealerId); }
   const { data, isError, isFetching, isPlaceholderData, refetch } = useQuery<GroupProductPlan>({
     queryKey: ["group-product-plan", groupId, params.toString()],
     refetchInterval: 60000,
-    queryFn: () => api.get(`/api/planning/groups/${groupId}/product-plan?${params}`),
+    queryFn: async () => decodeGroupReport(await api.get<GroupReportWire>(`/api/planning/groups/${groupId}/product-plan?${params}`)),
     enabled: !!seasonId,
     placeholderData: keepPreviousData,
   });
@@ -256,7 +276,7 @@ function GroupSalesPlan({ groupId, seasonId, officerId = "", officerLabel, showU
     const review = visibleProducts.map(row => productColumnReview(row, column.key)).find(Boolean);
     return review ? [[column.key, review]] : [];
   }));
-  const periodLabel = view === "total" ? "Seasonal Total" : view === "month" ? "Specific Month" : "Month Range";
+  const periodLabel = view === "total" ? financialYear ? "Financial Year Total" : "Seasonal Total" : view === "month" ? "Specific Month" : "Month Range";
   const selectedMonths = months.filter((month) => data.filter.monthIds.includes(month.id));
   let selectedPeriodLabel = periodLabel;
   if (view !== "total" && selectedMonths.length) {
@@ -284,7 +304,13 @@ function GroupSalesPlan({ groupId, seasonId, officerId = "", officerLabel, showU
     setExportError("");
     setExporting(true);
     try {
-      if (dealerView) {
+      if (dealerPlanView) {
+        const { durationColumns, durationValues, durationReview } = await import("./dealer-duration-values");
+        const xlsx = await import("xlsx");
+        const rows = (data.dealerProducts ?? []).filter(row => (!planDealerId || row.dealerId === planDealerId) && !(row.nbvPending && categoryFilter) && matchesCategoryFilter(row.nbvPercent, categoryFilter, categories));
+        const sheet = xlsx.utils.aoa_to_sheet([[data.groupName, data.seasonName, selectedPeriodLabel, officerLabel, plansLabel, category], ["Dealer", "Product", ...durationColumns], ...rows.map(row => [dealerName(row.dealerId,row.name), row.productName, ...durationValues(row).map((value,index) => durationReview(row,index) ?? value)])]);
+        const book = xlsx.utils.book_new(); xlsx.utils.book_append_sheet(book,sheet,"Dealer Plan"); xlsx.writeFile(book,"Dealer Plan.xlsx");
+      } else if (dealerView) {
         const rows = orderDealers(dealers, (row) => row.dealerId)
           .map((row) => ({ ...row, name: dealerName(row.dealerId, row.name) }));
         await downloadGroupPlan({ ...context, view: "dealer", rows });
@@ -318,7 +344,7 @@ function GroupSalesPlan({ groupId, seasonId, officerId = "", officerLabel, showU
         <div className="inline-flex rounded-md border bg-background p-0.5 text-sm">
           {(["total", "month", "range"] as View[]).map((v) => (
             <button key={v} onClick={() => setView(v)} className={cn("rounded px-3 py-1.5 font-medium", view === v ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>
-              {v === "total" ? "Seasonal Total" : v === "month" ? "Specific Month" : "Month Range"}
+              {v === "total" ? financialYear ? "Financial Year Total" : "Seasonal Total" : v === "month" ? "Specific Month" : "Month Range"}
             </button>
           ))}
         </div>
@@ -333,12 +359,12 @@ function GroupSalesPlan({ groupId, seasonId, officerId = "", officerLabel, showU
           </div>
         )}
         <span className="text-xs text-muted-foreground">
-          {view === "total" && !dealerView ? "Filtering Seasonal Plans" : "Filtering Monthly Plans"} by: {[...buckets.map((b) => BUCKET_LABEL[b]), ...(includeUnplanned ? ["Unplanned sales"] : [])].join(", ")}
+          {view === "total" && !dealerView && !dealerPlanView && !financialYear ? "Filtering Seasonal Plans" : "Filtering Monthly Plans"} by: {[...buckets.map((b) => BUCKET_LABEL[b]), ...(includeUnplanned ? ["Unplanned sales"] : [])].join(", ")}
         </span>
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        {!dealerView && (
+        {!dealerView && !dealerPlanView && (
           <>
             <div className="inline-flex items-center gap-2 text-sm">
               <span className="font-medium text-muted-foreground">Season Metrics</span>
@@ -361,7 +387,7 @@ function GroupSalesPlan({ groupId, seasonId, officerId = "", officerLabel, showU
           variant="outline"
           className="ml-auto"
           onClick={() => void exportPlan()}
-          disabled={exporting || isPlaceholderData || (dealerView ? dealers.length === 0 : visibleProducts.length === 0 && !hasCreditOnlyData)}
+          disabled={exporting || isPlaceholderData || (dealerPlanView ? !planDealerId || !data.dealerProducts?.length : dealerView ? dealers.length === 0 : visibleProducts.length === 0 && !hasCreditOnlyData)}
         >
           <Download className="h-4 w-4" aria-hidden="true" />
           {exporting ? "Exporting…" : "Export Excel"}
@@ -369,7 +395,7 @@ function GroupSalesPlan({ groupId, seasonId, officerId = "", officerLabel, showU
         {exportError && <p role="alert" className="w-full text-sm text-destructive">{exportError}</p>}
       </div>
 
-      {!dealerView && productCredits && <p className="text-xs text-muted-foreground">Product rows retain their figures. Net Sales NBV uses the NBV proportion of the original totals after credit-note deductions.{productCredits.reason && ` ${productCredits.reason}`}</p>}
+      {!dealerView && !dealerPlanView && productCredits && <p className="text-xs text-muted-foreground">Product rows retain their figures. Net Sales NBV uses the NBV proportion of the original totals after credit-note deductions.{productCredits.reason && ` ${productCredits.reason}`}</p>}
       {dealerView && data.dealerCredits && (
         <p className="text-xs text-muted-foreground">
           {categoryFilter ? "Category views show product figures. Select All Categories to include credit notes without products."
@@ -380,6 +406,8 @@ function GroupSalesPlan({ groupId, seasonId, officerId = "", officerLabel, showU
       )}
       {isPlaceholderData ? (
         <Skeleton className="h-64 w-full" />
+      ) : dealerPlanView ? (
+        <GroupDealerPlan options={data.dealerOptions ?? []} dealerId={planDealerId} onDealerChange={setPlanDealerId} rows={(data.dealerProducts ?? []).filter(row => !(row.nbvPending && categoryFilter) && matchesCategoryFilter(row.nbvPercent, categoryFilter, categories))} periodLabel={`${selectedPeriodLabel} · ${data.seasonName}`} />
       ) : dealerView ? (
         <DealerFinancialSummaryTable
           rows={dealers}
@@ -440,7 +468,7 @@ function GroupSalesPlan({ groupId, seasonId, officerId = "", officerLabel, showU
         </div>
       )}
 
-      {!dealerView && !isPlaceholderData && creditDrawerOpen && productCredits && (
+      {!dealerView && !dealerPlanView && !isPlaceholderData && creditDrawerOpen && productCredits && (
         <ProductCreditDrawer key={params.toString() + categoryFilter} summary={productCredits}
           periodLabel={`${selectedPeriodLabel} · ${data.seasonName} · ${officerLabel} · ${plansLabel} · ${categoryFilter ? categories.find((category) => category.id === categoryFilter)?.name ?? "Uncategorized" : "All Categories"}`}
           onClose={() => setCreditDrawerOpen(false)} trigger={creditTrigger.current} />
@@ -457,7 +485,7 @@ function GroupSalesPlan({ groupId, seasonId, officerId = "", officerLabel, showU
           trigger={dealerTrigger.current}
         />
       )}
-      {!dealerView && !isPlaceholderData && drawerProduct && (
+      {!dealerView && !dealerPlanView && !isPlaceholderData && drawerProduct && (
         <ProductDrawer
           key={drawerProduct.productId}
           product={drawerProduct}

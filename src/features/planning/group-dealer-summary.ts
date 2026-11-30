@@ -11,6 +11,14 @@ export interface DealerProductFinancialRow extends DealerFinancialRow {
   productName: string;
   nbvPercent: number;
   actualQty: number;
+  seasonQty?: number;
+  seasonAmount?: number;
+  plannedAllMonths?: number;
+  plannedAllMonthsAmount?: number;
+  seasonSales?: number;
+  seasonSalesAmount?: number;
+  seasonUnits?: { unit: string; quantity: number }[];
+  planQty?: number;
   nbvPending?: boolean;
   reviewNotice?: string;
   actualUnits?: { unit: string; quantity: number }[];

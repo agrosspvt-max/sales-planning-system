@@ -75,7 +75,7 @@ const weekCols = (weekNo: number, weekCount: number): Col<RecoveryWeekTotals>[] 
  * totals are computed by the SHARED recovery-calc (same math as the per-officer Recovery table); the
  * drawer shows the same dealers un-aggregated, so its numbers always equal the row.
  */
-export function GroupRecovery({ groupId, seasonId, officerId = "", showUnplanned = false }: { groupId: string; seasonId: string; officerId?: string; showUnplanned?: boolean }) {
+export function GroupRecovery({ stateIds = [], financialYear = "", groupId, seasonId, officerId = "", showUnplanned = false }: { stateIds?: string[]; financialYear?: string; groupId: string; seasonId: string; officerId?: string; showUnplanned?: boolean }) {
   const [month, setMonth] = useState("");
   const [view, setView] = useState<RView>("month");
   const [weekNo, setWeekNo] = useState(1);
@@ -85,14 +85,14 @@ export function GroupRecovery({ groupId, seasonId, officerId = "", showUnplanned
 
   const bucketsKey = [...buckets].sort().join(",");
   const { data, isLoading, isFetching } = useQuery<GroupRecoveryData>({
-    queryKey: ["group-recovery", groupId, seasonId, month, bucketsKey, officerId, includeUnplanned],
-    queryFn: () => api.get(`/api/planning/groups/${groupId}/recovery?seasonId=${seasonId}&month=${month}&buckets=${bucketsKey}&unplanned=${includeUnplanned}${officerId ? `&officerId=${officerId}` : ""}`),
+    queryKey: ["group-recovery", groupId, stateIds.join(","), financialYear, seasonId, month, bucketsKey, officerId, includeUnplanned],
+    queryFn: () => api.get(`/api/planning/groups/${groupId}/recovery?states=${stateIds.join(",")}&financialYear=${financialYear}&seasonId=${seasonId}&month=${month}&buckets=${bucketsKey}&unplanned=${includeUnplanned}${officerId ? `&officerId=${officerId}` : ""}`),
     enabled: !!seasonId,
     placeholderData: keepPreviousData,
   });
 
   const months = data?.months ?? [];
-  const monthValue = month || data?.seasonMonthId || "";
+  const monthValue = months.some(row => row.id === month) ? month : data?.seasonMonthId || "";
   const weekCount = data?.weekCount ?? 4;
 
   const toggleBucket = (b: StatusBucket) =>

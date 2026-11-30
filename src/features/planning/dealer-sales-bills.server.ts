@@ -6,7 +6,8 @@ import { loadProductResolver } from "@/lib/product-resolver";
 import { salesPartyNames } from "@/features/tally/sales-party-names";
 import { salesProductReview, pendingSalesProductId } from "@/features/tally/sales-product-review";
 import { cleanProductName } from "@/features/sales-upload/parser";
-import { getGroupProductPlan, type GroupPlanFilter } from "./group-plan.server";
+import { type GroupPlanFilter } from "./group-plan.server";
+import { getGroupReport } from "./group-report.server";
 import type { DealerSalesBills } from "./dealer-sales-bills";
 import { dealerSalesBreakdown } from "./dealer-sales-breakdown";
 import { recordedCreditAmount } from "./dealer-credit-adjustments";
@@ -29,7 +30,7 @@ export async function getDealerSalesBills(
 ): Promise<DealerSalesBills> {
   if (!dealerId || dealerId.length > 128) throw new ApiError(422, "A valid dealer is required");
   // This enforces role/group/current ownership AND the actual report's monthly approval filters.
-  const report = await getGroupProductPlan(
+  const report = await getGroupReport(
     ctx,
     groupId,
     seasonId,
@@ -47,6 +48,7 @@ export async function getDealerSalesBills(
     };
   const snapshots = await prisma.tallySalesSnapshot.findMany({
     where: { id: { in: scope.map((s) => s.snapshotId) } },
+    orderBy: [{ observedAt: "desc" }, { id: "desc" }],
     select: { id: true, monthKey: true, summary: true },
   });
   const [dealers, aliases, resolver] = await Promise.all([
@@ -87,7 +89,14 @@ export async function getDealerSalesBills(
       })
     : [];
   const reviews = new Map(snapshots.map(snapshot => [snapshot.id, salesProductReview(snapshot.summary)]));
-  const bills = vouchers.map((v) => ({
+  const snapshotRank = new Map(snapshots.map((snapshot, index) => [snapshot.id, index]));
+  const seenGuids = new Set<string>();
+  const latestVouchers = [...vouchers].sort((a,b) => snapshotRank.get(a.snapshotId)! - snapshotRank.get(b.snapshotId)!).filter(voucher => {
+    const key = voucher.guid.toLowerCase();
+    if (seenGuids.has(key)) return false;
+    seenGuids.add(key); return true;
+  });
+  const bills = latestVouchers.map((v) => ({
     id: v.id,
     guid: v.guid,
     date: v.billDate,

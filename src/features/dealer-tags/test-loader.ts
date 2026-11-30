@@ -58,6 +58,7 @@ export function testLoader(overrides: Record<string, unknown>) {
       URLSearchParams,
       process,
       crypto: globalThis.crypto,
+      structuredClone,
     });
     cache.set(file, mod.exports);
     return mod.exports as T;

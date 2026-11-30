@@ -1,4 +1,5 @@
 import "server-only";
+import { configuredSeasonMonths } from "@/features/planning/group-report-period";
 import { Prisma } from "@prisma/client";
 import { SEASON_MONTH_ORDER, calendarPeriod, identity } from "@/lib/season-calendar";
 import { SeasonStatus } from "@prisma/client";
@@ -72,7 +73,7 @@ export async function listSeasons(search: string, activeOnly = false) {
     startYear: s.startYear,
     endMonth: s.endMonth,
     endYear: s.endYear,
-    effectivePeriod: s.months.length && s.months.every(m => identity(m)) ? calendarPeriod(s.months.map(m => identity(m)!)) : null,
+    effectivePeriod: configuredSeasonMonths(s).length && configuredSeasonMonths(s).every(m => identity(m)) ? calendarPeriod(configuredSeasonMonths(s).map(m => identity(m)!)) : null,
     status: s.status,
     seasonalMode: s.seasonalMode as PlanningMode,
     monthlyMode: s.monthlyMode as PlanningMode,

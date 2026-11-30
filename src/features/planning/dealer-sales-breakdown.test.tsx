@@ -5,7 +5,7 @@ import { testLoader } from "../dealer-tags/test-loader";
 import { isExcludedSalesProduct, salesReportingSummary } from "@/features/tally/sales-reporting-products";
 import { dealerSalesBreakdown, sameSalesMeasure, sumSalesMeasures } from "./dealer-sales-breakdown";
 import type { DealerSalesBill } from "./dealer-sales-bills";
-import { dealerBillFinancials } from "./dealer-bill-presentation";
+import { dealerBillFinancials, dealerBillTotals } from "./dealer-bill-presentation";
 import type { TerritoryDealerSummary } from "./group-dealer-summary";
 
 const bill = (
@@ -301,4 +301,28 @@ assert.ok(sortedHtml.indexOf('data-bill-id="new"') < sortedHtml.indexOf('data-bi
 assert.match(sortedHtml, /Cancelled|Optional/);
 assert.match(sortedHtml, /excluded from sales totals/);
 assert.equal(JSON.stringify(unsorted), beforeSort);
+const totalBills = [
+  { ...zeroBill, id: "total-sale", amounts: { withoutGst: "100.10", withGst: "118.12", taxes: [] } },
+  { ...zeroBill, id: "total-credit", family: "Credit Note", amounts: { withoutGst: "-20.05", withGst: "-23.66", taxes: [] } },
+  { ...zeroBill, id: "total-cancelled", cancelled: true, amounts: { withoutGst: "999.99", withGst: "999.99", taxes: [] } },
+  { ...zeroBill, id: "total-optional", optional: true, amounts: { withoutGst: "999.99", withGst: "999.99", taxes: [] } },
+];
+const totalSources = JSON.stringify(totalBills);
+assert.deepEqual(dealerBillTotals(totalBills), { withoutGst: "80.05", withGst: "94.46" });
+assert.deepEqual(dealerBillTotals([]), { withoutGst: "0.00", withGst: "0.00" });
+assert.deepEqual(dealerBillTotals([...totalBills, { ...zeroBill, amounts: { withoutGst: null, withGst: "10.00", taxes: [] } }]), { withoutGst: null, withGst: "104.46" });
+for (const Component of [DealerBillList, ClosedBillList]) {
+  const html = renderToStaticMarkup(<Component bills={totalBills} productIds={[]} categoryFiltered={false} />);
+  const footer = html.match(/<tfoot\b[^>]*>(.*?)<\/tfoot>/)![1];
+  assert.match(footer, /aria-label="Total Amount W\/O GST"[^>]*>₹80\.05/);
+  assert.match(footer, /aria-label="Total Amount With GST"[^>]*>₹94\.46/);
+  assert.match(html, /Totals exclude cancelled and optional vouchers/);
+}
+assert.equal(JSON.stringify(totalBills), totalSources, "totalling must not modify source bill amounts");
+const largeBills = [{ ...zeroBill, amounts: { withoutGst: "900719925474099.91", withGst: "900719925474099.91", taxes: [] } }, { ...zeroBill, id: "paise", amounts: { withoutGst: "0.10", withGst: "0.10", taxes: [] } }];
+assert.equal(dealerBillTotals(largeBills).withGst, "900719925474100.01", "large totals retain their last paise");
+const largeHtml = renderToStaticMarkup(<ClosedBillList bills={largeBills} productIds={[]} categoryFiltered={false} />);
+assert.match(largeHtml.match(/<tfoot\b[^>]*>(.*?)<\/tfoot>/)![1], /100\.01/, "formatting must also retain exact paise");
+const categoryTotalHtml = renderToStaticMarkup(<ClosedBillList bills={[categoryBill, { ...zeroBill, id: "outside-total", items: [{ ...zeroBill.items[0], productId: "outside" }] }]} productIds={[categoryBill.items[0].productId!]} categoryFiltered />);
+assert.match(categoryTotalHtml.match(/<tfoot\b[^>]*>(.*?)<\/tfoot>/)![1], /₹118\.01/);
 console.log("Sales movement split and Bill wise table: date/columns, signed GST amounts, ledger labels, expandable details, units, missing/zero/category/BAG/status guards and unchanged source totals: PASS");

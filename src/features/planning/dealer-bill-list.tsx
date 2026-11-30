@@ -7,9 +7,16 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { DealerSalesBill } from "./dealer-sales-bills";
 import { isExcludedSalesProduct } from "@/features/tally/sales-reporting-products";
 import { BillLedgerEntries } from "@/features/tally/bill-ledger-entries";
+import { dealerBillTotals } from "./dealer-bill-presentation";
 
-const money = (amount: string | number | null | undefined) => amount == null ? "—" :
-  Number(amount).toLocaleString("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (amount: string | number | null | undefined) => {
+  if (amount == null) return "—";
+  if (typeof amount === "string" && /^-?\d+\.\d{2}$/.test(amount)) {
+    const [whole, paise] = amount.replace(/^-/, "").split(".");
+    return `${amount.startsWith("-") ? "-" : ""}₹${BigInt(whole).toLocaleString("en-IN")}.${paise}`;
+  }
+  return Number(amount).toLocaleString("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
 const qty = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 6 });
 const date = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day) ? day.split("-").reverse().join("/") : day || "—";
 const negative = (amount: string | number | null | undefined) => amount != null && Number(amount) < 0;
@@ -100,10 +107,12 @@ export function DealerBillList({ bills, productIds, categoryFiltered }: {
   })).filter(bill => !categoryFiltered || bill.items.length > 0)
     .sort((a, b) => b.date.localeCompare(a.date) || a.number.localeCompare(b.number) || a.id.localeCompare(b.id));
   if (!visible.length) return <p className="p-4 text-sm text-muted-foreground">No Tally bills for this selection. Product wise may include sales uploaded without bill details.</p>;
+  const totals = dealerBillTotals(visible);
   return (
     <div>
       <div className="space-y-2 border-b p-4 text-xs text-muted-foreground">
         <p>{visible.length} vouchers · Newest date first. Click a bill to view details.</p>
+        {visible.some(bill => bill.cancelled || bill.optional) && <p>Totals exclude cancelled and optional vouchers.</p>}
         {categoryFiltered && <p>Only products in the selected category are shown. Amount columns and ledger entries show the whole original bill.</p>}
         {visible.some(bill => bill.amounts?.withoutGst == null || bill.amounts?.withGst == null) && <p>— means the original bill amount was not recorded.</p>}
         {visible.some(bill => bill.items.some(unmatched)) && <p>Some original Tally products are awaiting a website product match; their bill lines are shown here.</p>}
@@ -118,6 +127,13 @@ export function DealerBillList({ bills, productIds, categoryFiltered }: {
           <TableHead scope="col" className="pr-6 text-right">Amount With GST</TableHead>
         </TableRow></TableHeader>
         <TableBody>{visible.map(bill => <BillRow key={bill.id} bill={bill} />)}</TableBody>
+        <tfoot className="sticky bottom-0 z-20 bg-background">
+          <TableRow className="border-t-2 bg-primary/10 font-bold hover:bg-primary/10">
+            <TableCell colSpan={3} className="py-3 pl-4">Total</TableCell>
+            <TableCell className={cn("whitespace-nowrap py-3 text-right tabular-nums", negative(totals.withoutGst) && "text-destructive")} aria-label="Total Amount W/O GST">{money(totals.withoutGst)}</TableCell>
+            <TableCell className={cn("whitespace-nowrap py-3 pr-6 text-right tabular-nums", negative(totals.withGst) && "text-destructive")} aria-label="Total Amount With GST">{money(totals.withGst)}</TableCell>
+          </TableRow>
+        </tfoot>
       </Table>
     </div>
   );

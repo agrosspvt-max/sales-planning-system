@@ -23,6 +23,6 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ groupId: st
       .map((s) => s.trim())
       .filter((s): s is StatusBucket => (ALL_BUCKETS as string[]).includes(s));
     const officerId = q.get("officerId")?.trim() || undefined;
-    return ok(await getGroupRecoveryReport(auth, groupId, seasonId, seasonMonthId, buckets, officerId, q.get("unplanned") === "true", (q.get("states") ?? "").split(",").filter(Boolean), q.get("financialYear") ? Number(q.get("financialYear")) : undefined));
+    return ok(await getGroupRecoveryReport(auth, groupId, seasonId, seasonMonthId, buckets, officerId, q.get("unplanned") === "true", (q.get("states") ?? "").split(",").filter(Boolean), q.get("financialYear") ? Number(q.get("financialYear")) : undefined, q.has("calendarFrom") || q.has("calendarTo") ? {from:q.get("calendarFrom") ?? "",to:q.get("calendarTo") ?? ""} : undefined));
   });
 }

@@ -1100,6 +1100,10 @@ async function main() {
   assert.equal(annualReport.months[0].id,"2026-04");
   assert.equal(annualReport.months[11].id,"2027-03");
   assert.equal(annualReport.dealerProducts!.reduce((sum,row)=>sum+row.actualAmount,0),1740,"FY selected April uses exactly April evidence");
+  const customRangeReport = await durationService.getGroupReport(actor,group.id,"sales-season",{buckets:["approved"],includeUnplanned:true,view:"range",monthIds:[],calendarFrom:"2026-03",calendarTo:"2026-05",groupBy:"dealer"});
+  assert.equal(customRangeReport.filter.monthIds.join(","),"2026-03,2026-04,2026-05");
+  assert.equal(customRangeReport.dealerProducts!.reduce((sum,row)=>sum+row.actualAmount,0),1740,"cross-fiscal range counts April once and excludes November");
+  await assert.rejects(()=>durationService.getGroupReport(actor,group.id,"sales-season",{buckets:["approved"],view:"range",monthIds:[],calendarFrom:"2026-13",calendarTo:"2026-05"}), (error:unknown)=>error instanceof ApiError && error.status===422);
   const emptyHistoricalYear = await durationService.getGroupReport(actor,group.id,"sales-season",{buckets:["approved"],includeUnplanned:true,view:"total",monthIds:[],financialYear:2025,groupBy:"dealer"});
   assert.equal(emptyHistoricalYear.dealerProducts!.reduce((sum,row)=>sum+row.actualAmount,0),0,"2025–26 cannot include April/November 2026");
   await prisma.season.update({where:{id:"sales-season"},data:{startMonth:4,startYear:2026,endMonth:10,endYear:2026}});

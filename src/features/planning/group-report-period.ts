@@ -33,3 +33,16 @@ export function configuredSeasonMonths<T extends ReportMonth>(season: {
     return key >= start && key <= end;
   });
 }
+
+/** Validate an inclusive calendar range and retain full fiscal-year baselines for duration metrics. */
+export function calendarReportRange(from: string, to: string) {
+  const valid = (value: string) => /^(20\d{2})-(0[1-9]|1[0-2])$/.test(value);
+  if (!valid(from) || !valid(to)) throw new RangeError("Choose valid From and To months");
+  const [start, end] = [from, to].sort();
+  const index = (value: string) => Number(value.slice(0, 4)) * 12 + Number(value.slice(5)) - 1;
+  if (index(end) - index(start) >= 120) throw new RangeError("Choose a range of up to 10 years");
+  const fiscalYear = (value: string) => Number(value.slice(0, 4)) - (Number(value.slice(5)) < 4 ? 1 : 0);
+  const months = Array.from({length:fiscalYear(end)-fiscalYear(start)+1},(_,i)=>financialYearMonths(fiscalYear(start)+i))
+    .flat().map((month,i)=>({...month,order:i+1}));
+  return { from:start, to:end, months, selected:months.filter(month=>month.id>=start&&month.id<=end) };
+}

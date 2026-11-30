@@ -1,6 +1,7 @@
 import { encodeGroupReport, decodeGroupReport } from "./group-report-transport";
 import assert from "node:assert/strict";
-import { configuredSeasonMonths, financialYearMonths, selectedReportMonths } from "./group-report-period";
+import * as picker from "./report-period-picker-values";
+import { calendarReportRange, configuredSeasonMonths, financialYearMonths, selectedReportMonths } from "./group-report-period";
 import { mergeGroupReports } from "./group-report-merge";
 import { durationValues } from "./dealer-duration-values";
 import type { GroupProductPlan } from "./group-plan.server";
@@ -33,3 +34,63 @@ const newerCancellation = createReport(0,0,false);
 newerCancellation.calendarCredits = [{guid:"GUID",observedAt:"2026-11-30T00:00:00.000Z",snapshotId:"new",noteId:null}];
 assert.equal(mergeGroupReports([sources[0],newerCancellation]).dealerCredits![0].notes.length,0,"latest cancellation in another season suppresses the old financial credit");
 console.log("Report calendar/FY, authoritative season boundaries, duration calculations, overlapping sales/credit deduplication and immutable sources: PASS");
+
+// Compact period picker: calendar years stay explicit and do not depend on an active season.
+assert.deepEqual(picker.shiftReportMonth({kind:"month",year:2025,month:12},1),{kind:"month",year:2026,month:1});
+assert.deepEqual(picker.shiftReportMonth({kind:"month",year:2026,month:1},-1),{kind:"month",year:2025,month:12});
+const january = picker.reportPeriodQuery({kind:"month",year:2025,month:1},"seed");
+assert.equal(january.financialYear,"2024"); assert.equal(january.fromMonth,"2025-01");
+assert.equal(picker.reportPeriodLabel({kind:"month",year:2025,month:1},[]),"January 2025");
+assert.equal(picker.reportPeriodLabel({kind:"financial-year",year:2025},[]),"FY 2025–26");
+const reversed = picker.reportPeriodQuery({kind:"range",from:"2026-02",to:"2025-11"},"seed");
+assert.equal(reversed.financialYear,"2025"); assert.equal(reversed.fromMonth,"2025-11"); assert.equal(reversed.toMonth,"2026-02");
+const crossing = picker.reportPeriodQuery({kind:"range",from:"2026-03",to:"2026-05"},"seed");
+assert.equal(crossing.financialYear,""); assert.equal(crossing.calendarFrom,"2026-03"); assert.equal(crossing.calendarTo,"2026-05");
+const span = calendarReportRange(crossing.calendarTo,crossing.calendarFrom);
+assert.deepEqual(span.selected.map(m=>m.id),["2026-03","2026-04","2026-05"]);
+assert.equal(span.months[0].id,"2025-04");assert.equal(span.months.at(-1)!.id,"2027-03");
+assert.throws(()=>calendarReportRange("2026-13","2026-12"),RangeError);
+assert.throws(()=>calendarReportRange("","2026-12"),RangeError);
+assert.throws(()=>calendarReportRange("2020-01","2030-01"),RangeError);
+assert.equal(calendarReportRange("2020-01","2029-12").selected.length,120);
+assert.equal(picker.reportPeriodQuery({kind:"season",seasonId:"chosen"},"seed").seasonId,"chosen");
+console.log("Compact period picker: explicit month years, fiscal-year rollover, cross-year ranges, validation and full fiscal baselines: PASS");
+
+// Exercise the shared server parser and Recovery's real calendar/source mapping without database writes.
+async function recoveryPeriodChecks() {
+  const {testLoader,TestApiError} = await import("../dealer-tags/test-loader");
+  const calls: {state:string;season:string;month:string}[] = [];
+  const months = financialYearMonths(2026).map(month=>({...month,id:`stored-${month.id}`}));
+  const seasons = [
+    {id:"kharif",name:"Kharif",year:2026,status:"OPEN",months:months.slice(0,7)},
+    {id:"rabi",name:"Rabi",year:2026,status:"OPEN",months:months.slice(7,11)},
+  ];
+  const load = testLoader({
+    "@/lib/http":{ApiError:TestApiError},
+    "./group-plan.server":{ALL_BUCKETS:["approved","submitted","draft"]},
+    "./group-report.server":{groupReportOptions:async()=>({states:[{id:"mp",name:"MP"},{id:"cg",name:"CG"}],seasons})},
+    "./group-recovery.server":{getGroupRecovery:async(_ctx:unknown,state:string,season:string,month:string)=>{
+      calls.push({state,season,month});
+      return {groupName:state,seasonName:season,monthName:month,seasonMonthId:month,weekCount:4,months:[],filter:{buckets:["approved"],seasonMonthId:month,includeUnplanned:false},rows:[],officers:{total:1,includedCount:0,byBucket:{approved:[],submitted:[],draft:[]},excluded:[]}};
+    }},
+  });
+  const {readGroupPlanFilter} = load<typeof import("./group-plan-query.server")>("src/features/planning/group-plan-query.server.ts");
+  const parsed=readGroupPlanFilter(new URLSearchParams("financialYear=&calendarFrom=2026-03&calendarTo=2026-05&view=range"));
+  assert.equal(parsed.financialYear,undefined);assert.equal(parsed.calendarFrom,"2026-03");assert.equal(parsed.calendarTo,"2026-05");
+  const {getGroupRecoveryReport} = load<typeof import("./group-recovery-report.server")>("src/features/planning/group-recovery-report.server.ts");
+  const actor={userId:"admin",username:"admin",role:"SUPER_ADMIN" as const,groupId:null};
+  const read=(month:string,range?:{from:string;to:string})=>getGroupRecoveryReport(actor,"mp","kharif",month,["approved"],undefined,false,["mp","cg"],2026,range);
+  const november=await read("2026-11");
+  assert.equal(november.seasonMonthId,"2026-11");assert.equal(november.monthName,"Nov 2026");
+  assert.equal(calls.map(call=>`${call.state}/${call.season}/${call.month}`).join(","),"mp/rabi/stored-2026-11,cg/rabi/stored-2026-11","exact calendar month resolves to configured Rabi once per state");
+  calls.length=0;
+  const range=await read("2026-05",{from:"2026-03",to:"2026-05"});
+  assert.equal(range.months.map(month=>month.id).join(","),"2026-03,2026-04,2026-05");
+  assert.equal(calls.map(call=>call.month).join(","),"stored-2026-05,stored-2026-05","range selector reads one chosen month, never cumulative outstanding");
+  const invalid=(error:unknown)=>error instanceof TestApiError&&error.status===422;
+  await assert.rejects(()=>read("",{from:"2026-03",to:""}),invalid);
+  const configured=await getGroupRecoveryReport(actor,"mp","kharif","",["approved"],undefined,false,["mp"]);
+  assert.equal(configured.months.some(month=>month.calendarMonth===11),false);
+  console.log("Shared period parsing and Recovery: explicit year/month, configured source season, bounded range choices and single-month balances: PASS");
+}
+void recoveryPeriodChecks().catch(error=>{console.error(error);process.exitCode=1;});

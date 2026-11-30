@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { ApiError, type AuthContext } from "@/lib/http";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
 import { getGroupProductPlan, type GroupPlanFilter } from "./group-plan.server";
-import { configuredSeasonMonths, financialYearMonths, monthKey, selectedReportMonths } from "./group-report-period";
+import { calendarReportRange, configuredSeasonMonths, financialYearMonths, monthKey, selectedReportMonths } from "./group-report-period";
 import { mergeGroupReports } from "./group-report-merge";
 
 export async function groupReportOptions(ctx: AuthContext, groupId: string) {
@@ -32,9 +32,14 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
   if (filter.financialYear !== undefined && (!Number.isInteger(filter.financialYear) || filter.financialYear < 2000 || filter.financialYear > 2099)) throw new ApiError(422, "Choose a valid financial year");
   const season = options.seasons.find(s => s.id === seasonId);
   if (!season) throw new ApiError(422, "Choose a season from Seasons");
-  const annual = filter.financialYear !== undefined;
-  const months = annual ? financialYearMonths(filter.financialYear!) : season.months;
-  const chosen = selectedReportMonths(months, filter);
+  let customRange: ReturnType<typeof calendarReportRange> | undefined;
+  if (filter.calendarFrom !== undefined || filter.calendarTo !== undefined) {
+    try { customRange = calendarReportRange(filter.calendarFrom ?? "", filter.calendarTo ?? ""); }
+    catch (error) { throw new ApiError(422, error instanceof Error ? error.message : "Choose valid From and To months"); }
+  }
+  const annual = filter.financialYear !== undefined || !!customRange;
+  const months = customRange?.months ?? (annual ? financialYearMonths(filter.financialYear!) : season.months);
+  const chosen = customRange?.selected ?? selectedReportMonths(months, filter);
   const selected = new Set(chosen.map(month => annual ? month.id : monthKey(month)));
   const available = new Set(months.map(month => month.id));
   const planningScopes = annual ? await prisma.seasonPlan.findMany({
@@ -62,7 +67,7 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
     const batch = await Promise.allSettled(tasks.slice(offset,offset+2).map(async scope => {
       const ids = scope.months.filter(month => selected.has(monthKey(month))).map(month => month.id);
       return getGroupProductPlan(ctx, scope.stateId, scope.source.id, {
-        ...filter, stateIds: undefined, financialYear: undefined, fromMonthId: undefined, toMonthId: undefined,
+        ...filter, stateIds: undefined, financialYear: undefined, calendarFrom: undefined, calendarTo: undefined, fromMonthId: undefined, toMonthId: undefined,
         view: annual || filter.view !== "total" ? "range" : "total", monthIds: ids,
         calendarMonths: scope.months, noSeasonTargets: scope.noTargets, collectCalendarActuals: true,
       }, dealerId);
@@ -74,7 +79,7 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
   }
   const result = mergeGroupReports(reports);
   result.groupName = options.states.filter(state => stateIds.includes(state.id)).map(state => state.name).join(", ");
-  result.seasonName = annual ? `FY ${filter.financialYear}–${String(filter.financialYear! + 1).slice(-2)}` : `${season.name} ${season.year}`;
+  result.seasonName = customRange ? "Calendar period" : annual ? `FY ${filter.financialYear}–${String(filter.financialYear! + 1).slice(-2)}` : `${season.name} ${season.year}`;
   result.months = months;
   result.filter = { ...filter, buckets: reports[0].filter.buckets, monthIds: chosen.map(month => month.id), includeUnplanned: reports.some(r => r.filter.includeUnplanned) };
   // Only the chosen dealer needs the full monthly-style product matrix.

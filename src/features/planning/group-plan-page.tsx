@@ -3,6 +3,10 @@ import { DealerName, useDealerNameResolver } from "@/features/dealers/dealer-nam
 import { DealerOrder, useTaggedDealersFirst } from "@/features/dealers/dealer-table-ui";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ReportPeriodPicker } from "./report-period-picker";
+import { ReportFilterDialog } from "./report-filter-dialog";
+import { reportPeriodQuery, reportPeriodLabel, type ReportPeriod, type ReportPeriodQuery } from "./report-period-picker-values";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { CheckCircle2, ChevronRight, Download, MinusCircle, Users2, X } from "lucide-react";
 import { api } from "@/lib/api-client";
@@ -92,7 +96,6 @@ interface GroupProductPlan {
 }
 
 type Tab = "territory" | "product" | "dealer-plan" | "recovery";
-type View = "total" | "month" | "range";
 const qtyFmt = (n: number) => new Intl.NumberFormat("en-IN", { maximumFractionDigits: 6 }).format(n);
 
 /**
@@ -104,89 +107,50 @@ interface OfficerOpt { id: string; name: string }
 
 export function GroupPlanPage({ groupId, groupName, showUnplanned = false }: { groupId: string; groupName: string; showUnplanned?: boolean }) {
   const [tab, setTab] = useState<Tab>("territory");
-  const [seasonId, setSeasonId] = useState("");
+  const [period, setPeriod] = useState<ReportPeriod | null>(null);
   const [stateIds, setStateIds] = useState<string[]>([groupId]);
-  const [financialYear, setFinancialYear] = useState("");
-  const [officerId, setOfficerId] = useState(""); // "" = all officers in the group
+  const [officerId, setOfficerId] = useState("");
+  const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
   useEffect(() => { setStateIds([groupId]); setOfficerId(""); }, [groupId]);
-
-  // Active (OPEN) seasons only — a CLOSED season must not be selectable for Territory planning/recovery.
   const { data: reportOptions, error: optionsError } = useQuery<{ states: { id: string; name: string }[]; seasons: ReportSeason[] }>({ queryKey: ["group-report-options", groupId], queryFn: () => api.get(`/api/planning/groups/${groupId}/report-options`) });
-  const seasons = reportOptions?.seasons;
+  const seasons = reportOptions?.seasons ?? [];
   const selectedStateLabel = reportOptions?.states.filter(state => stateIds.includes(state.id)).map(state => state.name).join(", ") || groupName;
-  // Contributors of THIS group — Sales Officers PLUS the group's Regional Manager (roles=all), matching the
-  // Territory Plan aggregation. The endpoint is group-scoped for RMs (their own group only), so the
-  // dropdown can never list contributors outside the viewed group.
   const { data: officers } = useQuery<OfficerOpt[]>({
     queryKey: ["officers", stateIds.join(","), "group-territory"],
     queryFn: async () => (await Promise.all(stateIds.map(id => api.get<OfficerOpt[]>(`/api/users/officers?groupId=${id}&filter=active&roles=all`)))).flat(),
   });
-  const effectiveSeason = seasonId || seasons?.find(season => season.status === "OPEN")?.id || seasons?.[0]?.id || "";
-
-  return (
-    <div className="space-y-4">
-      <PageHeader
-        crumbs={[{ label: "Masters" }, { label: "Users", href: "/masters/users" }, { label: groupName }, { label: "Territory Plan" }]}
-        title={`${selectedStateLabel} — Territory Plan`}
-        subtitle="Read-only analytics aggregated across every team member (Sales Officers + Regional Manager) in this group. Nothing here is editable."
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <details className="relative">
-              <summary className="cursor-pointer rounded-md border bg-background px-3 py-2 text-sm">States: {selectedStateLabel}</summary>
-              <div className="absolute left-0 z-30 mt-1 min-w-48 rounded-md border bg-background p-3 shadow-lg">
-                {(reportOptions?.states ?? []).map(state => <label key={state.id} className="flex items-center gap-2 py-1 text-sm"><input type="checkbox" checked={stateIds.includes(state.id)} onChange={() => { setOfficerId(""); setStateIds(current => current.includes(state.id) ? current.length > 1 ? current.filter(id => id !== state.id) : current : [...current,state.id]); }} />{state.name}</label>)}
-              </div>
-            </details>
-            <span className="text-sm text-muted-foreground">Team Member</span>
-            <NativeSelect
-              className="w-52"
-              options={[{ value: "", label: "All Team Members" }, ...(officers ?? []).map((o) => ({ value: o.id, label: o.name }))]}
-              value={officerId}
-              onChange={(e) => setOfficerId(e.target.value)}
-            />
-            <span className="text-sm text-muted-foreground">Season</span>
-            <NativeSelect
-              className="w-56"
-              placeholder="Choose a season…"
-              options={(seasons ?? []).map((s) => ({ value: s.id, label: `${s.name} ${s.year}` }))}
-              disabled={!!financialYear}
-              value={effectiveSeason}
-              onChange={(e) => setSeasonId(e.target.value)}
-            />
-            <span className="text-sm text-muted-foreground">Financial Year</span>
-            <NativeSelect aria-label="Financial Year" className="w-44" value={financialYear} onChange={e => setFinancialYear(e.target.value)} options={[{value:"",label:"Use season duration"}, ...Array.from({length:7},(_,i) => { const year = new Date().getFullYear() + 1 - i; return {value:String(year),label:`${year}–${String(year+1).slice(-2)} (Apr–Mar)`}; })]} />
+  const seedSeason = seasons.find(season => season.status === "OPEN")?.id || seasons[0]?.id || "";
+  const selection = period ?? { kind: "season" as const, seasonId: seedSeason };
+  const periodQuery = reportPeriodQuery(selection,seedSeason);
+  const periodCaption = reportPeriodLabel(selection,seasons);
+  return <div className="space-y-4">
+    <PageHeader crumbs={[{ label: "Masters" }, { label: "Users", href: "/masters/users" }, { label: groupName }, { label: "Territory Plan" }]}
+      title={`${selectedStateLabel} — Territory Plan`} subtitle="Read-only planning and sales across the selected team.">
+      <div className="flex flex-wrap items-center gap-2" aria-label="Report filters">
+        <details className="relative">
+          <summary className="max-w-52 cursor-pointer truncate rounded-md border bg-background px-3 py-2 text-sm">States: {selectedStateLabel}</summary>
+          <div className="absolute left-0 z-30 mt-1 min-w-48 rounded-md border bg-background p-3 shadow-lg">
+            {(reportOptions?.states ?? []).map(state => <label key={state.id} className="flex items-center gap-2 py-1 text-sm"><input type="checkbox" checked={stateIds.includes(state.id)} onChange={() => { setOfficerId(""); setStateIds(current => current.includes(state.id) ? current.length > 1 ? current.filter(id => id !== state.id) : current : [...current,state.id]); }} />{state.name}</label>)}
           </div>
-        }
-      />
-      {optionsError && <p role="alert" className="text-sm text-destructive">Unable to load report filters. Refresh the page.</p>}
-
-      <div className="flex gap-1 border-b">
-        {([{ key: "territory", label: "Dealer Summary" }, { key: "product", label: "Product Plan" }, { key: "dealer-plan", label: "Dealer Plan" }, { key: "recovery", label: "Territory Recovery" }] as { key: Tab; label: string }[]).map((t) => (
-          <button
-            key={t.key}
-            onClick={() => setTab(t.key)}
-            className={cn("border-b-2 px-3 py-2 text-sm font-medium transition-colors", tab === t.key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}
-          >
-            {t.label}
-          </button>
-        ))}
+        </details>
+        <NativeSelect aria-label="Team Member" className="w-48" options={[{ value: "", label: "All Team Members" }, ...(officers ?? []).map(officer => ({value:officer.id,label:officer.name}))]} value={officerId} onChange={event => setOfficerId(event.target.value)} />
+        <ReportPeriodPicker value={selection} seasons={seasons} onChange={setPeriod}/>
+        <div ref={setToolbarTarget} className="contents"/>
       </div>
-
-      {tab === "recovery" ? (
-        <GroupRecovery stateIds={stateIds} financialYear={financialYear} groupId={groupId} seasonId={effectiveSeason} officerId={officerId} showUnplanned={showUnplanned} />
-      ) : (
-        <GroupSalesPlan stateIds={stateIds} financialYear={financialYear} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={effectiveSeason} officerId={officerId}
-          officerLabel={officers?.find((officer) => officer.id === officerId)?.name ?? "All Team Members"}
-          showUnplanned={showUnplanned} dealerView={tab === "territory"} />
-      )}
+    </PageHeader>
+    {optionsError && <p role="alert" className="text-sm text-destructive">Unable to load report filters. Refresh the page.</p>}
+    <div className="flex flex-wrap gap-1 border-b">
+      {([{ key: "territory", label: "Dealer Summary" }, { key: "product", label: "Product Plan" }, { key: "dealer-plan", label: "Dealer Plan" }, { key: "recovery", label: "Territory Recovery" }] as { key: Tab; label: string }[]).map(item => <button key={item.key} onClick={() => setTab(item.key)} className={cn("border-b-2 px-3 py-2 text-sm font-medium transition-colors",tab === item.key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>{item.label}</button>)}
     </div>
-  );
+    {tab === "recovery" ? <GroupRecovery stateIds={stateIds} periodQuery={periodQuery} toolbarTarget={toolbarTarget} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} showUnplanned={showUnplanned}/>
+      : <GroupSalesPlan stateIds={stateIds} periodQuery={periodQuery} periodCaption={periodCaption} toolbarTarget={toolbarTarget} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} officerLabel={officers?.find(officer => officer.id === officerId)?.name ?? "All Team Members"} showUnplanned={showUnplanned} dealerView={tab === "territory"}/>}
+  </div>;
 }
 
 /* ----------------------------- Territory sales ---------------------------- */
 
-function GroupSalesPlan({ stateIds, financialYear, dealerPlanView, groupId, seasonId, officerId = "", officerLabel, showUnplanned = false, dealerView }: {
-  stateIds: string[]; financialYear: string; dealerPlanView: boolean; groupId: string; seasonId: string; officerId?: string; officerLabel: string; showUnplanned?: boolean; dealerView: boolean;
+function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, dealerPlanView, groupId, seasonId, officerId = "", officerLabel, showUnplanned = false, dealerView }: {
+  stateIds: string[]; periodQuery: ReportPeriodQuery; periodCaption: string; toolbarTarget: HTMLElement | null; dealerPlanView: boolean; groupId: string; seasonId: string; officerId?: string; officerLabel: string; showUnplanned?: boolean; dealerView: boolean;
 }) {
   const [planDealerId, setPlanDealerId] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -194,9 +158,7 @@ function GroupSalesPlan({ stateIds, financialYear, dealerPlanView, groupId, seas
   const dealerName = useDealerNameResolver();
   const orderDealers = useTaggedDealersFirst();
   const [includeUnplanned, setIncludeUnplanned] = useState(false);
-  const [view, setView] = useState<View>("total");
-  const [monthA, setMonthA] = useState("");
-  const [monthB, setMonthB] = useState("");
+  const { view, financialYear } = periodQuery;
   const [buckets, setBuckets] = useState<StatusBucket[]>(["approved"]);
   const [drawerProductId, setDrawerProductId] = useState<string | null>(null);
   const [drawerDealerId, setDrawerDealerId] = useState<string | null>(null);
@@ -226,8 +188,8 @@ function GroupSalesPlan({ stateIds, financialYear, dealerPlanView, groupId, seas
   const bucketsKey = [...buckets].sort().join(",");
   const params = new URLSearchParams({
     seasonId, states: stateIds.join(","), ...(financialYear ? {financialYear} : {}), buckets: bucketsKey, unplanned: String(includeUnplanned), view,
-    fromMonth: view === "total" ? "" : monthA,
-    toMonth: view === "range" ? monthB : "",
+    fromMonth: periodQuery.fromMonth, toMonth: periodQuery.toMonth,
+    ...(periodQuery.calendarFrom ? {calendarFrom:periodQuery.calendarFrom,calendarTo:periodQuery.calendarTo} : {}),
     officerId, seasonMetrics,
   });
   if (dealerView || dealerPlanView) params.set("groupBy", "dealer");
@@ -239,10 +201,6 @@ function GroupSalesPlan({ stateIds, financialYear, dealerPlanView, groupId, seas
     enabled: !!seasonId,
     placeholderData: keepPreviousData,
   });
-  const months = data?.months ?? [];
-  const monthOpts = months.map((m) => ({ value: m.id, label: m.name }));
-  const startMonth = months.find((month) => month.id === monthA)?.id ?? months[0]?.id;
-  const endMonth = months.find((month) => month.id === monthB)?.id ?? months.at(-1)?.id;
   const visibleProducts = data?.products.filter((r) => !(r.nbvPending && categoryFilter) && matchesCategoryFilter(r.nbvPercent, categoryFilter, categories)) ?? [];
   const drawerProduct = visibleProducts.find((r) => r.productId === drawerProductId);
   const dealers = useMemo(() => dealerView ? summarizeTerritoryDealers(data?.dealerProducts ?? [], categoryFilter, categories, data?.dealerCredits) : [],
@@ -276,14 +234,8 @@ function GroupSalesPlan({ stateIds, financialYear, dealerPlanView, groupId, seas
     const review = visibleProducts.map(row => productColumnReview(row, column.key)).find(Boolean);
     return review ? [[column.key, review]] : [];
   }));
-  const periodLabel = view === "total" ? financialYear ? "Financial Year Total" : "Seasonal Total" : view === "month" ? "Specific Month" : "Month Range";
-  const selectedMonths = months.filter((month) => data.filter.monthIds.includes(month.id));
-  let selectedPeriodLabel = periodLabel;
-  if (view !== "total" && selectedMonths.length) {
-    selectedPeriodLabel = selectedMonths.length === 1
-      ? selectedMonths[0].name
-      : `${selectedMonths[0].name} – ${selectedMonths[selectedMonths.length - 1].name}`;
-  }
+  const periodLabel = periodCaption;
+  const selectedPeriodLabel = periodCaption;
   const seasonSpan = showAmounts ? 10 : 5;
   const plansLabel = [...data.filter.buckets.map((b) => BUCKET_LABEL[b]), ...(data.filter.includeUnplanned ? ["Unplanned"] : [])].join(", ");
   const baselineLabel = seasonMetrics === "approved" ? "Approved" : "Follow Selected Filters";
@@ -324,77 +276,37 @@ function GroupSalesPlan({ stateIds, financialYear, dealerPlanView, groupId, seas
     }
   }
 
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <StatusFilter buckets={buckets} onToggle={toggleBucket} unplanned={showUnplanned ? {
-          checked: includeUnplanned,
-          onToggle: () => {
-            if (includeUnplanned && !buckets.length) setBuckets(["approved"]);
-            setIncludeUnplanned(!includeUnplanned);
-          },
-        } : undefined} />
-        <OfficersBadge officers={data.officers} />
-        <span className="text-sm text-muted-foreground">·</span>
-        <span className="text-sm text-muted-foreground">{data.seasonName}</span>
-        {isFetching && <span className="text-xs text-muted-foreground">updating…</span>}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="inline-flex rounded-md border bg-background p-0.5 text-sm">
-          {(["total", "month", "range"] as View[]).map((v) => (
-            <button key={v} onClick={() => setView(v)} className={cn("rounded px-3 py-1.5 font-medium", view === v ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>
-              {v === "total" ? financialYear ? "Financial Year Total" : "Seasonal Total" : v === "month" ? "Specific Month" : "Month Range"}
-            </button>
-          ))}
-        </div>
-        {view === "month" && months.length > 0 && (
-          <NativeSelect className="w-44" options={monthOpts} aria-label="From month" value={startMonth} onChange={(e) => setMonthA(e.target.value)} />
-        )}
-        {view === "range" && months.length > 0 && (
-          <div className="flex items-center gap-2">
-            <NativeSelect className="w-40" options={monthOpts} aria-label="From month" value={startMonth} onChange={(e) => setMonthA(e.target.value)} />
-            <span className="text-sm text-muted-foreground">to</span>
-            <NativeSelect className="w-40" options={monthOpts} aria-label="To month" value={endMonth} onChange={(e) => setMonthB(e.target.value)} />
-          </div>
-        )}
-        <span className="text-xs text-muted-foreground">
-          {view === "total" && !dealerView && !dealerPlanView && !financialYear ? "Filtering Seasonal Plans" : "Filtering Monthly Plans"} by: {[...buckets.map((b) => BUCKET_LABEL[b]), ...(includeUnplanned ? ["Unplanned sales"] : [])].join(", ")}
-        </span>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3">
-        {!dealerView && !dealerPlanView && (
-          <>
-            <div className="inline-flex items-center gap-2 text-sm">
-              <span className="font-medium text-muted-foreground">Season Metrics</span>
-              <NativeSelect
-                className="w-52"
-                value={seasonMetrics}
-                onChange={(e) => setSeasonMetrics(e.target.value as "approved" | "filters")}
-                options={[{ value: "approved", label: "Approved Baseline" }, { value: "filters", label: "Follow Selected Filters" }]}
-              />
-            </div>
-            <label className="flex cursor-pointer items-center gap-1.5 text-sm">
-              <input type="checkbox" className="h-4 w-4" checked={showAmounts} onChange={toggleAmounts} />
-              Show Amounts
-            </label>
-          </>
-        )}
-        <CategoryFilter categories={categories} value={categoryFilter} onChange={setCategoryFilter} />
+  const extraCount = Number(categoryFilter !== "") + Number(includeUnplanned) + Number(buckets.join(",") !== "approved") + Number(seasonMetrics !== "approved");
+  const resetFilters = () => { setCategoryFilter(""); setIncludeUnplanned(false); setBuckets(["approved"]); setSeasonMetrics("approved"); };
+  const toolbar = <>
+    <ReportFilterDialog count={extraCount} onReset={resetFilters}>
+      <StatusFilter compact buckets={buckets} onToggle={toggleBucket} unplanned={showUnplanned ? {checked:includeUnplanned,onToggle:()=>{if(includeUnplanned&&!buckets.length)setBuckets(["approved"]);setIncludeUnplanned(!includeUnplanned);}} : undefined}/>
+      <label className="block space-y-1 text-sm"><span>Category</span><CategoryFilter categories={categories} value={categoryFilter} onChange={setCategoryFilter} className="w-full"/></label>
+      {!dealerView && !dealerPlanView && <label className="block space-y-1 text-sm"><span>Season Metrics</span><NativeSelect value={seasonMetrics} onChange={event=>setSeasonMetrics(event.target.value as "approved"|"filters")} options={[{value:"approved",label:"Approved Baseline"},{value:"filters",label:"Follow Selected Filters"}]}/></label>}
+    </ReportFilterDialog>
+    {!dealerView && !dealerPlanView && <details className="relative"><summary className="cursor-pointer rounded-md border bg-background px-3 py-2 text-sm">Display</summary><div className="absolute right-0 z-30 mt-1 w-44 rounded-md border bg-background p-3 shadow-lg"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={showAmounts} onChange={toggleAmounts}/>Show Amounts</label></div></details>}
         <Button
           type="button"
           variant="outline"
-          className="ml-auto"
+          className="shrink-0"
           onClick={() => void exportPlan()}
           disabled={exporting || isPlaceholderData || (dealerPlanView ? !planDealerId || !data.dealerProducts?.length : dealerView ? dealers.length === 0 : visibleProducts.length === 0 && !hasCreditOnlyData)}
         >
           <Download className="h-4 w-4" aria-hidden="true" />
           {exporting ? "Exporting…" : "Export Excel"}
         </Button>
-        {exportError && <p role="alert" className="w-full text-sm text-destructive">{exportError}</p>}
+  </>;
+  return (
+    <div className="space-y-3">
+      {toolbarTarget ? createPortal(toolbar,toolbarTarget) : <div className="flex flex-wrap gap-2">{toolbar}</div>}
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <OfficersBadge officers={data.officers}/><span>{plansLabel}</span>
+        {categoryFilter && <button className="rounded-full border px-2 py-1" aria-label="Remove category filter" onClick={()=>setCategoryFilter("")}>{categories.find(category=>category.id===categoryFilter)?.name ?? "Uncategorized"} ×</button>}
+        {extraCount>0&&<button className="text-primary underline" onClick={resetFilters}>Reset filters</button>}
+        {isFetching&&<span role="status">updating…</span>}
       </div>
-
+      {exportError&&<p role="alert" className="text-sm text-destructive">{exportError}</p>}
+      {(dealerView || !dealerPlanView && productCredits) && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">ⓘ About these figures</summary><div className="mt-2 space-y-2">
       {!dealerView && !dealerPlanView && productCredits && <p className="text-xs text-muted-foreground">Product rows retain their figures. Net Sales NBV uses the NBV proportion of the original totals after credit-note deductions.{productCredits.reason && ` ${productCredits.reason}`}</p>}
       {dealerView && data.dealerCredits && (
         <p className="text-xs text-muted-foreground">
@@ -404,6 +316,7 @@ function GroupSalesPlan({ stateIds, financialYear, dealerPlanView, groupId, seas
             && " A dash marks an unavailable net figure; open the dealer details for the reason."}
         </p>
       )}
+      </div></details>}
       {isPlaceholderData ? (
         <Skeleton className="h-64 w-full" />
       ) : dealerPlanView ? (
@@ -490,7 +403,7 @@ function GroupSalesPlan({ stateIds, financialYear, dealerPlanView, groupId, seas
           key={drawerProduct.productId}
           product={drawerProduct}
           seasonName={data.seasonName}
-          filterLabel={`${view === "total" ? "Seasonal Total" : view === "month" ? "Specific Month" : "Month Range"} · ${[...buckets.map((b) => BUCKET_LABEL[b]), ...(includeUnplanned ? ["Unplanned sales"] : [])].join(", ")}`}
+          filterLabel={`${selectedPeriodLabel} · ${[...buckets.map((b) => BUCKET_LABEL[b]), ...(includeUnplanned ? ["Unplanned sales"] : [])].join(", ")}`}
           onClose={() => setDrawerProductId(null)}
         />
       )}
@@ -500,13 +413,14 @@ function GroupSalesPlan({ stateIds, financialYear, dealerPlanView, groupId, seas
 
 /* ------------------------------ Status filter ----------------------------- */
 
-export function StatusFilter({ buckets, onToggle, unplanned }: {
+export function StatusFilter({ buckets, onToggle, unplanned, compact = false }: {
+  compact?: boolean;
   buckets: StatusBucket[];
   onToggle: (b: StatusBucket) => void;
   unplanned?: { checked: boolean; onToggle: () => void; title?: string };
 }) {
   return (
-    <div className="inline-flex items-center gap-3 rounded-md border bg-background px-3 py-1.5 text-sm">
+    <div className={cn("items-center gap-3 text-sm", compact ? "flex flex-wrap" : "inline-flex rounded-md border bg-background px-3 py-1.5")}>
       <span className="font-medium text-muted-foreground">Included Plans</span>
       {ALL_BUCKETS.map((b) => (
         <label key={b} className="flex cursor-pointer items-center gap-1.5">

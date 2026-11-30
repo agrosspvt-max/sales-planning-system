@@ -8,7 +8,9 @@ export function readGroupPlanFilter(q: URLSearchParams): GroupPlanFilter {
     dealerPlan: q.get("dealerPlan") === "true",
     planDealerId: q.get("planDealerId")?.trim() || undefined,
     stateIds: q.get("states")?.split(",").map(s => s.trim()).filter(Boolean),
-    financialYear: q.has("financialYear") ? Number(q.get("financialYear")) : undefined,
+    financialYear: q.get("financialYear") ? Number(q.get("financialYear")) : undefined,
+    calendarFrom: q.get("calendarFrom") ?? undefined,
+    calendarTo: q.get("calendarTo") ?? undefined,
     buckets: (q.get("buckets") ?? "approved")
       .split(",")
       .map((s) => s.trim())

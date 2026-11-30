@@ -70,6 +70,8 @@ export interface GroupPlanFilter {
   groupBy?: "dealer";
   stateIds?: string[];
   financialYear?: number;
+  calendarFrom?: string;
+  calendarTo?: string;
   dealerPlan?: boolean;
   planDealerId?: string;
   // Internal report scope; callers resolve these from the authorized calendar, never raw query data.

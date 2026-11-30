@@ -3,6 +3,9 @@
 import { DealerOrder } from "@/features/dealers/dealer-table-ui";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { ReportFilterDialog } from "./report-filter-dialog";
+import type { ReportPeriodQuery } from "./report-period-picker-values";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { ChevronRight, X } from "lucide-react";
 import { api } from "@/lib/api-client";
@@ -75,8 +78,10 @@ const weekCols = (weekNo: number, weekCount: number): Col<RecoveryWeekTotals>[] 
  * totals are computed by the SHARED recovery-calc (same math as the per-officer Recovery table); the
  * drawer shows the same dealers un-aggregated, so its numbers always equal the row.
  */
-export function GroupRecovery({ stateIds = [], financialYear = "", groupId, seasonId, officerId = "", showUnplanned = false }: { stateIds?: string[]; financialYear?: string; groupId: string; seasonId: string; officerId?: string; showUnplanned?: boolean }) {
-  const [month, setMonth] = useState("");
+export function GroupRecovery({ stateIds = [], periodQuery, toolbarTarget, groupId, seasonId, officerId = "", showUnplanned = false }: { stateIds?: string[]; periodQuery: ReportPeriodQuery; toolbarTarget: HTMLElement | null; groupId: string; seasonId: string; officerId?: string; showUnplanned?: boolean }) {
+  const periodKey = JSON.stringify(periodQuery);
+  const [monthSelection, setMonthSelection] = useState({scope:"",id:""});
+  const month = periodQuery.view === "month" ? periodQuery.fromMonth : monthSelection.scope === periodKey ? monthSelection.id : "";
   const [view, setView] = useState<RView>("month");
   const [weekNo, setWeekNo] = useState(1);
   const [buckets, setBuckets] = useState<StatusBucket[]>(["approved", "submitted", "draft"]);
@@ -84,9 +89,15 @@ export function GroupRecovery({ stateIds = [], financialYear = "", groupId, seas
   const [drawer, setDrawer] = useState<RecoveryOfficerRow | null>(null);
 
   const bucketsKey = [...buckets].sort().join(",");
-  const { data, isLoading, isFetching } = useQuery<GroupRecoveryData>({
-    queryKey: ["group-recovery", groupId, stateIds.join(","), financialYear, seasonId, month, bucketsKey, officerId, includeUnplanned],
-    queryFn: () => api.get(`/api/planning/groups/${groupId}/recovery?states=${stateIds.join(",")}&financialYear=${financialYear}&seasonId=${seasonId}&month=${month}&buckets=${bucketsKey}&unplanned=${includeUnplanned}${officerId ? `&officerId=${officerId}` : ""}`),
+  const rangeFrom = periodQuery.calendarFrom || (periodQuery.view === "range" ? periodQuery.fromMonth : "");
+  const rangeTo = periodQuery.calendarTo || (periodQuery.view === "range" ? periodQuery.toMonth : "");
+  const params = new URLSearchParams({states:stateIds.join(","),seasonId,month,buckets:bucketsKey,unplanned:String(includeUnplanned),officerId,
+    ...(periodQuery.financialYear ? {financialYear:periodQuery.financialYear} : {}),
+    ...(rangeFrom ? {calendarFrom:rangeFrom,calendarTo:rangeTo} : {}),
+  });
+  const { data, isLoading, isFetching, isError, isPlaceholderData, refetch } = useQuery<GroupRecoveryData>({
+    queryKey: ["group-recovery", groupId, params.toString()],
+    queryFn: () => api.get(`/api/planning/groups/${groupId}/recovery?${params}`),
     enabled: !!seasonId,
     placeholderData: keepPreviousData,
   });
@@ -107,49 +118,38 @@ export function GroupRecovery({ stateIds = [], financialYear = "", groupId, seas
   const grandWeek = useMemo(() => recoveryWeekTotals(allDealers, storedWeek, weekNo, weekCount), [allDealers, weekNo, weekCount]);
 
   if (!seasonId) return <p className="rounded-md border border-dashed bg-muted/20 p-4 text-sm text-muted-foreground">Choose a season to view Territory Recovery.</p>;
+  if (isError && !data) return <p role="alert" className="text-sm">Unable to load Territory Recovery. <button type="button" className="text-primary underline" onClick={()=>void refetch()}>Try again</button></p>;
   if (isLoading || !data) return <Skeleton className="h-64 w-full" />;
 
   const cols: Col<RecoveryMonthTotals>[] | Col<RecoveryWeekTotals>[] = view === "month" ? MONTH_COLS : weekCols(weekNo, weekCount);
 
+  const extraCount = Number(bucketsKey !== "approved,draft,submitted") + Number(includeUnplanned);
+  const resetFilters = () => { setBuckets(["approved","submitted","draft"]); setIncludeUnplanned(false); };
+  const toolbar = <>
+    <ReportFilterDialog count={extraCount} onReset={resetFilters}>
+      <StatusFilter compact buckets={buckets} onToggle={toggleBucket} unplanned={showUnplanned ? {
+        checked: includeUnplanned,
+        onToggle: () => {if (includeUnplanned && !buckets.length) setBuckets(["approved"]);setIncludeUnplanned(!includeUnplanned);},
+        title: "Recovery actuals without an approved Recovery plan",
+      } : undefined}/>
+      {periodQuery.view !== "month" && <label className="block space-y-1 text-sm"><span>Recovery month</span><NativeSelect aria-label="Recovery month" options={months.map(m=>({value:m.id,label:m.name}))} value={monthValue} onChange={event=>setMonthSelection({scope:periodKey,id:event.target.value})}/></label>}
+      <p className="text-xs text-muted-foreground">Recovery shows one month at a time, so outstanding balances are counted once.</p>
+    </ReportFilterDialog>
+    <details className="relative"><summary className="cursor-pointer rounded-md border bg-background px-3 py-2 text-sm">Display</summary><div className="absolute right-0 z-30 mt-1 w-48 space-y-3 rounded-md border bg-background p-3 shadow-lg">
+      <label className="block space-y-1 text-sm"><span>Recovery view</span><NativeSelect aria-label="Recovery view" value={view} onChange={event=>setView(event.target.value as RView)} options={[{value:"month",label:"Month View"},{value:"week",label:"Week View"}]}/></label>
+      {view === "week" && <NativeSelect aria-label="Recovery week" options={Array.from({length:weekCount},(_,i)=>({value:String(i+1),label:`Week ${i+1}`}))} value={String(weekNo)} onChange={event=>setWeekNo(Number(event.target.value))}/>}
+    </div></details>
+  </>;
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <StatusFilter buckets={buckets} onToggle={toggleBucket} unplanned={showUnplanned ? {
-          checked: includeUnplanned,
-          onToggle: () => {
-            if (includeUnplanned && !buckets.length) setBuckets(["approved"]);
-            setIncludeUnplanned(!includeUnplanned);
-          },
-          title: "Recovery actuals without an approved Recovery plan",
-        } : undefined} />
-        <OfficersBadge officers={data.officers} />
-        <span className="text-sm text-muted-foreground">·</span>
-        <span className="text-sm text-muted-foreground">{data.seasonName} · {data.monthName}</span>
-        {isFetching && <span className="text-xs text-muted-foreground">updating…</span>}
+      {toolbarTarget ? createPortal(toolbar,toolbarTarget) : <div className="flex flex-wrap gap-2">{toolbar}</div>}
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <OfficersBadge officers={data.officers}/><span>{data.monthName} · {view === "week" ? `Week ${weekNo}` : "Month View"} · {[...buckets.map(b=>BUCKET_LABEL[b]),...(includeUnplanned?["Unplanned"]:[])].join(", ")}</span>
+        {extraCount>0&&<button className="text-primary underline" onClick={resetFilters}>Reset filters</button>}
+        {isFetching&&<span role="status">updating…</span>}
       </div>
-
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-muted-foreground">Month</span>
-          <NativeSelect className="w-40" options={months.map((m) => ({ value: m.id, label: m.name }))} value={monthValue} onChange={(e) => setMonth(e.target.value)} />
-        </div>
-        <div className="inline-flex rounded-md border bg-background p-0.5 text-sm">
-          {(["month", "week"] as RView[]).map((v) => (
-            <button key={v} onClick={() => setView(v)} className={cn("rounded px-3 py-1.5 font-medium", view === v ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>
-              {v === "month" ? "Month View" : "Week View"}
-            </button>
-          ))}
-        </div>
-        {view === "week" && (
-          <NativeSelect
-            className="w-32"
-            options={Array.from({ length: weekCount }, (_, i) => ({ value: String(i + 1), label: `Week ${i + 1}` }))}
-            value={String(weekNo)}
-            onChange={(e) => setWeekNo(Number(e.target.value))}
-          />
-        )}
-      </div>
-
+      {isError&&<p role="alert" className="text-sm text-destructive">Couldn’t update recovery. <button className="underline" onClick={()=>void refetch()}>Try again</button></p>}
+      {isPlaceholderData ? <Skeleton className="h-64 w-full"/> : <>
       {data.rows.length === 0 ? (
         <div className="rounded-lg border bg-background p-10 text-center text-sm text-muted-foreground">No recovery plans for this group, month and selected states.</div>
       ) : (
@@ -194,6 +194,7 @@ export function GroupRecovery({ stateIds = [], financialYear = "", groupId, seas
         </div>
       )}
 
+      </>}
       {drawer && (
         <OfficerRecoveryDrawer
           row={drawer}

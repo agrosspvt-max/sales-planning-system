@@ -50,7 +50,7 @@ export function getProductPlanColumns(showAmounts: boolean) {
   return productPlanColumns.filter((column) => showAmounts || !column.optionalAmount);
 }
 
-export function productColumnReview(row: ProductFigures, key: string): string | undefined {
+export function productColumnReview(row: Pick<ProductFigures, "nbvPending" | "seasonSalesUnits" | "periodSalesUnits">, key: string): string | undefined {
   if (key === "actualNbv" && row.nbvPending) return "Pending";
   const units = key === "periodSold" ? row.periodSalesUnits : ["seasonSales", "pendingSales"].includes(key) ? row.seasonSalesUnits : undefined;
   if ((units?.length ?? 0) > 1) return "Mixed units";
@@ -218,7 +218,9 @@ export function buildGroupPlanWorkbook(xlsx: typeof XLSX, options: PlanExport) {
 
   const columns = getProductPlanColumns(options.showAmounts);
   const numericTotals = productColumnTotals(options.rows, columns);
-  const totals = numericTotals.map((value, index) => options.rows.some(row => productColumnReview(row, columns[index].key)) ? columns[index].key === "actualNbv" ? "Pending" : "Mixed units" : value);
+  // A grouped view (Category / Plan) also reviews its total against the units of all rows together.
+  const reviewRows = options.rowLabel ? [...options.rows, combinedUnits(options.rows)] : options.rows;
+  const totals = numericTotals.map((value, index) => reviewRows.some(row => productColumnReview(row, columns[index].key)) ? columns[index].key === "actualNbv" ? "Pending" : "Mixed units" : value);
   const summary = options.creditSummary;
   const financialRows = summary ? [
     { label: "Credit Notes", sales: summary.applied ? summary.creditAmount : null, nbv: summary.applied ? summary.nbvAdjustment : null },
@@ -227,6 +229,12 @@ export function buildGroupPlanWorkbook(xlsx: typeof XLSX, options: PlanExport) {
   return writeWorkbook(columns,
     options.rows.map((row) => [row.productName, ...columns.map((column) => productColumnReview(row, column.key) ?? column.value(row))]),
     totals, financialRows);
+}
+
+function combinedUnits(rows: readonly ProductFigures[]): Pick<ProductFigures, "nbvPending" | "seasonSalesUnits" | "periodSalesUnits"> {
+  const union = (key: "seasonSalesUnits" | "periodSalesUnits") =>
+    [...new Map(rows.flatMap((row) => row[key] ?? []).map((unit) => [unit.unit, unit])).values()];
+  return { nbvPending: rows.some((row) => row.nbvPending), seasonSalesUnits: union("seasonSalesUnits"), periodSalesUnits: union("periodSalesUnits") };
 }
 
 export async function downloadGroupPlan(options: PlanExport) {

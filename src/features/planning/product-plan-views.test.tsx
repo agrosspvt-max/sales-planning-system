@@ -3,7 +3,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as XLSX from "xlsx";
 import { buildGroupPlanWorkbook, getProductPlanColumns, productColumnReview, productColumnTotals } from "./group-plan-export";
-import { categoryViewRows, computePlanSplits, planViewRows, type ViewFigures } from "./product-plan-views";
+import { categoryViewRows, computePlanSplits, dealerSalesIndex, planViewRows, viewTotal, type ViewFigures } from "./product-plan-views";
 import { testLoader, TestApiError } from "../dealer-tags/test-loader";
 import type { GroupProductPlan } from "./group-plan.server";
 
@@ -44,6 +44,14 @@ assert.deepEqual(sumColumns(byCategory), sumColumns(products), "category rows ad
 assert.equal(productColumnReview(byCategory[0], "periodSold"), "Mixed units", "kg and litres are never added as one quantity");
 assert.equal(productColumnReview(byCategory[1], "periodSold"), undefined);
 assert.equal(categoryViewRows([{ ...products[0], nbvPending: true }], categories)[0].label, "Uncategorized");
+const singleUnitGroups = categoryViewRows([products[2], { ...products[1], nbvPercent: 0.99 }], categories);
+assert.equal(productColumnReview(singleUnitGroups[0], "periodSold"), undefined); assert.equal(productColumnReview(singleUnitGroups[1], "periodSold"), undefined);
+assert.equal(productColumnReview(viewTotal(singleUnitGroups), "periodSold"), "Mixed units", "the Total row never adds kg rows to litre rows");
+const singleUnitBook = buildGroupPlanWorkbook(XLSX, { group: "CG", season: "S", period: "S", officer: "All", plans: "Approved", category: "All", view: "product", showAmounts: false, baseline: "Approved",
+  rows: singleUnitGroups.map((row) => ({ ...row, productName: row.label })), rowLabel: "Category", viewLabel: "Category View" }).workbook;
+const singleUnitSheet = XLSX.utils.sheet_to_json<(string | number)[]>(singleUnitBook.Sheets["Product Plan"], { header: 1 });
+const totalRow = singleUnitSheet.find((row) => row[0] === "Total")!, headerRow = singleUnitSheet.find((row) => row[0] === "Category" && row[1] === "Season Qty")!;
+assert.equal(totalRow[headerRow.indexOf("Period Sold")], "Mixed units"); assert.equal(totalRow[headerRow.indexOf("Act. Amt")], 900);
 console.log("Category View: NBV category rows, list order, Uncategorized, sums, mixed units and sales-ordered products: PASS");
 
 // Plan split: targeted dealer-products are Planned; Unplanned is the exact remainder of each product.
@@ -70,13 +78,39 @@ assert.deepEqual(plan[1].products.map((row) => row.productId), ["c", "a"], "Unpl
 assert.equal(plan[0].pendingSales, -6); assert.equal(plan[1].remaining, 2);
 assert.deepEqual(sumColumns(plan), sumColumns(splitProducts), "Planned + Unplanned equals the Product View totals");
 assert.deepEqual(planViewRows(splitProducts)[1].products.length, 2, "a response without a split keeps every product visible");
+assert.deepEqual(splits.get("a")!.plannedDealerIds, ["d1"]);
+
+// Sidebar drill-down: dealers who sold each product, their officer, split between Planned and Unplanned.
+const sales = dealerSalesIndex(
+  splitProducts.map((row) => ({ ...row, drawer: [{ dealerId: "d1", officerName: "Arjun" }, { dealerId: "d2", officerName: "Yash" }] })),
+  [
+    { dealerId: "d2", name: "Dealer Two", productId: "a", actualQty: 1, actualAmount: 100, actualNbv: 35, actualUnits: [{ unit: "kg", quantity: 1 }] },
+    { dealerId: "d1", name: "Dealer One", productId: "a", actualQty: 0, actualAmount: 200, actualNbv: 70, actualUnits: [{ unit: "kg", quantity: 1.5 }, { unit: "l", quantity: 2 }] },
+    { dealerId: "d1", name: "Dealer One", productId: "c", actualQty: 2, actualAmount: 200, actualNbv: 40 },
+    { dealerId: "d3", name: "No Sale", productId: "a", actualQty: 0, actualAmount: 0, actualNbv: 0 },
+  ]);
+assert.deepEqual(sales.get("a")!.map((sale) => [sale.dealerName, sale.officerName, sale.amount]), [["Dealer One", "Arjun", 200], ["Dealer Two", "Yash", 100]], "highest amount first; dealers without sales are left out");
+const drill = planViewRows(withSplit, sales);
+assert.deepEqual(drill[0].products[0].dealers!.map((sale) => sale.dealerId), ["d1"], "Planned lists only dealers holding the seasonal target");
+assert.deepEqual(drill[1].products.find((row) => row.productId === "a")!.dealers!.map((sale) => sale.dealerId), ["d2"]);
+assert.deepEqual(drill[1].products.find((row) => row.productId === "c")!.dealers!.map((sale) => sale.dealerName), ["Dealer One"], "a dealer without a target for this product is Unplanned for it");
+assert.equal(categoryViewRows(withSplit, categories, sales)[0].products.find((row) => row.productId === "a")!.dealers!.length, 2, "Category View lists every dealer");
+console.log("Sidebar drill-down: dealers, officers, amounts, Planned/Unplanned dealer split: PASS");
 console.log("Plan View: seasonal-target split, period plan from contributions, exact remainder and product totals: PASS");
 
 // Sidebar and Excel follow the selected view.
-const { ProductGroupDrawer } = testLoader({})<typeof import("./product-group-drawer")>("src/features/planning/product-group-drawer.tsx");
-const markup = renderToStaticMarkup(<ProductGroupDrawer group={byCategory[0]} columns={columns} rowHeading="Category View · Category" filterLabel="Kharif 2026" onClose={() => {}} />);
+const drawerModule = testLoader({ "@/features/dealers/dealer-name-ui": { DealerName: ({ name }: { name: string }) => name } })<typeof import("./product-group-drawer")>("src/features/planning/product-group-drawer.tsx");
+const { ProductGroupDrawer, DealerSalesTable } = drawerModule;
+const markup = renderToStaticMarkup(<ProductGroupDrawer group={byCategory[0]} columns={columns} rowHeading="Category View · Category" filterLabel="Kharif 2026" periodLabel="Kharif 2026 · Approved" onClose={() => {}} />);
 assert.ok(markup.indexOf(">B<") < markup.indexOf(">A<"), "sidebar renders the highest-sales product first");
 assert.ok(markup.includes("Mixed units") && markup.includes("O &amp; B") && markup.includes("2 products"));
+assert.ok(markup.includes("Sold in more than one unit: 3 kg + 7 l"), "a Mixed units cell explains its units on hover");
+const unplannedA = drill[1].products.find((row) => row.productId === "a")!;
+const table = renderToStaticMarkup(<DealerSalesTable product={unplannedA} periodLabel="Kharif 2026 · Approved" />);
+assert.ok(table.includes("Dealer Two") && table.includes("Yash") && table.includes("1 kg") && table.includes("Total · 1 dealer"));
+assert.ok(!table.includes("Sales without dealer detail"), "dealer list reconciles to the product's Act. Amt");
+const mixedDealer = renderToStaticMarkup(<DealerSalesTable product={drill[0].products[0]} periodLabel="Kharif 2026" />);
+assert.ok(mixedDealer.includes("1.5 kg + 2 l"), "a dealer's quantity in two units is shown per unit");
 const { workbook } = buildGroupPlanWorkbook(XLSX, { group: "CG", season: "Kharif 2026", period: "Kharif 2026", officer: "All", plans: "Approved", category: "All Categories",
   view: "product", showAmounts: true, baseline: "Approved", rows: byCategory.map((row) => ({ ...row, productName: row.label })), rowLabel: "Category", viewLabel: "Category View" });
 const sheet = XLSX.utils.sheet_to_json<(string | number)[]>(workbook.Sheets["Product Plan"], { header: 1 });

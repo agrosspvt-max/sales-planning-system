@@ -25,6 +25,20 @@ export interface PlanFigures {
 export interface PlanSplit {
   planned: PlanFigures;
   unplanned: PlanFigures;
+  /** Dealers holding a seasonal target for this product (their sales are Planned). */
+  plannedDealerIds?: string[];
+}
+
+/** One dealer's sales of a product in the selected period, with the officer who owns the dealer. */
+export interface DealerSale {
+  dealerId: string;
+  dealerName: string;
+  officerName: string;
+  qty: number;
+  amount: number;
+  nbv: number;
+  units?: Units;
+  nbvPending?: boolean;
 }
 
 /** The figures a Product Plan table row renders. */
@@ -43,6 +57,8 @@ export interface ViewProduct extends ViewFigures {
   nbvPercent: number;
   isClearance?: boolean;
   clearanceQty?: number | null;
+  /** Dealers who sold this product in the selected period, highest amount first. */
+  dealers?: DealerSale[];
 }
 export interface ViewGroup extends ViewFigures {
   key: string;
@@ -59,6 +75,52 @@ interface SourceProduct extends ViewFigures {
   isClearance?: boolean;
   clearanceQty?: number | null;
   planSplit?: PlanSplit;
+  drawer?: { dealerId: string; officerName: string }[];
+}
+interface SourceDealerSale {
+  dealerId: string;
+  name: string;
+  productId: string;
+  actualQty: number;
+  actualAmount: number;
+  actualNbv: number;
+  actualUnits?: Units;
+  nbvPending?: boolean;
+}
+type DealerIndex = Map<string, DealerSale[]>;
+
+/**
+ * Per product, the dealers with sales in the selected period (from the report's dealer-product rows, the same
+ * evidence as Act. Amt) and their officer from the product's drawer contributions.
+ */
+export function dealerSalesIndex(products: readonly SourceProduct[], rows: readonly SourceDealerSale[]): DealerIndex {
+  const officers = new Map<string, Set<string>>();
+  for (const product of products)
+    for (const entry of product.drawer ?? []) {
+      const key = `${product.productId}:${entry.dealerId}`;
+      officers.set(key, (officers.get(key) ?? new Set<string>()).add(entry.officerName));
+    }
+  const index: DealerIndex = new Map();
+  for (const row of rows) {
+    if (!row.actualQty && !row.actualAmount && !row.actualNbv && !row.actualUnits?.length) continue;
+    const list = index.get(row.productId) ?? [];
+    list.push({
+      dealerId: row.dealerId, dealerName: row.name,
+      officerName: [...(officers.get(`${row.productId}:${row.dealerId}`) ?? [])].sort().join(", ") || "—",
+      qty: row.actualQty, amount: row.actualAmount, nbv: row.actualNbv,
+      ...(row.actualUnits?.length ? { units: row.actualUnits } : {}),
+      ...(row.nbvPending ? { nbvPending: true } : {}),
+    });
+    index.set(row.productId, list);
+  }
+  for (const list of index.values()) list.sort((a, b) => b.amount - a.amount || a.dealerName.localeCompare(b.dealerName));
+  return index;
+}
+
+/** "120 kg + 5 L" for a quantity that spans more than one unit. */
+export function unitBreakdown(units?: Units) {
+  const fmt = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 6 });
+  return (units ?? []).filter((unit) => unit.quantity).map((unit) => `${fmt.format(unit.quantity)} ${unit.unit}`).join(" + ");
 }
 
 // Subtraction of sums can leave float dust (1e-12); keep quantities at 6 and money at 4 decimals.
@@ -124,11 +186,12 @@ const hasFigures = (row: ViewFigures) =>
 const bySales = (a: ViewProduct, b: ViewProduct) =>
   b.actual.amount - a.actual.amount || b.seasonSalesAmount - a.seasonSalesAmount || a.productName.localeCompare(b.productName);
 
-function viewProduct(row: SourceProduct, figures: PlanFigures): ViewProduct {
+function viewProduct(row: SourceProduct, figures: PlanFigures, dealers?: DealerSale[]): ViewProduct {
   return {
     productId: row.productId, productName: row.productName, nbvPercent: row.nbvPercent,
     ...(row.isClearance ? { isClearance: true, clearanceQty: row.clearanceQty ?? null } : {}),
     ...derive(figures, row),
+    ...(dealers ? { dealers } : {}),
   };
 }
 function group(key: string, label: string, products: ViewProduct[], category?: Category | null): ViewGroup {
@@ -145,14 +208,19 @@ function group(key: string, label: string, products: ViewProduct[], category?: C
   };
 }
 
+/** The Total row of a grouped view; its units span every visible row, so kg and litres are never summed. */
+export function viewTotal(rows: readonly ViewGroup[]): ViewGroup {
+  return group("total", "Total", rows.flatMap((row) => row.products));
+}
+
 /** One row per NBV category (category list order), then Uncategorized; a row's figures are the sum of its products. */
-export function categoryViewRows(products: readonly SourceProduct[], categories: readonly Category[]): ViewGroup[] {
+export function categoryViewRows(products: readonly SourceProduct[], categories: readonly Category[], dealers?: DealerIndex): ViewGroup[] {
   const buckets = new Map<string, { category: Category | null; products: ViewProduct[] }>();
   for (const row of products) {
     const category = row.nbvPending ? null : categoryForNbv(row.nbvPercent, [...categories]);
     const key = category?.id ?? "uncategorized";
     const bucket = buckets.get(key) ?? { category, products: [] };
-    bucket.products.push(viewProduct(row, baseFigures(row)));
+    bucket.products.push(viewProduct(row, baseFigures(row), dealers ? dealers.get(row.productId) ?? [] : undefined));
     buckets.set(key, bucket);
   }
   const order = new Map(categories.map((category, index) => [category.id, index]));
@@ -162,16 +230,18 @@ export function categoryViewRows(products: readonly SourceProduct[], categories:
 }
 
 /** Planned (dealer has a seasonal target for the product) and Unplanned rows; together they equal the product totals. */
-export function planViewRows(products: readonly SourceProduct[]): ViewGroup[] {
+export function planViewRows(products: readonly SourceProduct[], dealers?: DealerIndex): ViewGroup[] {
   const planned: ViewProduct[] = [], unplanned: ViewProduct[] = [];
   for (const row of products) {
+    const sales = dealers ? dealers.get(row.productId) ?? [] : undefined;
     if (!row.planSplit) {
       // Without a split (e.g. a cached response), everything stays visible and unclassified as Unplanned.
-      unplanned.push(viewProduct(row, baseFigures(row)));
+      unplanned.push(viewProduct(row, baseFigures(row), sales));
       continue;
     }
-    const plannedPart = viewProduct(row, row.planSplit.planned);
-    const unplannedPart = viewProduct(row, row.planSplit.unplanned);
+    const targeted = new Set(row.planSplit.plannedDealerIds ?? []);
+    const plannedPart = viewProduct(row, row.planSplit.planned, sales?.filter((sale) => targeted.has(sale.dealerId)));
+    const unplannedPart = viewProduct(row, row.planSplit.unplanned, sales?.filter((sale) => !targeted.has(sale.dealerId)));
     if (hasFigures(plannedPart)) planned.push(plannedPart);
     if (hasFigures(unplannedPart)) unplanned.push(unplannedPart);
   }
@@ -203,10 +273,12 @@ interface SplitProductRow extends PlanFigures {
  */
 export function computePlanSplits(products: readonly SplitProductRow[], dealerRows: readonly SplitDealerRow[]) {
   const targeted = new Set<string>();
+  const targetedDealers = new Map<string, Set<string>>();
   const plannedByProduct = new Map<string, PlanFigures>();
   for (const row of dealerRows) {
     if (!((row.seasonQty ?? 0) > 0 || (row.seasonAmount ?? 0) > 0)) continue;
     targeted.add(`${row.dealerId}:${row.productId}`);
+    targetedDealers.set(row.productId, (targetedDealers.get(row.productId) ?? new Set<string>()).add(row.dealerId));
     const planned = plannedByProduct.get(row.productId) ?? emptyPlanFigures();
     planned.seasonQty += row.seasonQty ?? 0;
     planned.seasonAmount += row.seasonAmount ?? 0;
@@ -232,7 +304,8 @@ export function computePlanSplits(products: readonly SplitProductRow[], dealerRo
       }
     const unplanned = baseFigures(product);
     addFigures(unplanned, planned, -1);
-    splits.set(product.productId, { planned: rounded(planned), unplanned: rounded(unplanned) });
+    const plannedDealerIds = [...(targetedDealers.get(product.productId) ?? [])].sort();
+    splits.set(product.productId, { planned: rounded(planned), unplanned: rounded(unplanned), plannedDealerIds });
   }
   return splits;
 }

@@ -36,8 +36,8 @@ import type { DealerCreditRecord } from "./dealer-credit-adjustments";
 import { productCreditSummary } from "./product-credit-summary";
 import { ProductCreditFooter } from "./product-credit-footer";
 import { ProductCreditDrawer } from "./product-credit-drawer";
-import { PRODUCT_PLAN_VIEWS, categoryViewRows, planViewRows, type PlanSplit, type ProductPlanView } from "./product-plan-views";
-import { ProductGroupDrawer } from "./product-group-drawer";
+import { PRODUCT_PLAN_VIEWS, categoryViewRows, dealerSalesIndex, planViewRows, viewTotal, type PlanSplit, type ProductPlanView } from "./product-plan-views";
+import { ProductGroupDrawer, mixedUnitsTitle } from "./product-group-drawer";
 
 /* ------------------------------- Shared types ----------------------------- */
 
@@ -219,8 +219,10 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
   const visibleProducts = data?.products.filter((r) => !(r.nbvPending && categoryFilter) && matchesCategoryFilter(r.nbvPercent, categoryFilter, categories)) ?? [];
   const drawerProduct = visibleProducts.find((r) => r.productId === drawerProductId);
   // Category / Plan rows are sums of the same visible product rows, so the footer totals never change.
-  const viewRows = activeView === "category" ? categoryViewRows(visibleProducts, categories)
-    : activeView === "plan" ? planViewRows(visibleProducts) : null;
+  // Dealer sales behind each product (selected period) for the sidebar's product drill-down.
+  const dealerIndex = activeView === "product" ? undefined : dealerSalesIndex(visibleProducts, data?.creditDealerProducts ?? []);
+  const viewRows = activeView === "category" ? categoryViewRows(visibleProducts, categories, dealerIndex)
+    : activeView === "plan" ? planViewRows(visibleProducts, dealerIndex) : null;
   const drawerGroup = viewRows?.find((row) => row.key === drawerGroupKey);
   const viewLabel = PRODUCT_PLAN_VIEWS.find((option) => option.value === activeView)?.label ?? "Product View";
   const rowHeading = activeView === "category" ? "Category" : activeView === "plan" ? "Plan" : "Product";
@@ -251,8 +253,10 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
 
   const productColumns = getProductPlanColumns(showAmounts);
   const totals = productColumnTotals(visibleProducts, productColumns);
+  // Grouped views review the footer against all visible units, matching their rows' "Mixed units".
+  const reviewRows = viewRows ? [viewTotal(viewRows)] : visibleProducts;
   const unavailableColumns = Object.fromEntries(productColumns.flatMap(column => {
-    const review = visibleProducts.map(row => productColumnReview(row, column.key)).find(Boolean);
+    const review = reviewRows.map(row => productColumnReview(row, column.key)).find(Boolean);
     return review ? [[column.key, review]] : [];
   }));
   const periodLabel = periodCaption;
@@ -396,7 +400,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
                   {productColumns.map((column) => {
                     const value = column.value(group);
                     return (
-                      <TableCell key={column.key} className={cn("text-right tabular-nums",
+                      <TableCell key={column.key} title={mixedUnitsTitle(group, column.key)} className={cn("text-right tabular-nums",
                         column.sectionStart && "border-l", column.muted && "text-muted-foreground",
                         column.comparison && isNegativeTerritoryPlanMetric(value) && "text-destructive")}>
                         {productColumnReview(group, column.key) ?? (column.format === "currency" ? formatCurrency(value) : qtyFmt(value))}
@@ -456,6 +460,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
           columns={productColumns}
           rowHeading={`${viewLabel} · ${rowHeading}`}
           filterLabel={`${selectedPeriodLabel} · ${data.seasonName} · ${plansLabel}`}
+          periodLabel={`${selectedPeriodLabel} · ${plansLabel}`}
           onClose={() => setDrawerGroupKey(null)}
         />
       )}

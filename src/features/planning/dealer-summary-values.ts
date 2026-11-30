@@ -32,7 +32,10 @@ export function dealerSummaryRows(
           openingCredits,
         );
   for (const balance of opening)
-    if (!rows.some((row) => row.dealerId === balance.dealerId))
+    if (!rows.some((row) => row.dealerId === balance.dealerId)) {
+      // A dealer visible only because of an earlier credit needs explicit current-period evidence.
+      const currentCredit = credits?.find((record) => record.dealerId === balance.dealerId);
+      const available = !credits || (!!currentCredit && !currentCredit.unavailable);
       rows.push({
         dealerId: balance.dealerId,
         name: balance.name,
@@ -41,6 +44,8 @@ export function dealerSummaryRows(
         actualAmount: 0,
         actualNbv: 0,
         products: [],
+        actualSalesAvailable: available,
+        actualNbvAvailable: available,
         ...(credits
           ? {
               salesBeforeCredits: 0,
@@ -48,12 +53,13 @@ export function dealerSummaryRows(
               creditAdjustment: dealerCreditAdjustment(
                 0,
                 0,
-                { notes: [], unavailable: false },
+                currentCredit ?? { notes: [], unavailable: true },
                 !!category,
               ),
             }
           : {}),
       });
+    }
   return rows.map((row) => ({
     ...row,
     seasonPlanAmount: row.products.reduce((sum, product) => sum + (product.seasonAmount ?? 0), 0),

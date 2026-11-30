@@ -179,6 +179,13 @@ assert.equal(
   false,
   "unverified prior credits cannot fabricate a pending balance",
 );
+const priorCreditOnly = dealerSummaryRows([], "", [], [], credit("prior-only", -2));
+assert.equal(
+  priorCreditOnly[0].actualSalesAvailable,
+  false,
+  "an earlier credit cannot verify current-month zero sales",
+);
+assert.equal(dealerFinancialTotals(priorCreditOnly).actualSalesAvailable, false);
 const unknownNbv = dealerSummaryRows([{ ...financial, openingNbvPending: true }], "", [], [], []);
 assert.equal(col("month", "seasonNbvPending").available!(unknownNbv[0]), false);
 const category = dealerSummaryRows(
@@ -294,7 +301,15 @@ async function monthlySourceChecks() {
   };
   let authorized = false;
   const prisma = {
-    seasonPlan:{findUnique:async()=>({id:"plan",seasonId:"season",officerId:"officer",status:"APPROVED",isActiveVersion:true})},
+    seasonPlan: {
+      findUnique: async () => ({
+        id: "plan",
+        seasonId: "season",
+        officerId: "officer",
+        status: "APPROVED",
+        isActiveVersion: true,
+      }),
+    },
     monthlyPlan: {
       findUnique: async () => ({
         id: "mp",
@@ -335,7 +350,10 @@ async function monthlySourceChecks() {
         },
       ],
     },
-    seasonMonth: { findUnique: async () => months[1], findMany:async()=>[...months,{...months[0],id:"retained-nov",calendarMonth:11}] },
+    seasonMonth: {
+      findUnique: async () => months[1],
+      findMany: async () => [...months, { ...months[0], id: "retained-nov", calendarMonth: 11 }],
+    },
     monthlyPlanDealer: { findMany: async () => [] },
     user: { findUnique: async () => ({ groupId: "group", name: "Officer" }) },
     monthlyEntry: {
@@ -401,10 +419,15 @@ async function monthlySourceChecks() {
   assert.equal(summary.allMonthsPlanAmount, 85);
   assert.equal(summary.actualAmount, 10);
   assert.equal(col("month", "seasonSalesPending").value(summary), 100);
-  const {getMonthly}=load<typeof import("./monthly.server")>("src/features/planning/monthly.server.ts");
-  const legacy=await getMonthly({userId:"admin",username:"admin",role:"SUPER_ADMIN",groupId:null},"plan");
-  assert.equal(legacy.months.length,5,"legacy edit calendar is preserved");
-  assert.equal(legacy.summaryMonths.length,4,"legacy summary follows configured season bounds");
+  const { getMonthly } = load<typeof import("./monthly.server")>(
+    "src/features/planning/monthly.server.ts",
+  );
+  const legacy = await getMonthly(
+    { userId: "admin", username: "admin", role: "SUPER_ADMIN", groupId: null },
+    "plan",
+  );
+  assert.equal(legacy.months.length, 5, "legacy edit calendar is preserved");
+  assert.equal(legacy.summaryMonths.length, 4, "legacy summary follows configured season bounds");
   console.log(
     "Monthly summary source: authorized full configured season, snapshot targets, future-line summary inclusion and unchanged one-month planner: PASS",
   );

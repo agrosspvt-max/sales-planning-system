@@ -253,7 +253,7 @@ for (const name of ["Freight Discount-5%-(CG)", "PRICE DIFFERENCE CREDIT NOTE MP
   assert.deepEqual(financialCredit.ledgerNames, [name], "brackets exclude party, taxes and round-off");
   const closed = renderToStaticMarkup(<ClosedBillList bills={[financialCredit]} productIds={[]} categoryFiltered={false} />);
   assert.match(closed, /19\/11\/2026/);
-  assert.ok(closed.includes(` (${name})`));
+  assert.ok(closed.includes(`(${name})`));
   assert.match(closed, /MP\/SR\/26-27\/0106/);
   assert.match(closed, /-₹51,355.94/);
   assert.match(closed, /-₹60,600.00/);

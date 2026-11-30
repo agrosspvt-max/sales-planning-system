@@ -69,7 +69,8 @@ function BillRow({ bill }: { bill: DealerSalesBill }) {
           <span className="inline-flex items-center gap-2">{expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}{date(bill.date)}</span>
         </TableCell>
         <TableCell className="py-4 [overflow-wrap:anywhere]">
-          {bill.type}{!!bill.ledgerNames?.length && <span className="text-muted-foreground"> ({bill.ledgerNames.join(", ")})</span>}
+          <span className="block">{bill.type}</span>
+          {!!bill.ledgerNames?.length && <span className="mt-1 block text-xs text-muted-foreground">({bill.ledgerNames.join(", ")})</span>}
           {bill.cancelled && <span className="ml-2 text-xs text-destructive">Cancelled</span>}
           {bill.optional && <span className="ml-2 text-xs text-muted-foreground">Optional</span>}
         </TableCell>
@@ -108,7 +109,7 @@ export function DealerBillList({ bills, productIds, categoryFiltered }: {
         {visible.some(bill => bill.items.some(unmatched)) && <p>Some original Tally products are awaiting a website product match; their bill lines are shown here.</p>}
       </div>
       <Table externalScroll stickyHeader className="min-w-[48rem] table-fixed" aria-label="Dealer bills">
-        <colgroup><col className="w-[14%]" /><col className="w-[30%]" /><col className="w-[24%]" /><col className="w-[16%]" /><col className="w-[16%]" /></colgroup>
+        <colgroup><col className="w-[22%]" /><col className="w-[30%]" /><col className="w-[16%]" /><col className="w-[16%]" /><col className="w-[16%]" /></colgroup>
         <TableHeader><TableRow>
           <TableHead scope="col" className="pl-4">Date</TableHead>
           <TableHead scope="col">Type of Voucher (Ledger Name)</TableHead>

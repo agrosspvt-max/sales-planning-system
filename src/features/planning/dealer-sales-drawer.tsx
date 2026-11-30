@@ -34,7 +34,7 @@ export function DealerSalesDrawer({
   queryParams: string;
   categoryFiltered: boolean;
 }) {
-  const [mode, setMode] = useState<"bill" | "product">("product");
+  const [mode, setMode] = useState<"bill" | "product">("bill");
   const params = new URLSearchParams(queryParams);
   params.set("dealerId", dealer.dealerId);
   const unplanned = params.get("unplanned") === "true";

@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "prisma generate && node scripts/prepare-tally-sales-preview.cjs && next build",
+    "build": "prisma generate && node scripts/prepare-tally-sales-preview.cjs && NODE_OPTIONS=\"${NODE_OPTIONS:-} --max-old-space-size=4096\" next build",
     "postinstall": "prisma generate",
     "start": "next start",
     "lint": "next lint",

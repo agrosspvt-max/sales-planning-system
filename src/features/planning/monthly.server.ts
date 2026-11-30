@@ -179,7 +179,8 @@ export function buildMonthlyDealers(
 interface MonthlyEntryRow {
   seasonMonthId: string;
   planQty: number;
-  saleQty: number;
+  // Prisma returns Decimal(18,6). Keep it unknown like the other numeric DB fields and convert with num().
+  saleQty: unknown;
   planValue: unknown;
   saleValue: unknown;
 }

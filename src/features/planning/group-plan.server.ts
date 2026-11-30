@@ -73,6 +73,7 @@ export interface GroupPlanFilter {
   calendarFrom?: string;
   calendarTo?: string;
   dealerPlan?: boolean;
+  dealerSummary?: boolean;
   planDealerId?: string;
   // Internal report scope; callers resolve these from the authorized calendar, never raw query data.
   calendarMonths?: GroupProductPlan["months"];
@@ -181,6 +182,9 @@ export interface GroupProductPlan {
   dealerProducts?: DealerProductFinancialRow[];
   dealerOptions?: { id: string; name: string }[];
   dealerCredits?: DealerCreditRecord[];
+  openingDealerCredits?: DealerCreditRecord[];
+  dealerSummaryLayout?: "season" | "month" | "range";
+  openingBalanceAvailable?: boolean;
   creditDealerProducts?: DealerProductFinancialRow[];
   dealerBillScope?: { snapshotId: string; monthKey: string }[];
   dealerBillHistoryIncomplete?: boolean;
@@ -381,7 +385,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
         dealerId: dealer.id, name: dealer.name,
         productId: product.productId, productName: product.productName, nbvPercent: product.nbvPercent,
         planAmount: 0, planNbv: 0, actualQty: 0, actualAmount: 0, actualNbv: 0,
-        seasonQty: 0, seasonAmount: 0, plannedAllMonths: 0, plannedAllMonthsAmount: 0, seasonSales: 0, seasonSalesAmount: 0, planQty: 0,
+        seasonQty: 0, seasonAmount: 0, seasonNbv: 0, plannedAllMonths: 0, plannedAllMonthsAmount: 0, plannedAllMonthsNbv: 0, seasonSales: 0, seasonSalesAmount: 0, planQty: 0,
       };
       dealerProducts.set(key, row);
     }
@@ -455,7 +459,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
         // Season Baseline (qty + amount) — from the baseline representative plans.
         if (isBaseline) {
           const dealerBaseline = filter.collectCalendarActuals ? dealerFinancials(pd.dealer, row) : undefined;
-          if (dealerBaseline) { dealerBaseline.seasonQty! += fig.totalQty ?? 0; dealerBaseline.seasonAmount! += fig.amount ?? 0; }
+          if (dealerBaseline) { dealerBaseline.seasonQty! += fig.totalQty ?? 0; dealerBaseline.seasonAmount! += fig.amount ?? 0; dealerBaseline.seasonNbv! += fig.nbv ?? 0; }
           row.seasonQty += fig.totalQty ?? 0;
           row.seasonAmount += fig.amount ?? 0;
           if (!companyActuals) {
@@ -564,7 +568,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
           const fig = figuresForMode(monthlyMode, planInput, rate, nbvPct);
           // Planned (All Months) baseline — qty + amount — every baseline-gated month, always.
           if (inBaseline) {
-            if (filter.collectCalendarActuals) { const dealer = dealerFinancials(pd.dealer, row); dealer.plannedAllMonths! += fig.totalQty ?? 0; dealer.plannedAllMonthsAmount! += fig.amount ?? 0; }
+            if (filter.collectCalendarActuals) { const dealer = dealerFinancials(pd.dealer, row); dealer.plannedAllMonths! += fig.totalQty ?? 0; dealer.plannedAllMonthsAmount! += fig.amount ?? 0; dealer.plannedAllMonthsNbv! += fig.nbv ?? 0; }
             row.plannedAllMonths += fig.totalQty ?? 0;
             row.plannedAllMonthsAmount += fig.amount ?? 0;
           }

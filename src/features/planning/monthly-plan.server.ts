@@ -20,6 +20,7 @@ import { DEALER_STATUSES, isActiveForStatus } from "@/lib/dealer-status";
 import { planningProductsForOfficer, catalogueEntryForOfficerProduct, clearanceMapForGroup, clearanceSoldForGroup } from "@/features/users/catalogue.server";
 import { writeAudit } from "@/lib/audit";
 import { applyDealerAssignment } from "@/features/assignments/service.server";
+import { configuredSeasonMonths } from "./group-report-period";
 import { buildMonthlyDealers } from "./monthly.server";
 import { loadEffectiveProduct } from "@/features/products/merge.server";
 import { loadDealerAliasNameMap } from "@/lib/dealer-display-name.server";
@@ -258,7 +259,7 @@ export async function getMonthlyPlan(ctx: AuthContext, monthlyPlanId: string) {
 
   const seasonId = mp.seasonPlan.seasonId;
   const [season, planDealers, month, noPlanRows] = await Promise.all([
-    prisma.season.findUnique({ where: { id: seasonId }, select: { name: true, year: true, monthlyMode: true } }),
+    prisma.season.findUnique({ where: { id: seasonId }, select: { name: true, year: true, monthlyMode: true, startMonth:true,startYear:true,endMonth:true,endYear:true,months:{orderBy:SEASON_MONTH_ORDER,select:{id:true,name:true,order:true,status:true,calendarMonth:true,calendarYear:true}} } }),
     prisma.planDealer.findMany({
       // Only isActive dealers appear (excludes Inactive/deleted). Defaulters are blocked from every
       // planning screen. Pending monthly-created dealers stay visible to their creator (isActive=true).
@@ -269,7 +270,7 @@ export async function getMonthlyPlan(ctx: AuthContext, monthlyPlanId: string) {
           include: {
             product: { select: { name: true, rate: true, nbvPercent: true } },
             packs: { select: { quantity: true } },
-            monthlyEntries: { where: { seasonMonthId: mp.seasonMonthId } },
+            monthlyEntries: true,
           },
         },
       },
@@ -288,9 +289,12 @@ export async function getMonthlyPlan(ctx: AuthContext, monthlyPlanId: string) {
   // Exactly ONE month — shaped as MonthlyData so the existing provider/planner consume it
   // unchanged (no in-page month selector). Editability comes from the monthly plan lifecycle.
   const months = month
-    ? [{ id: month.id, name: month.name, calendarMonth: month.calendarMonth, calendarYear: month.calendarYear, order: 1, status: "OPEN", editable: canEdit }]
+    ? [{ id: month.id, name: month.name, calendarMonth: month.calendarMonth, calendarYear: month.calendarYear, order: 1, status: "OPEN" as const, editable: canEdit }]
     : [];
 
+  const summaryMonths = configuredSeasonMonths(season ?? {months:[]}).map((month,index)=>({
+    ...month,order:index+1,status:month.status as import("./planning-state").MonthStatus,editable:false,
+  }));
   const noPlanByDealer = new Map<string, string | null>(
     (noPlanRows as { dealerId: string; noPlanReason: string | null }[]).map((r) => [r.dealerId, r.noPlanReason]),
   );
@@ -325,7 +329,9 @@ export async function getMonthlyPlan(ctx: AuthContext, monthlyPlanId: string) {
   // Attach per-dealer completion (≥1 monthly plan value entered — the SAME "has a value" concept
   // Seasonal Planning uses) and the stored monthly No Plan state.
   const mpAliasNames = await loadDealerAliasNameMap(planDealers.map((pd) => pd.dealerId));
-  const dealers = buildMonthlyDealers(planDealers, months, monthlyMode, effMp, clearance, mpAliasNames).map((d) => ({
+  const summaryDealers = buildMonthlyDealers(planDealers,summaryMonths,monthlyMode,effMp,clearance,mpAliasNames);
+  const currentDealers = planDealers.map(dealer=>({...dealer,lines:dealer.lines.map(line=>({...line,monthlyEntries:line.monthlyEntries.filter(entry=>entry.seasonMonthId===monthId)}))}));
+  const dealers = buildMonthlyDealers(currentDealers, months, monthlyMode, effMp, clearance, mpAliasNames).map((d) => ({
     ...d,
     noPlan: noPlanByDealer.has(d.dealerId),
     noPlanReason: noPlanByDealer.get(d.dealerId) ?? null,
@@ -351,6 +357,8 @@ export async function getMonthlyPlan(ctx: AuthContext, monthlyPlanId: string) {
     monthName: month?.name ?? "",
     monthlyMode,
     months,
+    summaryMonths,
+    summaryDealers,
     dealers,
   };
 }

@@ -4,7 +4,7 @@ import { ChevronRight } from "lucide-react";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
 import { DealerTableBody } from "@/features/dealers/dealer-table-ui";
 import { Table, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { dealerFinancialTotals, dealerPlanColumns } from "./group-plan-export";
+import { dealerFinancialTotals, getDealerSummaryColumns, type DealerSummaryLayout } from "./group-plan-export";
 import { cn, formatCurrency, formatPercent } from "@/lib/utils";
 
 export interface DealerFinancialRow {
@@ -17,6 +17,13 @@ export interface DealerFinancialRow {
   actualSalesAvailable?: boolean;
   actualNbvAvailable?: boolean;
   nbvPending?: boolean;
+  seasonPlanAmount?: number;
+  seasonPlanNbv?: number;
+  allMonthsPlanAmount?: number;
+  allMonthsPlanNbv?: number;
+  openingBalance?: DealerFinancialRow & {salesBeforeCredits?:number;nbvBeforeCredits?:number;creditAdjustment?:import("./dealer-credit-adjustments").DealerCreditAdjustment};
+  openingSalesAvailable?: boolean;
+  openingNbvAvailable?: boolean;
 }
 
 export function DealerFinancialSummaryTable({
@@ -24,13 +31,16 @@ export function DealerFinancialSummaryTable({
   externalScroll = false,
   emptyMessage = "No dealers.",
   onDealerSelect,
+  layout = "legacy",
 }: {
   rows: DealerFinancialRow[];
+  layout?: DealerSummaryLayout;
   externalScroll?: boolean;
   emptyMessage?: string;
   onDealerSelect?: (dealerId: string, trigger: HTMLButtonElement) => void;
 }) {
   const totals = dealerFinancialTotals(rows);
+  const columns = getDealerSummaryColumns(layout);
 
   return (
     <div className={cn("rounded-lg border bg-background", externalScroll && "w-max min-w-full")}>
@@ -38,14 +48,14 @@ export function DealerFinancialSummaryTable({
         <TableHeader>
           <TableRow>
             <TableHead>Dealer</TableHead>
-            {dealerPlanColumns.map((column) => (
+            {columns.map((column) => (
               <TableHead key={column.key} className="text-right">{column.label}</TableHead>
             ))}
           </TableRow>
         </TableHeader>
         <DealerTableBody>
           {rows.length === 0 ? (
-            <TableRow><TableCell colSpan={7} className="py-8 text-center text-muted-foreground">{emptyMessage}</TableCell></TableRow>
+            <TableRow><TableCell colSpan={columns.length+1} className="py-8 text-center text-muted-foreground">{emptyMessage}</TableCell></TableRow>
           ) : (
             rows.map((r) => (
               <TableRow key={r.dealerId} data-dealer-id={r.dealerId}>
@@ -64,7 +74,7 @@ export function DealerFinancialSummaryTable({
                     <DealerName id={r.dealerId} name={r.name} />
                   )}
                 </TableCell>
-                {dealerPlanColumns.map((column) => (
+                {columns.map((column) => (
                   <TableCell key={column.key} className={cn("text-right tabular-nums",
                     (column.key === "actualAmount" || column.key === "actualNbv") && "text-muted-foreground")}>
                     {column.available?.(r) === false ? r.nbvPending && (column.key === "actualNbv" || column.key === "nbvAchievement") ? "Pending" : "—" : column.format === "percent" ? formatPercent(column.value(r)) : formatCurrency(column.value(r))}
@@ -77,7 +87,7 @@ export function DealerFinancialSummaryTable({
         <tfoot>
           <TableRow className="bg-muted/40 font-semibold">
             <TableCell>Total</TableCell>
-            {dealerPlanColumns.map((column) => (
+            {columns.map((column) => (
               <TableCell key={column.key} className="text-right tabular-nums">
                 {column.available?.(totals) === false ? totals.nbvPending && (column.key === "actualNbv" || column.key === "nbvAchievement") ? "Pending" : "—" : column.format === "percent" ? formatPercent(column.value(totals)) : formatCurrency(column.value(totals))}
               </TableCell>

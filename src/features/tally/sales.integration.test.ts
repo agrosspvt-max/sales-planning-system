@@ -18,6 +18,7 @@ import * as changes from "./changes";
 import * as sales from "./sales";
 import { salesMonths } from "./sales-range";
 import { figuresForMode, nbv, isQuantityMode } from "@/lib/calc";
+import { dealerSummaryRows } from "@/features/planning/dealer-summary-values";
 import { summarizeTerritoryDealers } from "@/features/planning/group-dealer-summary";
 import { productCreditSummary } from "@/features/planning/product-credit-summary";
 import { dealerFinancialTotals } from "@/features/planning/group-plan-export";
@@ -1085,6 +1086,27 @@ async function main() {
   modules["./group-report-merge"] = load("src/features/planning/group-report-merge.ts");
   const durationService = load<typeof import("@/features/planning/group-report.server")>("src/features/planning/group-report.server.ts");
   modules["./group-report.server"] = durationService;
+  const originalSummaryLine = await prisma.planLine.findUniqueOrThrow({where:{id:"line-a"}});
+  try {
+    await prisma.planLine.update({where:{id:"line-a"},data:{inputMode:"AMOUNT",inputValue:100,nbvPercentSnapshot:.5}});
+    const summaryFilter={buckets:["approved"] as ("approved")[],includeUnplanned:true,view:"month" as const,monthIds:[],fromMonthId:"2026-11",financialYear:2026,groupBy:"dealer" as const,dealerSummary:true};
+    const summaryNovember=await durationService.getGroupReport(actor,group.id,"sales-season",summaryFilter);
+    const summaryRow=dealerSummaryRows(summaryNovember.dealerProducts??[],"",[],summaryNovember.dealerCredits,summaryNovember.openingDealerCredits).find(row=>row.dealerId==="a")!;
+    assert.equal(summaryNovember.dealerSummaryLayout,"month");
+    assert.equal(summaryRow.seasonPlanAmount,100);assert.equal(summaryRow.seasonPlanNbv,50);
+    assert.equal(summaryRow.allMonthsPlanAmount,5500);
+    assert.equal(summaryRow.openingBalance!.actualAmount,1040,"opening balance includes April and excludes November");
+    assert.equal(summaryRow.openingBalance!.actualNbv,520);
+    const firstMonthSummary=await durationService.getGroupReport(actor,group.id,"sales-season",{...summaryFilter,fromMonthId:"2026-04"});
+    assert.equal(firstMonthSummary.openingDealerCredits!.length,0);
+    assert.equal(firstMonthSummary.dealerProducts!.find(row=>row.dealerId==="a")!.openingActualAmount??0,0,"first configured month has no prior deductions");
+    const summarySeason=await durationService.getGroupReport(actor,group.id,"sales-season",{...summaryFilter,view:"total",fromMonthId:undefined,financialYear:undefined});
+    assert.equal(summarySeason.dealerSummaryLayout,"season");
+    const summaryYear=await durationService.getGroupReport(actor,group.id,"sales-season",{...summaryFilter,view:"total",fromMonthId:undefined});
+    assert.equal(summaryYear.dealerSummaryLayout,"range","FY uses the duration layout");
+  } finally {
+    await prisma.planLine.update({where:{id:"line-a"},data:{inputMode:originalSummaryLine.inputMode,inputValue:originalSummaryLine.inputValue,nbvPercentSnapshot:originalSummaryLine.nbvPercentSnapshot}});
+  }
   const durationReport = await durationService.getGroupReport(actor,group.id,"sales-season",{buckets:["approved"],includeUnplanned:true,view:"month",monthIds:[],fromMonthId:"sales-old",groupBy:"dealer",dealerPlan:true,planDealerId:"a"});
   const durationA = durationReport.dealerProducts!.find(row => row.dealerId === "a" && row.productId === "sales-product")!;
   assert.equal(durationA.planAmount,5500);
@@ -1260,6 +1282,10 @@ async function main() {
     const totalBaseNbv = productReport.products.reduce((sum, row) => sum + row.actual.nbv, 0);
     assert.equal(productCredit.nbvAdjustment, Math.round((-12 * totalBaseNbv / totalBaseSales) * 100) / 100);
     assert.equal(productCredit.netSales, productReport.products.reduce((sum, row) => sum + row.actual.amount, 0) - 12);
+    const openingCreditReport=await durationService.getGroupReport(actor,group.id,"sales-season",{...netReportFilter,dealerSummary:true,view:"month",financialYear:2026,fromMonthId:"2026-11"});
+    const openingCreditRow=dealerSummaryRows(openingCreditReport.dealerProducts??[],"",[],openingCreditReport.dealerCredits,openingCreditReport.openingDealerCredits).find(row=>row.dealerId==="a")!;
+    assert.equal(openingCreditRow.openingBalance!.actualAmount,Number(beforeSplitActual.amount.add(75))-12,"prior-month financial credit is deducted once in opening balance");
+    assert.equal(openingCreditRow.openingBalance!.actualNbv,Number(beforeSplitActual.amount.add(75))*.5-6);
     const creditFixture = await prisma.tallySalesVoucher.findUniqueOrThrow({ where: { id: creditRecord.notes[0].id } });
     for (const [index, flag] of ["cancelled", "optional"].entries()) {
       const ignored = await prisma.tallySalesVoucher.create({ data: {

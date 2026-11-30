@@ -163,6 +163,8 @@ export interface MonthlyProductRow {
   clearanceQty?: number | null;
   rate: number;
   nbvPercent: number;
+  seasonPlanAmount?: number;
+  seasonPlanNbv?: number;
   /** Approved season target expressed in the active monthly unit (qty / amount / nbv). */
   target: number;
   /** TOTAL actual sales for the WHOLE season (all months). qty for quantity modes, value for value modes. */
@@ -205,4 +207,7 @@ export interface MonthlyData {
   monthlyMode: PlanningMode;
   months: { id: string; name: string; calendarYear?: number | null; calendarMonth?: number | null; order: number; status: MonthStatus; editable: boolean }[];
   dealers: MonthlyDealer[];
+  /** Full configured calendar for read-only summaries; editable months stay unchanged. */
+  summaryMonths?: MonthlyData["months"];
+  summaryDealers?: MonthlyDealer[];
 }

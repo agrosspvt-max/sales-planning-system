@@ -14,7 +14,7 @@ export function mergeGroupReports(reports: GroupProductPlan[]): GroupProductPlan
   const result = structuredClone(reports[0]);
   const products = new Map<string, GroupProductRow>();
   const dealers = new Map<string, DealerProductFinancialRow>();
-  const dealerNumbers = ["seasonQty", "seasonAmount", "plannedAllMonths", "plannedAllMonthsAmount", "planQty", "planAmount", "planNbv"] as const;
+  const dealerNumbers = ["seasonQty", "seasonAmount", "seasonNbv", "plannedAllMonths", "plannedAllMonthsAmount", "plannedAllMonthsNbv", "planQty", "planAmount", "planNbv"] as const;
   const baselineNumbers = ["seasonQty", "seasonAmount", "plannedAllMonths", "plannedAllMonthsAmount"] as const;
   for (const report of reports) {
     for (const source of report.products) {

@@ -5,6 +5,7 @@ import { DealerOrder, useTaggedDealersFirst } from "@/features/dealers/dealer-ta
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ReportPeriodPicker } from "./report-period-picker";
+import { dealerSummaryRows } from "./dealer-summary-values";
 import { ReportFilterDialog } from "./report-filter-dialog";
 import { reportPeriodQuery, reportPeriodLabel, type ReportPeriod, type ReportPeriodQuery } from "./report-period-picker-values";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
@@ -30,7 +31,7 @@ import { isNegativeTerritoryPlanMetric } from "./group-plan-metrics";
 import { downloadGroupPlan, getProductPlanColumns, productColumnTotals, productColumnReview } from "./group-plan-export";
 import { DealerSalesDrawer } from "./dealer-sales-drawer";
 import { DealerFinancialSummaryTable } from "./dealer-financial-summary-table";
-import { summarizeTerritoryDealers, type DealerProductFinancialRow } from "./group-dealer-summary";
+import { type DealerProductFinancialRow } from "./group-dealer-summary";
 import type { DealerCreditRecord } from "./dealer-credit-adjustments";
 import { productCreditSummary } from "./product-credit-summary";
 import { ProductCreditFooter } from "./product-credit-footer";
@@ -92,6 +93,9 @@ interface GroupProductPlan {
   dealerProducts?: DealerProductFinancialRow[];
   dealerOptions?: { id: string; name: string }[];
   dealerCredits?: DealerCreditRecord[];
+  openingDealerCredits?: DealerCreditRecord[];
+  openingBalanceAvailable?: boolean;
+  dealerSummaryLayout?: "season"|"month"|"range";
   creditDealerProducts?: DealerProductFinancialRow[];
 }
 
@@ -192,6 +196,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
     ...(periodQuery.calendarFrom ? {calendarFrom:periodQuery.calendarFrom,calendarTo:periodQuery.calendarTo} : {}),
     officerId, seasonMetrics,
   });
+  if (dealerView) params.set("dealerSummary","true");
   if (dealerView || dealerPlanView) params.set("groupBy", "dealer");
   if (dealerPlanView) { params.set("dealerPlan", "true"); if (planDealerId) params.set("planDealerId", planDealerId); }
   const { data, isError, isFetching, isPlaceholderData, refetch } = useQuery<GroupProductPlan>({
@@ -203,8 +208,8 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
   });
   const visibleProducts = data?.products.filter((r) => !(r.nbvPending && categoryFilter) && matchesCategoryFilter(r.nbvPercent, categoryFilter, categories)) ?? [];
   const drawerProduct = visibleProducts.find((r) => r.productId === drawerProductId);
-  const dealers = useMemo(() => dealerView ? summarizeTerritoryDealers(data?.dealerProducts ?? [], categoryFilter, categories, data?.dealerCredits) : [],
-    [dealerView, data?.dealerProducts, data?.dealerCredits, categoryFilter, categories]);
+  const dealers = useMemo(() => dealerView ? dealerSummaryRows(data?.dealerProducts ?? [], categoryFilter, categories, data?.dealerCredits, data?.openingDealerCredits,data?.openingBalanceAvailable) : [],
+    [dealerView, data?.dealerProducts, data?.dealerCredits, data?.openingDealerCredits,data?.openingBalanceAvailable,categoryFilter, categories]);
   const productCredits = !dealerView && data?.creditDealerProducts && data.dealerCredits
     ? productCreditSummary(visibleProducts.reduce((sum, row) => sum + row.actual.amount, 0),
         visibleProducts.reduce((sum, row) => sum + row.actual.nbv, 0),
@@ -265,7 +270,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
       } else if (dealerView) {
         const rows = orderDealers(dealers, (row) => row.dealerId)
           .map((row) => ({ ...row, name: dealerName(row.dealerId, row.name) }));
-        await downloadGroupPlan({ ...context, view: "dealer", rows });
+        await downloadGroupPlan({ ...context, view: "dealer", rows,layout:data.dealerSummaryLayout });
       } else {
         await downloadGroupPlan({ ...context, view: "product", rows: visibleProducts, showAmounts, baseline: baselineLabel, creditSummary: productCredits });
       }
@@ -317,6 +322,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
         </p>
       )}
       </div></details>}
+      {dealerView && data.dealerSummaryLayout === "month" && <p className="text-xs text-muted-foreground">{data.openingBalanceAvailable===false ? "Season pending is unavailable because no configured season covers this month." : "Season pending is the opening balance: seasonal target less net actuals through the previous month’s last date."}</p>}
       {isPlaceholderData ? (
         <Skeleton className="h-64 w-full" />
       ) : dealerPlanView ? (
@@ -324,6 +330,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
       ) : dealerView ? (
         <DealerFinancialSummaryTable
           rows={dealers}
+          layout={data.dealerSummaryLayout}
           emptyMessage="No sales or plan data for this selection."
           onDealerSelect={(dealerId, trigger) => {
             dealerTrigger.current = trigger;

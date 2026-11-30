@@ -60,7 +60,8 @@ export function productColumnTotals(rows: readonly ProductFigures[], columns: re
   return columns.map((column) => rows.reduce((total, row) => total + column.value(row), 0));
 }
 
-type DealerFigures = Pick<DealerFinancialRow, "planAmount" | "planNbv" | "actualAmount" | "actualNbv" | "actualSalesAvailable" | "actualNbvAvailable" | "nbvPending">;
+type DealerFigures = Omit<DealerFinancialRow,"dealerId"|"name">;
+export type DealerSummaryLayout = "legacy" | "season" | "month" | "range";
 export const dealerPlanColumns: (PlanColumn<DealerFigures> & { available?: (row: DealerFigures) => boolean })[] = [
   { key: "planAmount", label: "Monthly Plan", format: "currency", value: (r) => r.planAmount },
   { key: "planNbv", label: "Planned NBV", format: "currency", value: (r) => r.planNbv },
@@ -70,13 +71,36 @@ export const dealerPlanColumns: (PlanColumn<DealerFigures> & { available?: (row:
   { key: "nbvAchievement", label: "NBV Achv %", format: "percent", value: (r) => achievement(r.actualNbv, r.planNbv), available: (r) => r.actualNbvAvailable !== false },
 ];
 
+export function getDealerSummaryColumns(layout: DealerSummaryLayout = "legacy"): typeof dealerPlanColumns {
+  if (layout === "legacy") return dealerPlanColumns;
+  const common = dealerPlanColumns.slice(2).map(column=>({...column,
+    ...(layout === "season" && column.key === "salesAchievement" ? {value:(r:DealerFigures)=>achievement(r.actualAmount,r.seasonPlanAmount??0)} : {}),
+    ...(layout === "season" && column.key === "nbvAchievement" ? {value:(r:DealerFigures)=>achievement(r.actualNbv,r.seasonPlanNbv??0)} : {}),
+  }));
+  if (layout === "season") return [
+    {key:"seasonPlanAmount",label:"Season Sales Plan",format:"currency",value:r=>r.seasonPlanAmount??0},
+    {key:"seasonPlanNbv",label:"Season Plan NBV",format:"currency",value:r=>r.seasonPlanNbv??0},
+    {key:"allMonthsPlanAmount",label:"All Months Plan",format:"currency",value:r=>r.allMonthsPlanAmount??0},
+    {key:"allMonthsPlanNbv",label:"All Months Plan NBV",format:"currency",value:r=>r.allMonthsPlanNbv??0},...common,
+  ];
+  const plans: typeof dealerPlanColumns = [
+    {key:"planAmount",label:layout === "month" ? "This Month Plan" : "Sales Plan",format:"currency",value:r=>r.planAmount},
+    {key:"planNbv",label:layout === "month" ? "This Month Plan NBV" : "NBV Plan",format:"currency",value:r=>r.planNbv},
+  ];
+  return layout === "month" ? [
+    {key:"seasonSalesPending",label:"Season Sales Pending",format:"currency",value:r=>(r.seasonPlanAmount??0)-(r.openingBalance?.actualAmount??0),available:r=>r.openingSalesAvailable!==false&&r.openingBalance?.actualSalesAvailable!==false},
+    {key:"seasonNbvPending",label:"Season NBV Pending",format:"currency",value:r=>(r.seasonPlanNbv??0)-(r.openingBalance?.actualNbv??0),available:r=>r.openingNbvAvailable!==false&&r.openingBalance?.actualNbvAvailable!==false},
+    ...plans,...common,
+  ] : [...plans,...common];
+}
+
 type DealerTotalRow = DealerFinancialRow & {
   salesBeforeCredits?: number;
   nbvBeforeCredits?: number;
   creditAdjustment?: DealerCreditAdjustment;
 };
 
-export function dealerFinancialTotals(rows: readonly DealerTotalRow[]) {
+export function dealerFinancialTotals(rows: readonly DealerTotalRow[]): DealerFigures {
   const totals: DealerFigures = rows.reduce(
     (total, row) => ({
       planAmount: total.planAmount + row.planAmount,
@@ -106,6 +130,14 @@ export function dealerFinancialTotals(rows: readonly DealerTotalRow[]) {
     if (adjustment.netSales !== null) totals.actualAmount = adjustment.netSales;
     if (adjustment.netNbv !== null) totals.actualNbv = adjustment.netNbv;
   }
+  for (const field of ["seasonPlanAmount","seasonPlanNbv","allMonthsPlanAmount","allMonthsPlanNbv"] as const)
+    if (rows.some(row=>row[field]!==undefined)) totals[field]=rows.reduce((sum,row)=>sum+(row[field]??0),0);
+  if (rows.some(row=>row.openingBalance)) {
+    const opening=dealerFinancialTotals(rows.flatMap(row=>row.openingBalance?[row.openingBalance]:[]));
+    totals.openingBalance={...opening,dealerId:"total",name:"Total"};
+  }
+  if (rows.some(row=>row.openingSalesAvailable===false)) totals.openingSalesAvailable=false;
+  if (rows.some(row=>row.openingNbvAvailable===false)) totals.openingNbvAvailable=false;
   return totals;
 }
 
@@ -125,7 +157,7 @@ interface ExportContext {
 }
 
 type PlanExport = ExportContext & (
-  | { view: "dealer"; rows: DealerFinancialRow[] }
+  | { view: "dealer"; rows: DealerFinancialRow[]; layout?: DealerSummaryLayout }
   | { view: "product"; rows: (ProductFigures & { productName: string })[]; showAmounts: boolean; baseline: string; creditSummary?: ProductCreditSummary }
 );
 
@@ -173,9 +205,10 @@ export function buildGroupPlanWorkbook(xlsx: typeof XLSX, options: PlanExport) {
 
   if (options.view === "dealer") {
     const totals = dealerFinancialTotals(options.rows);
-    return writeWorkbook(dealerPlanColumns,
-      options.rows.map((row) => [row.name, ...dealerPlanColumns.map((column) => column.available?.(row) === false ? row.nbvPending && ["actualNbv", "nbvAchievement"].includes(column.key) ? "Pending" : "—" : column.value(row))]),
-      dealerPlanColumns.map((column) => column.available?.(totals) === false ? totals.nbvPending && ["actualNbv", "nbvAchievement"].includes(column.key) ? "Pending" : "—" : column.value(totals)));
+    const columns = getDealerSummaryColumns(options.layout);
+    return writeWorkbook(columns,
+      options.rows.map((row) => [row.name, ...columns.map((column) => column.available?.(row) === false ? row.nbvPending && ["actualNbv", "nbvAchievement"].includes(column.key) ? "Pending" : "—" : column.value(row))]),
+      columns.map((column) => column.available?.(totals) === false ? totals.nbvPending && ["actualNbv", "nbvAchievement"].includes(column.key) ? "Pending" : "—" : column.value(totals)));
   }
 
   const columns = getProductPlanColumns(options.showAmounts);

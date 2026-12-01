@@ -3,6 +3,8 @@ import { AutosaveStatus } from "@/features/planning/autosave-status";
 import { applySavedMonth, applySavedWeek, recoveryDealerCompleted } from "@/lib/recovery-plan-cache";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
 import { formatDMY } from "@/lib/date-format";
+import { refreshProgress, canRestartRefresh, type SyncProgress } from "@/features/tally/progress";
+import { TallyChangeHistory } from "@/features/tally/change-history";
 
 
 import { DealerTableBody as TableBody } from "@/features/dealers/dealer-table-ui";
@@ -10,7 +12,7 @@ import { DealerName } from "@/features/dealers/dealer-name-ui";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Role } from "@prisma/client";
-import { Ban, Save, Lock, Unlock, Info } from "lucide-react";
+import { Ban, Save, Lock, Unlock, Info, RefreshCw } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { cn, formatDate } from "@/lib/utils";
 import { lastPaymentDisplay } from "@/lib/last-payment-display";
@@ -98,6 +100,10 @@ interface RecoveryDetail {
   seasonName: string;
   monthName: string;
   cutoffDate: string;
+  agingAsOf?: string;
+  tallyObservedAt?: string | null;
+  tallySyncAvailable?: boolean;
+  tallySync?: SyncProgress | null;
   weeklyEditEnabled: boolean;
   monthEditable: boolean;
   weekEditable: boolean;
@@ -224,10 +230,10 @@ function PctDelta({ value, base }: { value: number; base: number }) {
 }
 
 /** An aging value with an optional change delta underneath (vs the previous snapshot). */
-function AgingCell({ value, prev }: { value: number; prev: number | null | undefined }) {
+function AgingCell({ value, prev, credit = false }: { value: number; prev: number | null | undefined; credit?: boolean }) {
   return (
     <div className="text-right tabular-nums">
-      <div>{money(value)}</div>
+      <div className={credit && value < 0 ? "text-success" : undefined} title={credit && value < 0 ? "Credit / advance balance" : undefined}>{money(value)}</div>
       {prev != null && <Delta value={value - prev} />}
     </div>
   );
@@ -277,14 +283,26 @@ function GuidancePanel({ data }: { data: RecoveryDetail }) {
 
 export function RecoveryWorkspace({ id, role, userId }: { id: string; role: Role; userId: string }) {
   const [tab, setTab] = useState<Tab>("month");
-  const { data, isLoading, error: loadError } = useQuery<RecoveryDetail>({
+  const [requestedAt, setRequestedAt] = useState<string | null>(null);
+  const { data, isLoading, error: loadError, refetch } = useQuery<RecoveryDetail>({
     queryKey: ["recovery-plan", id],
     queryFn: () => api.get(`/api/recovery/plans/${id}`),
+    refetchInterval: (query) => query.state.data?.tallySyncAvailable
+      ? refreshProgress(query.state.data.tallySync, requestedAt).busy ? 5000 : 30000 : false,
+  });
+  const refresh = useMutation({
+    mutationFn: () => api.post<{ queued: boolean; requestedAt: string }>("/api/tally/refresh", {planId:id}),
+    onSuccess: (result) => { setRequestedAt(result.requestedAt); void refetch(); },
+  });
+  const restart = useMutation({
+    mutationFn: () => api.post<{ requestedAt: string }>("/api/tally/restart", { jobId: data?.tallySync?.job?.id }),
+    onSuccess: (result) => { setRequestedAt(result.requestedAt); void refetch(); },
   });
   if ((loadError as { status?: number } | null)?.status === 404) {
     return <p role="alert" className="p-4 text-sm text-muted-foreground">{(loadError as Error).message}</p>;
   }
   if (isLoading || !data) return <Skeleton className="h-64 w-full" />;
+  const sync = refreshProgress(data.tallySync, requestedAt);
 
   const remaining = data.dealers.filter((d) => !d.noPlan && !d.completed);
   const noPlanDealers = data.dealers.filter((d) => d.noPlan && !d.completed);
@@ -336,6 +354,15 @@ export function RecoveryWorkspace({ id, role, userId }: { id: string; role: Role
           noPlanDealers={noPlanDealers.map((d) => ({ dealerId: d.dealerId, dealerName: d.dealerName, noPlanReason: d.noPlanReason, noPlanReasonDetail: d.noPlanReasonDetail }))}
         />
 
+        {data.tallySyncAvailable && <div className="flex flex-wrap items-center gap-3 text-sm">
+          <Button variant="outline" disabled={refresh.isPending} onClick={() => refresh.mutate()}><RefreshCw className="mr-2 h-4 w-4"/>Refresh from Tally</Button>
+          <TallyChangeHistory planId={id} />
+          {role === Role.SUPER_ADMIN && canRestartRefresh(data.tallySync?.job) &&
+            <Button variant="outline" disabled={restart.isPending} onClick={() => restart.mutate()}>Restart refresh</Button>}
+          <span className="text-muted-foreground">{data.tallyObservedAt ? `Tally data read ${new Date(data.tallyObservedAt).toLocaleString("en-IN", {timeZone:"Asia/Kolkata"})}` : "Waiting for the first verified Tally update"}</span>
+          <span role="status" aria-live="polite">{sync.message}</span>
+          {(refresh.error || restart.error) && <span role="alert">{(refresh.error || restart.error)?.message}</span>}
+        </div>}
         <GuidancePanel data={data} />
 
         <DealerProgressBar counts={counts} />
@@ -382,9 +409,9 @@ function MonthView({ detail, role, userId }: { detail: RecoveryDetail; role: Rol
     if (status === "RETURNED_FROM_LEDGER") return { label: cnLabels.returnedFromLedger, color: "text-destructive" };
     return null;
   };
-  // Current Outstanding uses the aging cutoff; the opening balance's Outstanding Till label uses
-  // the preceding month-end. Both dates follow the plan cutoff, including historical plans.
-  const cutoffDdMm = ddmm(detail.cutoffDate);
+  // Current Outstanding uses the aging cutoff (a Tally sync's own as-of date when Tally supplied it); the
+  // opening balance's Outstanding Till label uses the preceding month-end of the plan cutoff.
+  const cutoffDdMm = ddmm(detail.agingAsOf ?? detail.cutoffDate);
   const tillDdMm = previousMonthEndDdMm(detail.cutoffDate);
   // Admin Edit Mode: staged overlay, separate from the officer autosave path.
   const canAdminEdit = !!detail.canAdminEdit;
@@ -560,7 +587,7 @@ function MonthView({ detail, role, userId }: { detail: RecoveryDetail; role: Rol
                   </TableCell>
                   {/* Section 1 — Dealer & Closing Balance. Current Outstanding KEEPS its amount change
                       delta; Outstanding Till Date is the month's opening balance (frozen after first import). */}
-                  <TableCell className="text-right"><AgingCell value={d.outstanding} prev={d.prevAging?.outstanding} /></TableCell>
+                  <TableCell className="text-right"><AgingCell credit value={d.outstanding} prev={d.prevAging?.outstanding} /></TableCell>
                   <TableCell className="text-right tabular-nums text-muted-foreground">{money(d.outstandingTillDate)}</TableCell>
                   {/* Last Payment — latest Day Book Receipt: date on top, that same Receipt's Credit Amount
                       below in the existing small green delta style. "—" when the dealer has no Receipt. */}
@@ -856,7 +883,7 @@ function WeekGrid({ detail, weekNo, editable, onSaved }: { detail: RecoveryDetai
     { labelKey: "recovery.section.results", span: 2, tone: "purple" },
   ];
   // Dynamic column dates (same derivation as Month View).
-  const cutoffDdMm = ddmm(detail.cutoffDate);
+  const cutoffDdMm = ddmm(detail.agingAsOf ?? detail.cutoffDate);
   const tillDdMm = previousMonthEndDdMm(detail.cutoffDate);
   const totalOutstandingTillDate = detail.dealers.reduce((s, d) => s + d.outstandingTillDate, 0);
 
@@ -919,7 +946,7 @@ function WeekGrid({ detail, weekNo, editable, onSaved }: { detail: RecoveryDetai
                   <TableCell className="font-medium"><DealerName id={d.dealerId} name={d.dealerName} />{noPlan && <NoPlanInfo reason={d.noPlanReason} detail={d.noPlanReasonDetail} />}</TableCell>
                   {/* Section 1 — Dealer & Closing Balance. Current Outstanding keeps its delta; Outstanding
                       Till Date (same calc as Month View) added beside it. */}
-                  <TableCell className="text-right"><AgingCell value={d.outstanding} prev={d.prevAging?.outstanding} /></TableCell>
+                  <TableCell className="text-right"><AgingCell credit value={d.outstanding} prev={d.prevAging?.outstanding} /></TableCell>
                   <TableCell className="text-right tabular-nums text-muted-foreground">{money(d.outstandingTillDate)}</TableCell>
                   <LastPaymentCell date={d.lastPaymentDate} amount={d.lastPaymentAmount} outstanding={d.outstanding} unavailableReason={d.lastPaymentUnavailableReason} history={{ dealerName: d.dealerName, payments: d.recentPayments ?? [], throughDate: d.paymentHistoryThroughDate ?? null }} />
                   {/* Section 2 — Weekly Planning. "This Week's Due" = only invoices due in the

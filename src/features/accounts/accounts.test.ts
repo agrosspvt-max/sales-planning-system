@@ -79,6 +79,7 @@ async function main() {
   const NON_DELEGATABLE: Record<string, string> = {
     "/account-management": "owner-only", "/account": "every user's own password page", "/team-performance": "RM-only role workflow",
     "/planning/create": "aggregate entry; shown when any planning module is granted",
+    "/planning/tally": "Super Admin only: Tally connector access keys",
   };
   for (const item of NAV_ITEMS.flatMap((i) => i.children ?? [i])) {
     if (NON_DELEGATABLE[item.href]) continue;

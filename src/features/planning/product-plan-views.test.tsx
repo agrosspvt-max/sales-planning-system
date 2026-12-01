@@ -6,6 +6,7 @@ import { buildGroupPlanWorkbook, getProductPlanColumns, productColumnReview, pro
 import { categoryViewRows, computePlanSplits, dealerSalesIndex, planViewRows, viewTotal, type ViewFigures } from "./product-plan-views";
 import { testLoader, TestApiError } from "../dealer-tags/test-loader";
 import type { GroupProductPlan } from "./group-plan.server";
+import { decodeGroupReport, encodeGroupReport } from "./group-report-transport";
 
 const categories = [
   { id: "ob", name: "O & B", nbvPercent: 0.35, notation: "O&B", color: null },
@@ -149,7 +150,33 @@ async function serviceChecks() {
   const split = planned.products[0].planSplit!;
   assert.equal(split.planned.seasonQty, 10); assert.equal(split.planned.total.amount, 300); assert.equal(split.planned.actual.amount, 200);
   assert.equal(split.unplanned.actual.amount, 100); assert.equal(split.unplanned.plannedAllMonths, 2);
-  assert.equal((await getGroupReport(actor, "cg", "kharif", base)).products[0].planSplit, undefined, "Product View responses are unchanged");
+  const productReport = await getGroupReport(actor, "cg", "kharif", base);
+  assert.equal(productReport.products[0].planSplit, undefined);
+  const decoded = decodeGroupReport(JSON.parse(JSON.stringify(encodeGroupReport(productReport))));
+  const dealerFigures = decoded.creditDealerProducts!;
+  assert.deepEqual(
+    dealerFigures.map(row => [row.dealerId, row.seasonQty, row.seasonAmount, row.plannedAllMonths, row.plannedAllMonthsAmount, row.actualQty, row.actualAmount, row.actualNbv]),
+    [["d1", 10, 1000, 6, 600, 2, 200, 70], ["d2", 0, 0, 2, 200, 1, 100, 35]],
+    "each dealer keeps their season baseline and the requested period's actuals through the API transport",
+  );
+
+  const { ProductDealerTable } = testLoader({
+    "@/features/dealers/dealer-name-ui": { DealerName: ({ name }: { name: string }) => name },
+  })<typeof import("./product-dealer-drawer")>("src/features/planning/product-dealer-drawer.tsx");
+  const [first, second] = dealerFigures;
+  const dealerTable = renderToStaticMarkup(<ProductDealerTable product={{ ...decoded.products[0], nbvPending: true }} rows={[
+    { ...second, name: "Plan Only", actualQty: 0, actualAmount: 0, actualNbv: 0 },
+    { ...first, name: "Dealer With Sales", actualUnits: [{ unit: "kg", quantity: 1.5 }, { unit: "l", quantity: 2 }], nbvPending: true },
+    { ...second, dealerId: "other", productId: "elsewhere", name: "Other Product" },
+  ]} />);
+  for (const heading of ["Season Plan Qty", "Season Plan ₹", "Plan (All Months) Qty", "Plan (All Months) ₹", "Actual Sales Qty", "Actual Sales ₹", "Actual NBV ₹"]) {
+    assert.ok(dealerTable.includes(heading), heading);
+  }
+  assert.ok(dealerTable.includes("Dealer With Sales") && dealerTable.includes("Plan Only"));
+  assert.ok(dealerTable.indexOf("Dealer With Sales") < dealerTable.indexOf("Plan Only"));
+  assert.ok(dealerTable.includes("1.5 kg + 2 l") && dealerTable.includes("Pending") && dealerTable.includes(">Total<"));
+  assert.ok(!dealerTable.includes("Other Product") && !dealerTable.includes("Sales Officer"));
+  console.log("Product dealer table: filtered plans and period actuals travel through the report and render together: PASS");
   console.log("Plan View service: split attached for Plan View only, from the merged dealer rows and contributions: PASS");
 }
 void serviceChecks().catch((error) => { console.error(error); process.exitCode = 1; });

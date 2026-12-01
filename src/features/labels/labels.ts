@@ -296,11 +296,7 @@ export const DEFAULT_LABELS = {
   "territory.recovery.diff": "Diff",
   // Sidebars (Product, Category/Plan, Dealer Summary dealer, Credit Notes)
   "territory.drawer.seasonPlan": "Season Plan",
-  "territory.drawer.seasonSales": "Season Sales",
-  "territory.drawer.periodSales": "Period Sales",
-  "territory.drawer.grandQty": "Grand Qty",
-  "territory.drawer.grandAmount": "Grand Amount",
-  "territory.drawer.grandNbv": "Grand NBV",
+  "territory.drawer.allMonthsPlan": "Plan (All Months)",
   "territory.drawer.product": "Product",
   "territory.drawer.dealer": "Dealer",
   "territory.drawer.salesOfficer": "Sales Officer",

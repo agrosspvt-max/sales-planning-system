@@ -107,7 +107,7 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
   result.seasonName = customRange ? "Calendar period" : annual ? `FY ${filter.financialYear}–${String(filter.financialYear! + 1).slice(-2)}` : `${season.name} ${season.year}`;
   result.months = months;
   result.filter = { ...filter, buckets: reports[0].filter.buckets, monthIds: chosen.map(month => month.id), includeUnplanned: reports.some(r => r.filter.includeUnplanned) };
-  // Plan View: split before dealer rows lose their season fields and products lose their contributions.
+  // Plan View: split before dealer rows lose their period quantities and products lose their contributions.
   if (filter.productView === "plan" && !summary && !filter.dealerPlan && filter.groupBy !== "dealer" && !dealerId) {
     const splits = computePlanSplits(result.products, result.dealerProducts ?? []);
     for (const row of result.products) row.planSplit = splits.get(row.productId);
@@ -176,7 +176,11 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
     const rows = result.dealerProducts ?? [];
     for (const row of rows) {
       if (!summary) {
-        delete row.seasonQty; delete row.seasonAmount; delete row.plannedAllMonths; delete row.plannedAllMonthsAmount; delete row.seasonNbv; delete row.plannedAllMonthsNbv;
+        delete row.seasonNbv; delete row.plannedAllMonthsNbv;
+        // Product Plan uses the dealer-level baseline alongside the selected period's actuals.
+        if (filter.groupBy === "dealer" || dealerId) {
+          delete row.seasonQty; delete row.seasonAmount; delete row.plannedAllMonths; delete row.plannedAllMonthsAmount;
+        }
       }
       delete row.seasonSales; delete row.seasonSalesAmount; delete row.seasonUnits; delete row.planQty;
     }
@@ -185,6 +189,7 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
   }
   for (const row of result.products) {
     row.contributions = [];
+    // Category and Plan drill-downs use these records only to resolve a dealer's sales officers.
     row.drawer = row.drawer.filter(entry => [entry.seasonPlan,entry.seasonSales,entry.periodSales].some(value => value.qty || value.amount || value.nbv));
   }
   return result;

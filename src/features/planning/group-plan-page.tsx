@@ -1,6 +1,6 @@
 "use client";
-import { DealerName, useDealerNameResolver } from "@/features/dealers/dealer-name-ui";
-import { DealerOrder, useTaggedDealersFirst } from "@/features/dealers/dealer-table-ui";
+import { useDealerNameResolver } from "@/features/dealers/dealer-name-ui";
+import { useTaggedDealersFirst } from "@/features/dealers/dealer-table-ui";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -9,10 +9,9 @@ import { dealerSummaryRows } from "./dealer-summary-values";
 import { ReportFilterDialog } from "./report-filter-dialog";
 import { reportPeriodQuery, reportPeriodLabel, type ReportPeriod, type ReportPeriodQuery } from "./report-period-picker-values";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { CheckCircle2, ChevronRight, Download, MinusCircle, Users2, X } from "lucide-react";
+import { CheckCircle2, ChevronRight, Download, MinusCircle, Users2 } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { cn, formatCurrency } from "@/lib/utils";
-import { type PlanningMode } from "@/lib/calc";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/page-header";
 import { NativeSelect } from "@/components/ui/select";
@@ -31,17 +30,17 @@ import { isNegativeTerritoryPlanMetric } from "./group-plan-metrics";
 import { downloadGroupPlan, getProductPlanColumns, productColumnTotals, productColumnReview } from "./group-plan-export";
 import { DealerSalesDrawer } from "./dealer-sales-drawer";
 import { DealerFinancialSummaryTable } from "./dealer-financial-summary-table";
-import { type DealerProductFinancialRow } from "./group-dealer-summary";
-import type { DealerCreditRecord } from "./dealer-credit-adjustments";
 import { productCreditSummary } from "./product-credit-summary";
 import { ProductCreditFooter } from "./product-credit-footer";
 import { ProductCreditDrawer } from "./product-credit-drawer";
-import { PRODUCT_PLAN_VIEWS, categoryViewRows, dealerSalesIndex, planViewRows, viewTotal, type PlanSplit, type ProductPlanView } from "./product-plan-views";
+import { PRODUCT_PLAN_VIEWS, categoryViewRows, dealerSalesIndex, planViewRows, viewTotal, type ProductPlanView } from "./product-plan-views";
 import { ProductGroupDrawer, mixedUnitsTitle } from "./product-group-drawer";
 import { useLabelResolver } from "@/features/labels/label-ui";
 import type { LabelKey } from "@/features/labels/labels";
 import { hasPlanningFigures } from "@/lib/product-row-order";
 import { ProductRows } from "./product-rows";
+import { ProductDealerDrawer } from "./product-dealer-drawer";
+import type { GroupProductPlan } from "./group-plan.server";
 
 /* ------------------------------- Shared types ----------------------------- */
 
@@ -51,39 +50,6 @@ export const BUCKET_LABEL: Record<StatusBucket, string> = { approved: "Approved"
 /** Editable names (Labels → Territory Plan) for the plan-status buckets; BUCKET_LABEL holds their defaults. */
 export const BUCKET_KEY: Record<StatusBucket, LabelKey> = { approved: "territory.filter.approved", submitted: "territory.filter.submitted", draft: "territory.filter.draft" };
 
-interface Contribution {
-  bucket: StatusBucket; officerId: string; officerName: string; dealerId: string; dealerName: string;
-  planId: string; planType: "SEASONAL" | "MONTHLY"; version: number; status: string;
-  monthId: string | null; monthName: string | null; qty: number; amount: number; nbv: number;
-}
-interface BucketTotal { qty: number; amount: number; nbv: number; officerCount: number }
-interface DrawerMeasure { qty: number; amount: number; nbv: number }
-type DrawerBucket = StatusBucket | "unplanned";
-const DRAWER_BUCKETS: DrawerBucket[] = [...ALL_BUCKETS, "unplanned"];
-
-interface DrawerContribution {
-  bucket: DrawerBucket; officerId: string; officerName: string; dealerId: string; dealerName: string;
-  seasonPlan: DrawerMeasure; seasonSales: DrawerMeasure; periodSales: DrawerMeasure;
-}
-type MetricMode = "seasonPlan" | "seasonSales" | "periodSales";
-interface GroupProductRow {
-  nbvPending?: boolean;
-  reviewNotice?: string;
-  seasonSalesUnits?: { unit: string; quantity: number }[];
-  periodSalesUnits?: { unit: string; quantity: number }[];
-  productId: string; productName: string; technicalName: string | null; rate: number; nbvPercent: number;
-  isClearance?: boolean; clearanceQty?: number | null;
-  // Season Baseline (always the complete season; APPROVED by default). Qty + amount (Show Amounts).
-  seasonQty: number; plannedAllMonths: number; remaining: number; seasonSales: number; pendingSales: number;
-  seasonAmount: number; plannedAllMonthsAmount: number; remainingAmount: number; seasonSalesAmount: number; pendingAmount: number;
-  // Period-level (respond to Seasonal Total / Specific Month / Month Range).
-  total: { qty: number; amount: number; nbv: number };   // This Period Plan (qty) + Plan Amount/NBV
-  actual: { qty: number; amount: number; nbv: number };  // This Period Sold (qty) + Actual Amount/NBV
-  byBucket: Record<StatusBucket, BucketTotal>;
-  contributions: Contribution[];
-  drawer: DrawerContribution[];
-  planSplit?: PlanSplit;
-}
 export interface OfficerRef { id: string; name: string }
 export interface GroupOfficerBreakdown {
   total: number; includedCount: number;
@@ -92,22 +58,6 @@ export interface GroupOfficerBreakdown {
   withUnplannedSales?: OfficerRef[];
   withUnplannedRecovery?: OfficerRef[];
 }
-interface GroupProductPlan {
-  groupName: string; seasonName: string; monthlyMode: PlanningMode; seasonalMode: PlanningMode;
-  filter: { buckets: StatusBucket[]; includeUnplanned?: boolean; view: "total" | "month" | "range"; monthIds: string[] };
-  officers: GroupOfficerBreakdown;
-  months: { id: string; name: string; order: number }[];
-  packSizes: { id: string; name: string }[];
-  products: GroupProductRow[];
-  dealerProducts?: DealerProductFinancialRow[];
-  dealerOptions?: { id: string; name: string }[];
-  dealerCredits?: DealerCreditRecord[];
-  openingDealerCredits?: DealerCreditRecord[];
-  openingBalanceAvailable?: boolean;
-  dealerSummaryLayout?: "season"|"month"|"range";
-  creditDealerProducts?: DealerProductFinancialRow[];
-}
-
 type Tab = "territory" | "product" | "dealer-plan" | "recovery";
 const qtyFmt = (n: number) => new Intl.NumberFormat("en-IN", { maximumFractionDigits: 6 }).format(n);
 
@@ -192,6 +142,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
   const productTab = !dealerView && !dealerPlanView;
   const activeView: ProductPlanView = productTab ? productView : "product";
   useEffect(() => { setDrawerGroupKey(null); setDrawerProductId(null); }, [activeView]);
+  const productTrigger = useRef<HTMLButtonElement>(null);
   const dealerTrigger = useRef<HTMLButtonElement>(null);
   const creditTrigger = useRef<HTMLButtonElement>(null);
   const [creditDrawerOpen, setCreditDrawerOpen] = useState(false);
@@ -439,7 +390,8 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
               {(r) => (
                 <TableRow key={r.productId}>
                   <TableCell className="font-medium">
-                    <button className="inline-flex flex-wrap items-center gap-1 text-left hover:underline" onClick={() => setDrawerProductId(r.productId)}>
+                    <button className="inline-flex flex-wrap items-center gap-1 text-left hover:underline" aria-haspopup="dialog"
+                      onClick={(event) => { productTrigger.current = event.currentTarget; setDrawerProductId(r.productId); }}>
                       <span className={r.isClearance ? "text-warning" : "text-primary"}>{r.productName}</span>{r.isClearance && <ClearanceTag qty={r.clearanceQty} />}
                       {!r.nbvPending && <CategoryBadge category={categoryForNbv(r.nbvPercent, categories)} />} <ChevronRight className="h-3.5 w-3.5 text-primary" />
                     </button>
@@ -493,13 +445,15 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
           onClose={() => setDrawerGroupKey(null)}
         />
       )}
-      {!dealerView && !dealerPlanView && !isPlaceholderData && drawerProduct && (
-        <ProductDrawer
+      {productTab && !isPlaceholderData && drawerProduct && (
+        <ProductDealerDrawer
           key={drawerProduct.productId}
           product={drawerProduct}
-          seasonName={data.seasonName}
-          filterLabel={`${selectedPeriodLabel} · ${[...buckets.map((b) => t(BUCKET_KEY[b])), ...(includeUnplanned ? [t("territory.filter.unplanned")] : [])].join(", ")}`}
+          rows={data.creditDealerProducts ?? []}
+          filterLabel={[data.groupName, officerLabel, selectedPeriodLabel, plansLabel].filter(Boolean).join(" · ")}
+          baselineLabel={t(seasonMetrics === "approved" ? "territory.section.baselineApproved" : "territory.section.baselineFilters")}
           onClose={() => setDrawerProductId(null)}
+          trigger={productTrigger.current}
         />
       )}
     </div>
@@ -594,134 +548,6 @@ export function OfficersBadge({ officers }: { officers: GroupOfficerBreakdown })
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-/* ------------------------------ Product drawer ---------------------------- */
-
-interface OfficerGroup { officerId: string; officerName: string; qty: number; amount: number; nbv: number; dealers: Map<string, { dealerId: string; name: string; qty: number; amount: number; nbv: number }> }
-
-const METRIC_MODES: { id: MetricMode; labelKey: LabelKey }[] = [
-  { id: "seasonPlan", labelKey: "territory.drawer.seasonPlan" },
-  { id: "seasonSales", labelKey: "territory.drawer.seasonSales" },
-  { id: "periodSales", labelKey: "territory.drawer.periodSales" },
-];
-
-function ProductDrawer({ product, seasonName, filterLabel, onClose }: { product: GroupProductRow; seasonName: string; filterLabel: string; onClose: () => void }) {
-  const [openBucket, setOpenBucket] = useState<DrawerBucket | null>(null);
-  const [openOfficer, setOpenOfficer] = useState<string | null>(null);
-  // Default to PERIOD SALES every time a product opens (the drawer remounts per product via `key`).
-  const [metricMode, setMetricMode] = useState<MetricMode>("periodSales");
-  const t = useLabelResolver();
-
-  // ONE dataset, three synchronized measures. The selected mode drives grand + officer + dealer alike, so
-  // levels can never mix plan and actual. Reuses the server's drawer aggregation (never re-derived here).
-  const { byBucket, bucketTotals, grand } = useMemo(() => {
-    const out: Record<DrawerBucket, OfficerGroup[]> = { approved: [], submitted: [], draft: [], unplanned: [] };
-    const totals: Record<DrawerBucket, DrawerMeasure & { officerCount: number }> = {
-      approved: { qty: 0, amount: 0, nbv: 0, officerCount: 0 }, submitted: { qty: 0, amount: 0, nbv: 0, officerCount: 0 }, draft: { qty: 0, amount: 0, nbv: 0, officerCount: 0 },
-      unplanned: { qty: 0, amount: 0, nbv: 0, officerCount: 0 },
-    };
-    const g: DrawerMeasure = { qty: 0, amount: 0, nbv: 0 };
-    for (const b of DRAWER_BUCKETS) {
-      const officers = new Map<string, OfficerGroup>();
-      for (const c of product.drawer.filter((x) => x.bucket === b)) {
-        const m = c[metricMode];
-        if (b === "unplanned" && !m.qty && !m.amount && !m.nbv) continue;
-        let og = officers.get(c.officerId);
-        if (!og) { og = { officerId: c.officerId, officerName: c.officerName, qty: 0, amount: 0, nbv: 0, dealers: new Map() }; officers.set(c.officerId, og); }
-        og.qty += m.qty; og.amount += m.amount; og.nbv += m.nbv;
-        const d = og.dealers.get(c.dealerId) ?? { dealerId: c.dealerId, name: c.dealerName, qty: 0, amount: 0, nbv: 0 };
-        d.qty += m.qty; d.amount += m.amount; d.nbv += m.nbv;
-        og.dealers.set(c.dealerId, d);
-        totals[b].qty += m.qty; totals[b].amount += m.amount; totals[b].nbv += m.nbv;
-        g.qty += m.qty; g.amount += m.amount; g.nbv += m.nbv;
-      }
-      totals[b].officerCount = officers.size;
-      out[b] = [...officers.values()].sort((a, z) => z.amount - a.amount);
-    }
-    return { byBucket: out, bucketTotals: totals, grand: g };
-  }, [product, metricMode]);
-
-  const nbvPending = metricMode !== "seasonPlan" && (product.nbvPending || product.productId.startsWith("tally-pending:"));
-  const mixedUnits = metricMode !== "seasonPlan" && ((metricMode === "seasonSales" ? product.seasonSalesUnits : product.periodSalesUnits)?.length ?? 0) > 1;
-  const drawerNbv = (value: number) => nbvPending ? "Pending" : formatCurrency(value);
-  const drawerQty = (value: number) => mixedUnits ? "Mixed units" : qtyFmt(value);
-  return (
-    <div className="fixed inset-0 z-40" role="dialog" aria-modal="true">
-      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
-      <div className="absolute right-0 top-0 flex h-full w-full max-w-md flex-col border-l bg-background shadow-xl">
-        <div className="flex items-start justify-between border-b p-4">
-          <div>
-            <h2 className="text-base font-semibold">{product.productName}</h2>
-            <p className="text-xs text-muted-foreground">{filterLabel} · {seasonName}</p>
-          </div>
-          <button onClick={onClose} className="rounded p-1 hover:bg-accent"><X className="h-4 w-4" /></button>
-        </div>
-
-        {product.reviewNotice && <p role="status" className="border-b p-4 text-xs text-warning">{product.reviewNotice}</p>}
-        {/* Metric switcher — controls BOTH the grand totals AND the officer/dealer breakdown below. */}
-        <div className="flex gap-1 border-b bg-muted/30 px-4 pt-3">
-          {METRIC_MODES.map((mm) => (
-            <button key={mm.id} type="button" onClick={() => setMetricMode(mm.id)}
-              className={cn("rounded-t-md border border-b-0 px-3 py-1.5 text-xs font-medium", metricMode === mm.id ? "border-border bg-background text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>
-              {t(mm.labelKey)}
-            </button>
-          ))}
-        </div>
-        <div className="grid grid-cols-3 gap-2 border-b bg-muted/30 p-4 text-center text-sm">
-          <div><div className="text-xs text-muted-foreground">{t("territory.drawer.grandQty")}</div><div className="font-semibold tabular-nums">{drawerQty(grand.qty)}</div></div>
-          <div><div className="text-xs text-muted-foreground">{t("territory.drawer.grandAmount")}</div><div className="font-semibold tabular-nums">{formatCurrency(grand.amount)}</div></div>
-          <div><div className="text-xs text-muted-foreground">{t("territory.drawer.grandNbv")}</div><div className="font-semibold tabular-nums">{drawerNbv(grand.nbv)}</div></div>
-        </div>
-
-        <div className="flex-1 overflow-auto p-3 text-sm">
-          {DRAWER_BUCKETS.filter((b) => byBucket[b].length > 0).map((b) => {
-            const bt = bucketTotals[b];
-            return (
-              <div key={b} className="mb-2 rounded-md border">
-                <button className="flex w-full items-center justify-between gap-2 p-2.5 text-left" onClick={() => setOpenBucket((x) => (x === b ? null : b))}>
-                  <span className="flex items-center gap-1.5 font-semibold">
-                    <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", openBucket === b && "rotate-90")} />
-                    {b === "unplanned" ? t("territory.filter.unplanned") : t(BUCKET_KEY[b])} <span className="text-xs font-normal text-muted-foreground">({bt.officerCount} officer{bt.officerCount === 1 ? "" : "s"})</span>
-                  </span>
-                  <span className="text-xs tabular-nums text-muted-foreground">{drawerQty(bt.qty)} · {formatCurrency(bt.amount)} · {drawerNbv(bt.nbv)}</span>
-                </button>
-
-                {openBucket === b && (
-                  <div className="border-t">
-                    {byBucket[b].map((og) => {
-                      const key = `${b}:${og.officerId}`;
-                      return (
-                        <div key={key} className="border-b last:border-b-0">
-                          <button className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left" onClick={() => setOpenOfficer((x) => (x === key ? null : key))}>
-                            <span className="flex items-center gap-1.5">
-                              <ChevronRight className={cn("h-3 w-3 transition-transform", openOfficer === key && "rotate-90")} />
-                              <span className="font-medium">{og.officerName}</span>
-                            </span>
-                            <span className="text-xs tabular-nums text-muted-foreground">{drawerQty(og.qty)} · {formatCurrency(og.amount)} · {drawerNbv(og.nbv)}</span>
-                          </button>
-                          {openOfficer === key && (
-                            <ul className="space-y-1 bg-muted/20 px-3 pb-2 pt-1 text-xs">
-                              <DealerOrder>{[...og.dealers.values()].sort((a, z) => z.amount - a.amount).map((d) => (
-                                <li key={d.dealerId} data-dealer-id={d.dealerId} className="flex items-center justify-between gap-2">
-                                  <span className="truncate text-foreground"><DealerName id={d.dealerId} name={d.name} /></span>
-                                  <span className="tabular-nums text-muted-foreground">{drawerQty(d.qty)} · {formatCurrency(d.amount)} · {drawerNbv(d.nbv)}</span>
-                                </li>
-                              ))}</DealerOrder>
-                            </ul>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
     </div>
   );
 }

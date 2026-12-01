@@ -2,6 +2,7 @@
 import { RecoveryDiagnosticButton } from "./recovery-diagnostic-dialog";
 import { TallyDaybookSync } from "./daybook-sync";
 import { TallyDaybookReview } from "./daybook-review";
+import { TallyDataFlow } from "./data-flow";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
@@ -86,6 +87,7 @@ export function TallySettings({ daybookMonth }: { daybookMonth?: string }) {
   return (
     <div className="w-full max-w-7xl space-y-4">
       <h1 className="text-xl font-semibold">Tally connection</h1>
+      <TallyDataFlow daybook={!!daybookMonth} />
       {daybookMonth && (
         <>
           <TallyDaybookSync currentMonth={daybookMonth} />

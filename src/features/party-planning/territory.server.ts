@@ -128,7 +128,7 @@ export async function autoLinkTerritoryDistricts(ctx: AuthContext): Promise<{ li
     return { linked: linked.length };
   } catch (error) {
     const failure = error as { code?: string; meta?: { code?: string } };
-    if (failure.code === "P2034" || ["40001", "40P01"].includes(failure.meta?.code ?? "")) throw new ApiError(409, "District mappings changed during automatic matching. Refresh the page to try again.");
+    if (failure.code === "P2034" || ["40001", "40P01"].includes(failure.meta?.code ?? "")) throw labeledError(409, "party_planning.territory.error.auto_link_conflict");
     throw error;
   }
 }

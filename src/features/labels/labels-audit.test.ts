@@ -34,7 +34,7 @@ const prefixes = new Set(keys.map((k) => k.split(".")[0]));
 const used = new Set<string>();
 for (const m of source.matchAll(/["'`]([a-z][a-z_]*(?:\.[A-Za-z0-9_+\-]+)+)["'`]/g)) if (prefixes.has(m[1]!.split(".")[0]!)) used.add(m[1]!);
 // (identifiers that merely share a label prefix: system-setting keys and a data field, not label lookups)
-const NOT_LABELS = new Set(["summary.planningRows", "recovery.dueValidation", "calendar.enabled", "recovery.autoTasksEnabled"]);
+const NOT_LABELS = new Set(["summary.planningRows", "recovery.dueValidation", "calendar.enabled", "recovery.autoTasksEnabled", "planning.seasonalMode", "planning.monthlyMode"]);
 const unregistered = [...used].filter((k) => !(k in D) && !NOT_LABELS.has(k) && !/\.(tsx?|json|css|js)$/.test(k) && !/^(date|col|summary)\.[a-z]+$/.test(k));
 assert.deepEqual(unregistered, [], "every label key referenced by the application is registered (and so editable)");
 

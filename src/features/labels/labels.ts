@@ -1127,6 +1127,7 @@ export const DEFAULT_LABELS = {
   "party_planning.territory.error.select_valid_district": "Select a valid District",
   "party_planning.territory.error.district_wrong_state": "\"{district}\" does not belong to this dealer's state ({state}).",
   "party_planning.territory.error.district_inactive": "\"{district}\" is inactive and cannot be assigned.",
+  "party_planning.territory.error.auto_link_conflict": "District mappings changed during automatic matching. Refresh the page to try again.",
   "party_planning.territory.error.select_valid_market": "Select a valid Market",
   "party_planning.territory.error.market_changed": "This dealer's Market was changed by someone else. Reload and try again.",
   "party_planning.territory.error.market_unchanged": "That is already this dealer's Market",

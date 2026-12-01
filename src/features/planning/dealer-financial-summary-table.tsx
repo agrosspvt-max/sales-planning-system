@@ -30,6 +30,7 @@ export interface DealerFinancialRow {
 export function DealerFinancialSummaryTable({
   rows,
   externalScroll = false,
+  scrollBox = false,
   emptyMessage = "No dealers.",
   onDealerSelect,
   layout = "legacy",
@@ -37,6 +38,8 @@ export function DealerFinancialSummaryTable({
   rows: DealerFinancialRow[];
   layout?: DealerSummaryLayout;
   externalScroll?: boolean;
+  /** Scroll inside its own box (both directions) with the column names and Total row pinned. */
+  scrollBox?: boolean;
   emptyMessage?: string;
   onDealerSelect?: (dealerId: string, trigger: HTMLButtonElement) => void;
 }) {
@@ -45,8 +48,9 @@ export function DealerFinancialSummaryTable({
   const t = useLabelResolver();
 
   return (
-    <div className={cn("rounded-lg border bg-background", externalScroll && "w-max min-w-full")}>
-      <Table stickyFirstColumn stickyHeader={externalScroll} stickyFooter={externalScroll} externalScroll={externalScroll}>
+    <div className={cn("rounded-lg border bg-background", externalScroll && !scrollBox && "w-max min-w-full",
+      scrollBox && "max-h-[calc(100dvh-14rem)] overflow-auto")}>
+      <Table stickyFirstColumn stickyHeader={externalScroll || scrollBox} stickyFooter={externalScroll || scrollBox} externalScroll={externalScroll || scrollBox}>
         <TableHeader>
           <TableRow>
             <TableHead>{t("territory.summary.dealer")}</TableHead>

@@ -376,6 +376,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
       ) : dealerView ? (
         <DealerFinancialSummaryTable
           rows={dealers}
+          scrollBox
           layout={data.dealerSummaryLayout}
           emptyMessage="No sales or plan data for this selection."
           onDealerSelect={(dealerId, trigger) => {
@@ -388,7 +389,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
       ) : (
         // The table scrolls inside its own box (both directions) so the page header, filters and tabs
         // stay put; the column headings, Product column and totals stay pinned inside it.
-        <div className="max-h-[calc(100dvh-14rem)] min-h-64 overflow-auto rounded-lg border bg-background">
+        <div className="max-h-[calc(100dvh-14rem)] overflow-auto rounded-lg border bg-background">
           <Table stickyFirstColumn stickyHeader stickyFooter externalScroll>
             <TableHeader>
               {/* Grouping row: SEASON BASELINE never changes with the period; THIS PERIOD + FINANCIALS do. */}

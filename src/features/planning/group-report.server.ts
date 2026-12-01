@@ -1,6 +1,6 @@
 import "server-only";
-import { Role } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { territoryScope } from "./territory-access";
 import { OPEN_PLANNING_PERIOD } from "@/lib/open-planning-period";
 import { ApiError, type AuthContext } from "@/lib/http";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
@@ -14,10 +14,9 @@ const seasonStart = (source: { year: number; startYear?: number | null; startMon
   (source.startYear ?? source.year) * 12 + (source.startMonth ?? 1);
 
 export async function groupReportOptions(ctx: AuthContext, groupId: string) {
-  if (!isAdministrativeRole(ctx.role) && ctx.role !== Role.REGIONAL_MANAGER) throw new ApiError(403, "Only an admin or manager can view group planning");
-  if (ctx.role === Role.REGIONAL_MANAGER && ctx.groupId !== groupId) throw new ApiError(403, "You can only view your own group's planning");
+  territoryScope(ctx, groupId);
   const [states, rawSeasons] = await Promise.all([
-    prisma.userGroup.findMany({ where: ctx.role === Role.REGIONAL_MANAGER ? { id: ctx.groupId! } : {}, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    prisma.userGroup.findMany({ where: isAdministrativeRole(ctx.role) ? {} : { id: ctx.groupId! }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     // Only open seasons and open months are offered, like every other planning screen (Masters → Seasons).
     prisma.season.findMany({ where: OPEN_PLANNING_PERIOD.season, orderBy: [{ year: "desc" }, { createdAt: "asc" }], select: {
       id: true, name: true, year: true, status: true, startMonth: true, startYear: true, endMonth: true, endYear: true,
@@ -34,6 +33,9 @@ export async function groupReportOptions(ctx: AuthContext, groupId: string) {
 
 export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId: string, filter: GroupPlanFilter): Promise<GroupProductPlan> {
   const options = await groupReportOptions(ctx, groupId);
+  // A Sales Officer's report (including the cross-season planning lookup below) covers only their own plans.
+  const scoped = territoryScope(ctx, groupId);
+  if (scoped.officerId) filter = { ...filter, officerId: scoped.officerId };
   const stateIds = [...new Set(filter.stateIds?.length ? filter.stateIds : [groupId])];
   if (stateIds.length > 30 || stateIds.some(id => !options.states.some(state => state.id === id))) throw new ApiError(403, "One or more selected states are outside your access");
   if (filter.financialYear !== undefined && (!Number.isInteger(filter.financialYear) || filter.financialYear < 2000 || filter.financialYear > 2099)) throw new ApiError(422, "Choose a valid financial year");

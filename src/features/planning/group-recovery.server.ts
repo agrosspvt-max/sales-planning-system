@@ -1,10 +1,10 @@
 import { inOpenPlanningPeriod } from "@/lib/open-planning-period";
 import "server-only";
-import { isAdministrativeRole } from "@/features/accounts/permissions";
 
 import { SEASON_MONTH_ORDER, calendarRows } from "@/lib/season-calendar";
 import { Role } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { territoryScope } from "./territory-access";
 import { ApiError, type AuthContext } from "@/lib/http";
 import { BUSINESS_WEEK_COUNT, businessWeekOfMonth } from "@/features/recovery/service.server";
 import { bucketOfStatus, type StatusBucket, type OfficerRef, type GroupOfficerBreakdown } from "@/features/planning/group-plan.server";
@@ -71,13 +71,8 @@ type PlanDealerRow = {
 };
 
 export async function getGroupRecovery(ctx: AuthContext, groupId: string, seasonId: string, seasonMonthId: string, bucketsIn: StatusBucket[], officerId?: string, unplanned = false): Promise<GroupRecovery> {
-  if (!isAdministrativeRole(ctx.role) && ctx.role !== Role.REGIONAL_MANAGER) {
-    throw new ApiError(403, "Only an admin or manager can view group recovery");
-  }
-  // A Regional Manager may only view their OWN group's recovery.
-  if (ctx.role === Role.REGIONAL_MANAGER && ctx.groupId !== groupId) {
-    throw new ApiError(403, "You can only view your own group's recovery");
-  }
+  // Admin: any state. Regional Manager: own state. Sales Officer: own state, own figures only.
+  officerId = territoryScope(ctx, groupId).officerId ?? officerId;
   // Recovery for dealers without a recovery plan needs receipts the Daybook upload does not keep yet,
   // so Territory Recovery shows planned recovery only (the request flag is accepted and ignored).
   void unplanned;

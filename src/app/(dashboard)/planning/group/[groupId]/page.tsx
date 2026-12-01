@@ -6,13 +6,22 @@ import { prisma } from "@/lib/prisma";
 import { Forbidden } from "@/components/layout/forbidden";
 import { GroupPlanPage } from "@/features/planning/group-plan-page";
 
-/** Territory (Group) Planning dashboard — admin/manager only, read-only analytics. */
+/**
+ * Territory Plan — read-only. Admins: any state, with Excel export. Regional Managers: their own state.
+ * Sales Officers: their own state, limited to their own figures. The report APIs enforce the same scope.
+ */
 export default async function Page({ params }: { params: Promise<{ groupId: string }> }) {
   const { groupId } = await params;
   const session = await auth();
   const role = session!.user.role;
-  if (!isAdministrativeRole(role) && role !== Role.REGIONAL_MANAGER) return <Forbidden />;
-  const group = (await prisma.userGroup.findUnique({ where: { id: groupId }, select: { name: true } })) as { name: string } | null;
+  const isAdmin = isAdministrativeRole(role);
+  if (!isAdmin && role !== Role.REGIONAL_MANAGER && role !== Role.SALES_OFFICER) return <Forbidden />;
+  const [group, viewer] = (await Promise.all([
+    prisma.userGroup.findUnique({ where: { id: groupId }, select: { name: true } }),
+    isAdmin ? null : prisma.user.findUnique({ where: { id: session!.user.id }, select: { id: true, name: true, groupId: true } }),
+  ])) as [{ name: string } | null, { id: string; name: string; groupId: string | null } | null];
   if (!group) notFound();
-  return <GroupPlanPage groupId={groupId} groupName={group.name} showUnplanned />;
+  if (!isAdmin && viewer?.groupId !== groupId) return <Forbidden />;
+  const officer = role === Role.SALES_OFFICER && viewer ? { id: viewer.id, name: viewer.name } : undefined;
+  return <GroupPlanPage groupId={groupId} groupName={group.name} showUnplanned access={{ canExport: isAdmin, officer }} />;
 }

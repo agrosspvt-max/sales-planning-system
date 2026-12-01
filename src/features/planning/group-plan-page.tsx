@@ -118,11 +118,17 @@ const qtyFmt = (n: number) => new Intl.NumberFormat("en-IN", { maximumFractionDi
  */
 interface OfficerOpt { id: string; name: string }
 
-export function GroupPlanPage({ groupId, groupName, showUnplanned = false }: { groupId: string; groupName: string; showUnplanned?: boolean }) {
+/** Who is viewing: admins see every state and can export; a Regional Manager sees their own state;
+ * a Sales Officer sees only their own figures (the server enforces the same scope). */
+export interface TerritoryAccess { canExport: boolean; officer?: OfficerOpt }
+
+export function GroupPlanPage({ groupId, groupName, showUnplanned = false, access = { canExport: true } }: { groupId: string; groupName: string; showUnplanned?: boolean; access?: TerritoryAccess }) {
+  const lockedOfficer = access.officer;
   const [tab, setTab] = useState<Tab>("territory");
   const [period, setPeriod] = useState<ReportPeriod | null>(null);
   const [stateIds, setStateIds] = useState<string[]>([groupId]);
-  const [officerId, setOfficerId] = useState("");
+  const [officerState, setOfficerId] = useState("");
+  const officerId = lockedOfficer?.id ?? officerState;
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
   const t = useLabelResolver();
   useEffect(() => { setStateIds([groupId]); setOfficerId(""); }, [groupId]);
@@ -130,6 +136,7 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false }: { g
   const seasons = reportOptions?.seasons ?? [];
   const selectedStateLabel = reportOptions?.states.filter(state => stateIds.includes(state.id)).map(state => state.name).join(", ") || groupName;
   const { data: officers } = useQuery<OfficerOpt[]>({
+    enabled: !lockedOfficer,
     queryKey: ["officers", stateIds.join(","), "group-territory"],
     queryFn: async () => (await Promise.all(stateIds.map(id => api.get<OfficerOpt[]>(`/api/users/officers?groupId=${id}&filter=active&roles=all`)))).flat(),
   });
@@ -138,7 +145,8 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false }: { g
   const periodQuery = reportPeriodQuery(selection,seedSeason);
   const periodCaption = reportPeriodLabel(selection,seasons);
   return <div className="space-y-4">
-    <PageHeader crumbs={[{ label: "Masters" }, { label: "Users", href: "/masters/users" }, { label: groupName }, { label: "Territory Plan" }]}
+    <PageHeader crumbs={access.canExport ? [{ label: "Masters" }, { label: "Users", href: "/masters/users" }, { label: groupName }, { label: "Territory Plan" }]
+      : [{ label: "Planning" }, { label: "Sales Planning", href: "/planning/sales" }, { label: groupName }, { label: "Territory Plan" }]}
       title={`${selectedStateLabel} — Territory Plan`} subtitle="Read-only planning and sales across the selected team.">
       <div className="flex flex-wrap items-center gap-2" aria-label="Report filters">
         <details className="relative">
@@ -147,7 +155,8 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false }: { g
             {(reportOptions?.states ?? []).map(state => <label key={state.id} className="flex items-center gap-2 py-1 text-sm"><input type="checkbox" checked={stateIds.includes(state.id)} onChange={() => { setOfficerId(""); setStateIds(current => current.includes(state.id) ? current.length > 1 ? current.filter(id => id !== state.id) : current : [...current,state.id]); }} />{state.name}</label>)}
           </div>
         </details>
-        <NativeSelect aria-label="Team Member" className="w-48" options={[{ value: "", label: t("territory.action.allTeamMembers") }, ...(officers ?? []).map(officer => ({value:officer.id,label:officer.name}))]} value={officerId} onChange={event => setOfficerId(event.target.value)} />
+        {lockedOfficer ? <span className="rounded-md border bg-background px-3 py-2 text-sm">{lockedOfficer.name}</span>
+        : <NativeSelect aria-label="Team Member" className="w-48" options={[{ value: "", label: t("territory.action.allTeamMembers") }, ...(officers ?? []).map(officer => ({value:officer.id,label:officer.name}))]} value={officerId} onChange={event => setOfficerId(event.target.value)} />}
         <ReportPeriodPicker value={selection} seasons={seasons} onChange={setPeriod}/>
         <div ref={setToolbarTarget} className="contents"/>
       </div>
@@ -157,14 +166,14 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false }: { g
       {([{ key: "territory", labelKey: "territory.tab.dealerSummary" }, { key: "product", labelKey: "territory.tab.productPlan" }, { key: "dealer-plan", labelKey: "territory.tab.dealerPlan" }, { key: "recovery", labelKey: "territory.tab.recovery" }] as { key: Tab; labelKey: LabelKey }[]).map(item => <button key={item.key} onClick={() => setTab(item.key)} className={cn("border-b-2 px-3 py-2 text-sm font-medium transition-colors",tab === item.key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>{t(item.labelKey)}</button>)}
     </div>
     {tab === "recovery" ? <GroupRecovery stateIds={stateIds} periodQuery={periodQuery} toolbarTarget={toolbarTarget} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} showUnplanned={false}/>
-      : <GroupSalesPlan stateIds={stateIds} periodQuery={periodQuery} periodCaption={periodCaption} toolbarTarget={toolbarTarget} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} officerLabel={officers?.find(officer => officer.id === officerId)?.name ?? "All Team Members"} showUnplanned={showUnplanned} dealerView={tab === "territory"}/>}
+      : <GroupSalesPlan stateIds={stateIds} periodQuery={periodQuery} periodCaption={periodCaption} toolbarTarget={toolbarTarget} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} officerLabel={lockedOfficer?.name ?? officers?.find(officer => officer.id === officerId)?.name ?? "All Team Members"} showUnplanned={showUnplanned} dealerView={tab === "territory"} canExport={access.canExport}/>}
   </div>;
 }
 
 /* ----------------------------- Territory sales ---------------------------- */
 
-function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, dealerPlanView, groupId, seasonId, officerId = "", officerLabel, showUnplanned = false, dealerView }: {
-  stateIds: string[]; periodQuery: ReportPeriodQuery; periodCaption: string; toolbarTarget: HTMLElement | null; dealerPlanView: boolean; groupId: string; seasonId: string; officerId?: string; officerLabel: string; showUnplanned?: boolean; dealerView: boolean;
+function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, dealerPlanView, groupId, seasonId, officerId = "", officerLabel, showUnplanned = false, dealerView, canExport }: {
+  stateIds: string[]; periodQuery: ReportPeriodQuery; periodCaption: string; toolbarTarget: HTMLElement | null; dealerPlanView: boolean; groupId: string; seasonId: string; officerId?: string; officerLabel: string; showUnplanned?: boolean; dealerView: boolean; canExport: boolean;
 }) {
   const [planDealerId, setPlanDealerId] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -325,7 +334,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
       {!dealerView && !dealerPlanView && <label className="block space-y-1 text-sm"><span>{t("territory.filter.seasonMetrics")}</span><NativeSelect value={seasonMetrics} onChange={event=>setSeasonMetrics(event.target.value as "approved"|"filters")} options={[{value:"approved",label:t("territory.view.approvedBaseline")},{value:"filters",label:t("territory.view.followFilters")}]}/></label>}
     </ReportFilterDialog>
     {!dealerView && !dealerPlanView && <details className="relative"><summary className="cursor-pointer rounded-md border bg-background px-3 py-2 text-sm">{t("territory.action.display")}</summary><div className="absolute right-0 z-30 mt-1 w-44 rounded-md border bg-background p-3 shadow-lg"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={showAmounts} onChange={toggleAmounts}/>{t("territory.action.showAmounts")}</label></div></details>}
-        <Button
+        {canExport && <Button
           type="button"
           variant="outline"
           className="shrink-0"
@@ -334,7 +343,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
         >
           <Download className="h-4 w-4" aria-hidden="true" />
           {exporting ? "Exporting…" : t("territory.action.exportExcel")}
-        </Button>
+        </Button>}
   </>;
   return (
     <div className="space-y-3">

@@ -1,11 +1,11 @@
 import { inOpenPlanningPeriod } from "@/lib/open-planning-period";
 import "server-only";
-import { isAdministrativeRole } from "@/features/accounts/permissions";
 
 import { configuredSeasonMonths } from "./group-report-period";
 import { SEASON_MONTH_ORDER, calendarRows } from "@/lib/season-calendar";
 import { Role, PlanStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { territoryScope } from "./territory-access";
 import { ApiError, type AuthContext } from "@/lib/http";
 import { figuresForMode, nbv as calcNbv, isQuantityMode, type PlanningMode } from "@/lib/calc";
 import { clearanceMapForGroup } from "@/features/users/catalogue.server";
@@ -202,13 +202,9 @@ const emptyBucketTotals = (): Record<StatusBucket, BucketTotal> => ({
 type SeasonPlanRow = { id: string; officerId: string; version: number; status: string; isActiveVersion: boolean };
 
 export async function getGroupProductPlan(ctx: AuthContext, groupId: string, seasonId: string, filter: GroupPlanFilter): Promise<GroupProductPlan> {
-  if (!isAdministrativeRole(ctx.role) && ctx.role !== Role.REGIONAL_MANAGER) {
-    throw new ApiError(403, "Only an admin or manager can view group planning");
-  }
-  // A Regional Manager may only view their OWN group's planning.
-  if (ctx.role === Role.REGIONAL_MANAGER && ctx.groupId !== groupId) {
-    throw new ApiError(403, "You can only view your own group's planning");
-  }
+  // Admin: any state. Regional Manager: own state. Sales Officer: own state, own figures only.
+  const scoped = territoryScope(ctx, groupId);
+  if (scoped.officerId) filter = { ...filter, officerId: scoped.officerId };
   const includeUnplanned = filter.includeUnplanned === true;
   const buckets = filter.buckets.length || includeUnplanned ? filter.buckets : (["approved"] as StatusBucket[]);
   const selected = new Set(buckets);

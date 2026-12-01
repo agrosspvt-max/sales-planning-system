@@ -180,6 +180,7 @@ export const DEFAULT_LABELS = {
   "territory.action.resetFilters": "Reset filters",
   "territory.action.showAmounts": "Show Amounts",
   "territory.action.officers": "Officers",
+  "territory.action.openTerritoryPlan": "Territory Plan",
   "territory.filter.includedPlans": "Included Plans",
   "territory.filter.approved": "Approved",
   "territory.filter.submitted": "Submitted",

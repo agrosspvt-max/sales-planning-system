@@ -68,6 +68,8 @@ function loadService(prisma: object, ownerByDealer: Map<string, string>) {
       ALL_BUCKETS: ["approved", "submitted", "draft"],
     },
     "@/features/recovery/recovery-calc": {},
+    // Territory access (admin / own state / Sales Officer's own figures) is covered by territory-uploaded-sales.test.ts.
+    "./territory-access": { territoryScope: () => ({}) },
     "@/lib/dealer-display-name.server": { loadDealerAliasNameMap: async () => new Map() },
     // The authoritative current owner — the real function is tested separately; here we inject the known truth.
     "@/lib/scope": { getCurrentOwnerByDealer: async () => ownerByDealer },

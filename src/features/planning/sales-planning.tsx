@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Role } from "@prisma/client";
-import { Plus, FileInput, Download } from "lucide-react";
+import { Plus, FileInput, Download, BarChart3 } from "lucide-react";
 import { useAdminPermission } from "@/features/accounts/permission-ui";
 import { useLabel } from "@/features/labels/label-ui";
 import { SeasonalExportDialog } from "./seasonal-export-dialog";
@@ -64,7 +64,7 @@ const VIEW_SUBS: { value: ViewSub; label: string }[] = [
  *  • View Plans: Submitted / Approved / History sub-tabs. History uses a dynamic "+ Add Filter".
  * Seasonal / Monthly / Yearly tabs are kept throughout; rows are always newest-first.
  */
-export function SalesPlanning({ role, userId, mode }: { role: Role; userId: string; mode: SalesMode }) {
+export function SalesPlanning({ role, userId, mode, territoryHref = null }: { role: Role; userId: string; mode: SalesMode; territoryHref?: string | null }) {
   const router = useRouter();
   const qc = useQueryClient();
   const isAdmin = isAdministrativeRole(role);
@@ -183,6 +183,7 @@ export function SalesPlanning({ role, userId, mode }: { role: Role; userId: stri
   const exportGranted = useAdminPermission("salesPlanning", "export");
   const canExport = isAdmin && exportGranted;
   const exportLabel = useLabel("sales_planning.export.button");
+  const territoryLabel = useLabel("territory.action.openTerritoryPlan");
   const [exportOpen, setExportOpen] = useState(false);
   const { data: openSeasons, isLoading: seasonsLoading, refetch: refetchSeasons } = useQuery<OpenSeason[]>({
     queryKey: ["open-seasons"],
@@ -229,9 +230,9 @@ export function SalesPlanning({ role, userId, mode }: { role: Role; userId: stri
         title="Sales Planning"
         subtitle={isCreate ? "Create or continue editable plans (Draft, Returned, Rejected)." : "Submitted, approved and historical plans."}
         actions={
-          (isAdmin || isManager) ? (
+          (isAdmin || isManager || territoryHref) ? (
             <div className="flex flex-wrap gap-2">
-              <SalesPlanBin role={role} />
+              {(isAdmin || isManager) && <SalesPlanBin role={role} />}
               {isAdmin && isCreate && (
                 <Button variant="outline" asChild>
                   <Link href="/planning/sales/import"><FileInput className="h-4 w-4" /> Import Seasonal Plan</Link>
@@ -241,6 +242,12 @@ export function SalesPlanning({ role, userId, mode }: { role: Role; userId: stri
               {canExport && (
                 <Button variant="outline" onClick={() => setExportOpen(true)}>
                   <Download className="h-4 w-4" /> {exportLabel}
+                </Button>
+              )}
+              {/* Everyone: admins open the first state, a Regional Manager / Sales Officer their own state. */}
+              {territoryHref && (
+                <Button variant="outline" asChild>
+                  <Link href={territoryHref}><BarChart3 className="h-4 w-4" /> {territoryLabel}</Link>
                 </Button>
               )}
             </div>

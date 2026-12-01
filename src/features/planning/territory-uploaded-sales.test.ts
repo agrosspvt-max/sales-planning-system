@@ -25,6 +25,7 @@ const actual = (dealerId: string, productId: string, quantity: number, amount: n
   dealer: { id: dealerId, name: dealerId === A ? "Planned Dealer" : "Dealer Without Plan" },
   product: product(productId),
 });
+const officerQueries: Record<string, unknown>[] = [];
 function fakePrisma(uploads: unknown[]) {
   return {
     userGroup: { findUnique: async () => ({ name: "CG" }) },
@@ -34,7 +35,7 @@ function fakePrisma(uploads: unknown[]) {
         { id: "aug", name: "August", order: 2, calendarMonth: 8, calendarYear: 2026 },
       ] }) },
     packSize: { findMany: async () => [] },
-    user: { findMany: async () => [{ id: O1, name: "Officer One" }] },
+    user: { findMany: async ({ where }: { where: Record<string, unknown> }) => { officerQueries.push(where); return [{ id: O1, name: "Officer One" }]; } },
     seasonPlan: { findMany: async () => [{ id: "plan-1", officerId: O1, version: 1, status: "APPROVED", isActiveVersion: true }] },
     // July has an approved monthly plan; August has none.
     monthlyPlan: { findMany: async () => [{ seasonPlanId: "plan-1", seasonMonthId: "jul", status: "APPROVED" }] },
@@ -139,7 +140,21 @@ async function main() {
   assert.deepEqual(plain(calls.find((call) => call.op === "update")!.args.data), { coveredDealerIds: ["old", B] });
   console.log("  ok  Sales Upload replaces the month (all officers) or only the selected officer's dealers");
 
-  console.log("\nTerritory Plan uploaded sales: 5 checks passed");
+  // Access: a Sales Officer sees only their own state and their own figures, whatever Team Member is asked for.
+  const officer = { userId: O1, role: "SALES_OFFICER", groupId: "cg" } as never;
+  officerQueries.length = 0;
+  await getGroupProductPlan(officer, "cg", "kharif", { ...filter(true), officerId: "someone-else" });
+  assert.equal(officerQueries[0]!.id, O1, "the report is limited to the signed-in Sales Officer");
+  await assert.rejects(getGroupProductPlan(officer, "mp", "kharif", filter(true)), /own state/);
+  const manager = { userId: "rm", role: "REGIONAL_MANAGER", groupId: "cg" } as never;
+  officerQueries.length = 0;
+  await getGroupProductPlan(manager, "cg", "kharif", filter(true));
+  assert.equal(officerQueries[0]!.id, undefined, "a Regional Manager sees every team member of their state");
+  await assert.rejects(getGroupProductPlan(manager, "mp", "kharif", filter(true)), /own state/);
+  await assert.rejects(getGroupProductPlan({ userId: "x", role: "VIEWER", groupId: "cg" } as never, "cg", "kharif", filter(true)), /Only an admin/);
+  console.log("  ok  Sales Officers see only their own figures; managers and officers only their own state");
+
+  console.log("\nTerritory Plan uploaded sales: 6 checks passed");
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });

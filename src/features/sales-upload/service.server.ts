@@ -14,6 +14,7 @@ import { loadProductResolver } from "@/lib/product-resolver";
 import { isCurrentlyOwnedBy, resolveCurrentOwner, type OpenAssignment } from "@/lib/dealer-ownership";
 import { writeAudit } from "@/lib/audit";
 import { parseSalesWorkbook, type ParsedSalesWorkbook } from "./parser";
+import { salesSyncEnabled } from "@/features/tally/rollout";
 
 function assertAdmin(ctx: AuthContext) {
   if (!isAdministrativeRole(ctx.role)) throw new ApiError(403, "Only the Super Admin can upload sales");
@@ -563,6 +564,18 @@ export async function commitSalesUpload(
 ): Promise<SalesUploadResult> {
   assertAdmin(ctx);
   const input = commitInputSchema.parse(raw);
+  // While Tally Sales is on, Tally owns the months its company covers (April 2026 – March 2027); an Excel
+  // upload would overwrite verified Tally actuals. Disable the Tally connection to use the upload fallback.
+  if (salesSyncEnabled()) {
+    const month = await prisma.seasonMonth.findUnique({ where: { id: input.seasonMonthId }, select: { calendarYear: true, calendarMonth: true } });
+    if (month?.calendarYear && month.calendarMonth) {
+      const monthKey = `${month.calendarYear}-${String(month.calendarMonth).padStart(2, "0")}`;
+      const owner = monthKey >= "2026-04" && monthKey <= "2027-03"
+        ? await prisma.tallyConnection.findFirst({ where: { enabled: true }, select: { id: true } })
+        : null;
+      if (owner) throw new ApiError(409, "Tally Sales manages this financial year. Refresh sales from Tally Connection instead of uploading. Disable the Tally connection first to use the Excel upload.");
+    }
+  }
   const parsed = parseSalesWorkbook(buffer);
   if (parsed.dealers.length === 0) throw new ApiError(422, "No dealer rows were found in the workbook");
   // Resolve once to discover both importable rows AND matched-but-unplanned sales (unplannedPairs).

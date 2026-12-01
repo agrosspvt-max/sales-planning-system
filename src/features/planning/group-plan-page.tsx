@@ -120,7 +120,7 @@ interface OfficerOpt { id: string; name: string }
 
 /** Who is viewing: admins see every state and can export; a Regional Manager sees their own state;
  * a Sales Officer sees only their own figures (the server enforces the same scope). */
-export interface TerritoryAccess { canExport: boolean; officer?: OfficerOpt }
+export interface TerritoryAccess { canExport: boolean; officer?: OfficerOpt; tallySales?: boolean }
 
 export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recoveryUnplanned = false, access = { canExport: true } }: { groupId: string; groupName: string; showUnplanned?: boolean; recoveryUnplanned?: boolean; access?: TerritoryAccess }) {
   const lockedOfficer = access.officer;
@@ -166,14 +166,14 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
       {([{ key: "territory", labelKey: "territory.tab.dealerSummary" }, { key: "product", labelKey: "territory.tab.productPlan" }, { key: "dealer-plan", labelKey: "territory.tab.dealerPlan" }, { key: "recovery", labelKey: "territory.tab.recovery" }] as { key: Tab; labelKey: LabelKey }[]).map(item => <button key={item.key} onClick={() => setTab(item.key)} className={cn("border-b-2 px-3 py-2 text-sm font-medium transition-colors",tab === item.key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>{t(item.labelKey)}</button>)}
     </div>
     {tab === "recovery" ? <GroupRecovery stateIds={stateIds} periodQuery={periodQuery} toolbarTarget={toolbarTarget} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} showUnplanned={recoveryUnplanned}/>
-      : <GroupSalesPlan stateIds={stateIds} periodQuery={periodQuery} periodCaption={periodCaption} toolbarTarget={toolbarTarget} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} officerLabel={lockedOfficer?.name ?? officers?.find(officer => officer.id === officerId)?.name ?? "All Team Members"} showUnplanned={showUnplanned} dealerView={tab === "territory"} canExport={access.canExport}/>}
+      : <GroupSalesPlan stateIds={stateIds} periodQuery={periodQuery} periodCaption={periodCaption} toolbarTarget={toolbarTarget} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} officerLabel={lockedOfficer?.name ?? officers?.find(officer => officer.id === officerId)?.name ?? "All Team Members"} showUnplanned={showUnplanned} dealerView={tab === "territory"} canExport={access.canExport} tallySales={!!access.tallySales}/>}
   </div>;
 }
 
 /* ----------------------------- Territory sales ---------------------------- */
 
-function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, dealerPlanView, groupId, seasonId, officerId = "", officerLabel, showUnplanned = false, dealerView, canExport }: {
-  stateIds: string[]; periodQuery: ReportPeriodQuery; periodCaption: string; toolbarTarget: HTMLElement | null; dealerPlanView: boolean; groupId: string; seasonId: string; officerId?: string; officerLabel: string; showUnplanned?: boolean; dealerView: boolean; canExport: boolean;
+function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, dealerPlanView, groupId, seasonId, officerId = "", officerLabel, showUnplanned = false, dealerView, canExport, tallySales }: {
+  stateIds: string[]; periodQuery: ReportPeriodQuery; periodCaption: string; toolbarTarget: HTMLElement | null; dealerPlanView: boolean; groupId: string; seasonId: string; officerId?: string; officerLabel: string; showUnplanned?: boolean; dealerView: boolean; canExport: boolean; tallySales: boolean;
 }) {
   const [planDealerId, setPlanDealerId] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -479,6 +479,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
           periodLabel={`${selectedPeriodLabel} · ${data.seasonName}`}
           onClose={() => setDrawerDealerId(null)}
           trigger={dealerTrigger.current}
+          billWise={tallySales}
         />
       )}
       {productTab && !isPlaceholderData && drawerGroup && (

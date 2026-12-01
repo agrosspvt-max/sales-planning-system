@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { TerritoryDealerSummary } from "./group-dealer-summary";
+import { TallyDealerSalesDrawer } from "./dealer-sales-drawer-tally";
 
 const money = (value: number) =>
   value.toLocaleString("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -22,7 +23,22 @@ const qty = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 6 });
  * dealer's Actual Sales for the selected period and filters. Uploads carry no bills, so there is no
  * bill-wise or returns / credit-note split here.
  */
-export function DealerSalesDrawer({
+export function DealerSalesDrawer(props: {
+  dealer: TerritoryDealerSummary;
+  periodLabel: string;
+  onClose: () => void;
+  trigger: HTMLButtonElement | null;
+  groupId: string;
+  queryParams: string;
+  categoryFiltered: boolean;
+  /** Tally Sales is on: bills, sales returns and credit notes are available. */
+  billWise?: boolean;
+}) {
+  if (props.billWise) return <TallyDealerSalesDrawer {...props} />;
+  return <UploadedDealerSalesDrawer {...props} />;
+}
+
+function UploadedDealerSalesDrawer({
   dealer,
   periodLabel,
   onClose,
@@ -33,9 +49,7 @@ export function DealerSalesDrawer({
   periodLabel: string;
   onClose: () => void;
   trigger: HTMLButtonElement | null;
-  groupId?: string;
   queryParams: string;
-  categoryFiltered?: boolean;
 }) {
   const t = useLabelResolver();
   const params = new URLSearchParams(queryParams);

@@ -5,7 +5,7 @@ import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { Forbidden } from "@/components/layout/forbidden";
 import { GroupPlanPage } from "@/features/planning/group-plan-page";
-import { daybookSyncEnabled } from "@/features/tally/rollout";
+import { daybookSyncEnabled, salesSyncEnabled } from "@/features/tally/rollout";
 
 /**
  * Territory Plan — read-only. Admins: any state, with Excel export. Regional Managers: their own state.
@@ -24,5 +24,5 @@ export default async function Page({ params }: { params: Promise<{ groupId: stri
   if (!group) notFound();
   if (!isAdmin && viewer?.groupId !== groupId) return <Forbidden />;
   const officer = role === Role.SALES_OFFICER && viewer ? { id: viewer.id, name: viewer.name } : undefined;
-  return <GroupPlanPage groupId={groupId} groupName={group.name} showUnplanned recoveryUnplanned={daybookSyncEnabled()} access={{ canExport: isAdmin, officer }} />;
+  return <GroupPlanPage groupId={groupId} groupName={group.name} showUnplanned recoveryUnplanned={daybookSyncEnabled()} access={{ canExport: isAdmin, officer, tallySales: salesSyncEnabled() }} />;
 }

@@ -19,4 +19,10 @@ const off = renderToStaticMarkup(<TallyDataFlow daybook={false} />);
 assert.ok(off.includes("Current Outstanding, Overdue, Due, Running"));
 assert.ok(!off.includes("Daybook: what each voucher type does"));
 assert.ok(off.includes("come from the Excel Daybook upload while Daybook sync is off"));
-console.log("Tally data-flow guide: Aging always, Daybook rules and destinations only while Daybook sync is on: PASS");
+// Sales on: voucher rules, the source order and the upload rule are described; Sales is no longer "not from Tally".
+const sales = renderToStaticMarkup(<TallyDataFlow daybook sales />);
+for (const text of ["Sales: what each voucher does", "Credit Note without products", "Territory Plan sales order", "Bill wise", "Refused for months"])
+  assert.ok(sales.includes(text), `sales guide mentions: ${text}`);
+assert.ok(!sales.includes("still come from the Sales Register upload"));
+assert.ok(on.includes("still come from the Sales Register upload") && !on.includes("Sales: what each voucher does"));
+console.log("Tally data-flow guide: Aging always, Daybook rules and destinations only while Daybook sync is on, Sales only while Sales sync is on: PASS");

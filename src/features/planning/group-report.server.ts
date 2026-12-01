@@ -31,7 +31,7 @@ export async function groupReportOptions(ctx: AuthContext, groupId: string) {
   return { states, seasons };
 }
 
-export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId: string, filter: GroupPlanFilter): Promise<GroupProductPlan> {
+export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId: string, filter: GroupPlanFilter, dealerId?: string): Promise<GroupProductPlan> {
   const options = await groupReportOptions(ctx, groupId);
   // A Sales Officer's report (including the cross-season planning lookup below) covers only their own plans.
   const scoped = territoryScope(ctx, groupId);
@@ -39,7 +39,7 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
   const stateIds = [...new Set(filter.stateIds?.length ? filter.stateIds : [groupId])];
   if (stateIds.length > 30 || stateIds.some(id => !options.states.some(state => state.id === id))) throw new ApiError(403, "One or more selected states are outside your access");
   if (filter.financialYear !== undefined && (!Number.isInteger(filter.financialYear) || filter.financialYear < 2000 || filter.financialYear > 2099)) throw new ApiError(422, "Choose a valid financial year");
-  const summary = filter.dealerSummary && !filter.dealerPlan;
+  const summary = filter.dealerSummary && !filter.dealerPlan && !dealerId;
   // Dealer targets and all-month plans follow the same selected status buckets as its period.
   if (summary) filter = {...filter, seasonMetrics:"filters"};
   const requestedMonth = filter.view === "month" ? filter.fromMonthId : undefined;
@@ -95,7 +95,7 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
         ...filter, stateIds: undefined, financialYear: undefined, calendarFrom: undefined, calendarTo: undefined, fromMonthId: undefined, toMonthId: undefined,
         view: annual || filter.view !== "total" ? "range" : "total", monthIds: ids,
         calendarMonths: scope.months, noSeasonTargets: scope.noTargets, collectCalendarActuals: true,
-      });
+      }, dealerId);
     }));
     for (const result of batch) {
       if (result.status === "rejected") throw result.reason;
@@ -108,7 +108,7 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
   result.months = months;
   result.filter = { ...filter, buckets: reports[0].filter.buckets, monthIds: chosen.map(month => month.id), includeUnplanned: reports.some(r => r.filter.includeUnplanned) };
   // Plan View: split before dealer rows lose their season fields and products lose their contributions.
-  if (filter.productView === "plan" && !summary && !filter.dealerPlan && filter.groupBy !== "dealer") {
+  if (filter.productView === "plan" && !summary && !filter.dealerPlan && filter.groupBy !== "dealer" && !dealerId) {
     const splits = computePlanSplits(result.products, result.dealerProducts ?? []);
     for (const row of result.products) row.planSplit = splits.get(row.productId);
   }

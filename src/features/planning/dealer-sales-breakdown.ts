@@ -1,5 +1,17 @@
-import type { SalesMeasure } from "./dealer-sales-bills";
+import { salesUnit } from "@/features/tally/sales-units";
+import { isExcludedSalesProduct } from "@/lib/sales-reporting-products";
+import type {
+  DealerProductSalesBreakdown,
+  DealerSalesBill,
+  SalesMeasure,
+} from "./dealer-sales-bills";
 
+type ExpectedProduct = {
+  productId: string;
+  productName: string;
+  actualQty: number;
+  actualAmount: number;
+};
 type IntegerMeasure = { quantity: bigint; amount: bigint; units?: Map<string, bigint> };
 const scaled = (value: number, places: number) => BigInt(value.toFixed(places).replace(".", ""));
 const empty = (): IntegerMeasure => ({ quantity: 0n, amount: 0n });
@@ -27,5 +39,84 @@ export function sumSalesMeasures(values: SalesMeasure[]): SalesMeasure {
       empty(),
     ),
     ...(units.size ? { units } : {}),
+  });
+}
+
+// The source voucher family/type defines the split. Never classify an already
+// netted product balance as gross sales, or subtract credits from that balance again.
+export function dealerSalesBreakdown(
+  bills: DealerSalesBill[],
+  expected: ExpectedProduct[],
+  heldMonths: string[] = [],
+  historyComplete = true,
+): DealerProductSalesBreakdown[] {
+  const known = new Map(expected.map((row) => [row.productId, row]));
+  const rows = new Map<
+    string,
+    {
+      name: string;
+      sales: IntegerMeasure;
+      returns: IntegerMeasure;
+      creditNotes: IntegerMeasure;
+    }
+  >();
+  for (const bill of bills) {
+    if (bill.cancelled || bill.optional || !["Sales", "Credit Note"].includes(bill.family))
+      continue;
+    const kind =
+      bill.family === "Sales"
+        ? "sales"
+        : /\bSALES?\s*RETURNS?\b/.test(bill.type.toUpperCase().replace(/[^A-Z0-9]/g, " "))
+          ? "returns"
+          : "creditNotes";
+    for (const item of bill.items) {
+      if (!item.productId || item.excludedFromTotals || isExcludedSalesProduct(item.productName)) continue;
+      const row = rows.get(item.productId) ?? {
+        name: known.get(item.productId)?.productName ?? item.productName,
+        sales: empty(),
+        returns: empty(),
+        creditNotes: empty(),
+      };
+      row[kind].quantity += scaled(item.quantity, 6);
+      row[kind].amount += scaled(item.amount, 2);
+      if (item.quantity) {
+        const units = row[kind].units ?? new Map<string, bigint>();
+        const unit = salesUnit(item.unit);
+        units.set(unit, (units.get(unit) ?? 0n) + scaled(item.quantity, 6));
+        row[kind].units = units;
+      }
+      rows.set(item.productId, row);
+    }
+  }
+  for (const row of expected) {
+    if (!rows.has(row.productId))
+      rows.set(row.productId, {
+        name: row.productName,
+        sales: empty(),
+        returns: empty(),
+        creditNotes: empty(),
+      });
+  }
+  return [...rows].map(([productId, row]) => {
+    const sales = numbers(row.sales),
+      returns = numbers(row.returns),
+      creditNotes = numbers(row.creditNotes);
+    const net = sumSalesMeasures([sales, returns, creditNotes]);
+    const original = known.get(productId);
+    return {
+      productId,
+      productName: row.name,
+      sales,
+      returns,
+      creditNotes,
+      net,
+      reconciled:
+        historyComplete &&
+        !heldMonths.length &&
+        sameSalesMeasure(net, {
+          quantity: original?.actualQty ?? 0,
+          amount: original?.actualAmount ?? 0,
+        }),
+    };
   });
 }

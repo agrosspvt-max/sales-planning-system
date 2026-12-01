@@ -41,7 +41,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function TallyDataFlow({ daybook }: { daybook: boolean }) {
+export function TallyDataFlow({ daybook, sales = false }: { daybook: boolean; sales?: boolean }) {
   return (
     <details className="rounded-md border bg-background p-4">
       <summary className="cursor-pointer font-medium">ⓘ Where Tally data goes</summary>
@@ -125,12 +125,47 @@ export function TallyDataFlow({ daybook }: { daybook: boolean }) {
           </>
         )}
 
+        {sales && (
+          <>
+            <Section title="Sales: what each voucher does">
+              <Rows
+                columns={["Sales voucher", "Where it goes"]}
+                rows={[
+                  ["Sales bill product lines", "The dealer's sales for that product and month: Territory Plan (exact quantity) and the monthly plan's actual sales (quantity rounded like the Sales Register upload)"],
+                  ["Sales Return with products", "Reduces that product's sales; shown under Returns in the dealer sidebar"],
+                  ["Credit Note with products", "Reduces that product's sales; shown under Credit notes in the dealer sidebar"],
+                  ["Credit Note without products", "Deducted once at dealer level: Credit Notes and Net Sales rows in Territory Plan (amount before GST)"],
+                  ["Cancelled or optional vouchers", "Ignored"],
+                  ["Products Tally cannot match", "Listed under Missing products; sales stay visible with NBV pending until the product is matched"],
+                  ["BAG lines", "Never counted as a product"],
+                ]}
+              />
+            </Section>
+            <Section title="Sales: dealers, months and screens">
+              <Rows
+                columns={["Case", "Result"]}
+                rows={[
+                  ["Dealer with an approved plan", "Actual sales on their plan lines; products sold without a target are added to the plan (target 0)"],
+                  ["Dealer without a plan", "Kept for the month: Territory Plan → Unplanned"],
+                  ["Dealer with no sales ledger line in a verified month", "Zero sales for that month"],
+                  ["Dealer names that do not match", "Listed under Missing dealers; fix the Dealer Alias and refresh"],
+                  ["Territory Plan sales order", "A Tally month first, then an uploaded Sales Register month, then older plan actuals"],
+                  ["Territory Plan → dealer sidebar", "Product wise (sales, returns, credit notes, net) and Bill wise (each bill with GST and products)"],
+                  ["Sales Register upload", "Refused for months of the Tally company year (April 2026 – March 2027) while Tally Sales is on"],
+                ]}
+              />
+            </Section>
+          </>
+        )}
+
         <Section title="Not from Tally yet">
           <ul className="list-disc space-y-1 pl-5">
-            <li>
-              Sales, Product Plan and Dealer Summary still come from the Sales Register upload, so credit notes do
-              not reduce sales figures there.
-            </li>
+            {!sales && (
+              <li>
+                Sales, Product Plan and Dealer Summary still come from the Sales Register upload, so credit notes do
+                not reduce sales figures there.
+              </li>
+            )}
             <li>Credit notes and sales returns are one SR/CR figure in Recovery; only the Daybook view lists them apart.</li>
             {!daybook && <li>Live Recovery, SR/CR and Last Payment come from the Excel Daybook upload while Daybook sync is off.</li>}
           </ul>

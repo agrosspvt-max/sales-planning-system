@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import { PrismaClient, Role } from "@prisma/client";
+import { PrismaClient, Role, type Prisma } from "@prisma/client";
 import { indiaDay } from "./billwise";
 import { hashSales, salesPeriod } from "./sales";
 import { DAYBOOK_CHUNK_BYTES, DAYBOOK_CAPTURE_BYTES } from "./daybook-upload";
@@ -56,7 +56,7 @@ function load<T>(file: string): T {
       if (name === "server-only" || name === "@/lib/audit") return {};
       if (name === "@/lib/prisma") return { prisma };
       if (name === "@/lib/http") return { ApiError };
-      if (name.endsWith("rollout")) return { daybookSyncEnabled: () => approved, DAYBOOK_DISABLED_MESSAGE: "Tally Daybook sync is not enabled on this site." };
+      if (name.endsWith("rollout")) return { daybookSyncEnabled: () => approved, dealerAuditEnabled: () => approved, salesSyncEnabled: () => approved, DAYBOOK_DISABLED_MESSAGE: "Tally Daybook sync is not enabled on this site.", SALES_DISABLED_MESSAGE: "Tally Sales sync is not enabled on this site." };
       const local = name.startsWith("@/")
         ? resolve("src", name.slice(2))
         : name.startsWith(".")
@@ -113,6 +113,268 @@ function credit(n: number, ledgerName: string, creditAmount: string, category = 
     creditAmount,
     creditSelection: "named_party",
   };
+}
+
+async function testDealerAudit() {
+  const audit = load<typeof import("./dealer-audit.server")>(
+    "src/features/tally/dealer-audit.server.ts",
+  );
+  const send = (body: unknown, at: string) =>
+    audit.dealerAuditAgent(
+      new Request("https://test.example/api/tally/dealer-audit-agent", {
+        headers: { "x-agent-id": id, authorization: "Bearer " + secret },
+      }),
+      body,
+      new Date(at),
+    );
+  function ledger(n: number, name: string, group = "Sundry Debtors") {
+    return { guid: prefix + "-" + String(n).padStart(8, "0"), name, group };
+  }
+
+  await prisma.dealerAlias.create({
+    data: {
+      tallyName: "Original Tally Alias",
+      tallyKey: "originaltallyalias",
+      systemDealerId: "daybook-dealer",
+    },
+  });
+  await prisma.tallyLedgerBinding.create({
+    data: { aliasKey: "originaltallyalias", connectionId: id, guid: ledger(2, "").guid },
+  });
+
+  const claimBody = { action: "claim", requestId: randomUUID() };
+  const firstDay = "2026-11-17T08:30:00Z"; // 2:00 pm IST
+  assert.equal((await send(claimBody, "2026-11-17T08:29:59Z")).job, null);
+  const firstJob = (await send(claimBody, firstDay)).job;
+  assert.ok(firstJob);
+  assert.equal((await send({ ...claimBody, requestId: randomUUID() }, firstDay)).job, null);
+  const recoveredJob = (await send(claimBody, firstDay)).job;
+  assert.ok(recoveredJob);
+  assert.equal(recoveredJob.id, firstJob.id);
+
+  const firstRows = [
+    { name: "Anchor", guid: anchor, group: "Sundry Debtors" },
+    ledger(1, "Payment Only Dealer"),
+    ledger(2, "Renamed Ledger"),
+    ledger(3, "Repeat Dealer", "UP"),
+    ledger(4, "repeat  dealer", "MP"),
+    ledger(5, "Employee", "SUNDRY DEBTORS-EMP"),
+  ];
+  const publish = (job: typeof firstJob, ledgers: typeof firstRows, at: string) =>
+    send({ action: "complete", jobId: job.id, leaseToken: job.leaseToken, ledgers }, at);
+  await assert.rejects(publish(firstJob, firstRows, firstDay), /no longer active/);
+  assert.ok((await publish(recoveredJob, firstRows, firstDay)).ok);
+  assert.ok((await publish(recoveredJob, firstRows, firstDay)).duplicate);
+  assert.equal((await send({ ...claimBody, requestId: randomUUID() }, firstDay)).job, null);
+  const initial = await audit.dealerAuditStatus(auth);
+  assert.equal(initial.summary?.scanned, 4);
+  assert.equal(initial.summary?.matched, 2);
+  assert.equal(
+    JSON.stringify(initial.summary?.unmatched.find((r) => r.name === "Repeat Dealer")?.groups),
+    '["MP","UP"]',
+  );
+
+  const nextDay = "2026-11-18T08:30:00Z";
+  const failedJob = (await send({ ...claimBody, requestId: randomUUID() }, nextDay)).job;
+  assert.ok(failedJob);
+  assert.ok((await publish(failedJob, firstRows.slice(1), nextDay)).rejected);
+  const failed = await audit.dealerAuditStatus(auth);
+  assert.equal(failed.failed, true);
+  assert.equal(JSON.stringify(failed.summary), JSON.stringify(initial.summary));
+  assert.equal((await send({ ...claimBody, requestId: randomUUID() }, nextDay)).job, null);
+
+  const retryAt = "2026-11-18T08:35:00Z";
+  const nextJob = (await send({ ...claimBody, requestId: randomUUID() }, retryAt)).job;
+  assert.ok(nextJob);
+  const nextRows = [
+    firstRows[0],
+    firstRows[1],
+    ledger(3, "Repeat Dealer", "WB"),
+    ledger(6, "New Dealer", "CG"),
+  ];
+  assert.ok((await publish(nextJob, nextRows, retryAt)).ok);
+  const latest = await audit.dealerAuditStatus(auth);
+  assert.equal(latest.failed, false);
+  assert.equal(latest.completedAt, new Date(retryAt).toISOString());
+  assert.equal(latest.summary?.unmatched.filter((r) => r.name === "Repeat Dealer").length, 1);
+  assert.equal(
+    latest.summary?.unmatched.find((r) => r.name === "Repeat Dealer")?.groups.join(),
+    "WB",
+  );
+  assert.ok(latest.summary?.unmatched.some((r) => r.name === "New Dealer"));
+  const manualAt = "2026-11-18T08:40:00Z";
+  await audit.requestDealerAudit(auth, new Date(manualAt));
+  await audit.requestDealerAudit(auth, new Date(manualAt));
+  const manualJob = (await send({ ...claimBody, requestId: randomUUID() }, manualAt)).job;
+  assert.ok(manualJob, "manual refresh can run after today's successful scan");
+  await audit.requestDealerAudit(auth, new Date(manualAt));
+  assert.equal((await send({ ...claimBody, requestId: randomUUID() }, manualAt)).job, null);
+  assert.ok((await publish(manualJob, firstRows, manualAt)).ok);
+  assert.equal((await audit.dealerAuditStatus(auth)).refreshState, null);
+  assert.equal((await send({ ...claimBody, requestId: randomUUID() }, manualAt)).job, null);
+  const morning = "2026-11-19T03:30:00Z";
+  assert.equal((await send({ ...claimBody, requestId: randomUUID() }, morning)).job, null);
+  await assert.rejects(
+    audit.requestDealerAudit({ ...auth, role: Role.SALES_OFFICER }, new Date(morning)),
+    /Super Admin/,
+  );
+  await audit.requestDealerAudit(auth, new Date(morning));
+  const morningJob = (await send({ ...claimBody, requestId: randomUUID() }, morning)).job;
+  assert.ok(morningJob, "manual refresh can run before 2 pm IST");
+  assert.ok((await publish(morningJob, nextRows, morning)).ok);
+  assert.equal((await audit.dealerAuditStatus(auth)).summary?.scanned, latest.summary?.scanned);
+  console.log(
+    "Dealer reconciliation scheduling, manual refresh, authorization, deduplication, retries and replacement passed.",
+  );
+}
+
+async function testIgnoredComparison() {
+  const comparison = load<typeof import("./daybook-sales-comparison.server")>(
+    "src/features/tally/daybook-sales-comparison.server.ts",
+  );
+  const connection = await prisma.tallyConnection.create({
+    data: {
+      companyName: "Agromaxx Industry (2026-27)",
+      anchorName: "Anchor",
+      anchorGuid: "cb293b57-f31b-464e-b2e1-42d4edb59b7d-00000001",
+      credentialHash: hashSales(secret),
+      authorizedById: auth.userId,
+    },
+  });
+  try {
+    const emptyBill = {
+      guid: "cb293b57-f31b-464e-b2e1-42d4edb59b7d-00010135",
+      masterId: "65845",
+      alterId: "152380",
+      billDate: "2026-07-23",
+      billNumber: "CG/RB/26-27/0217",
+      typeName: "CREDIT SALE-CG",
+      family: "Sales",
+      partyName: "",
+      cancelled: true,
+      optional: true,
+      items: [],
+      ledgerEntries: [],
+    };
+    const otherBill = {
+      ...emptyBill,
+      guid: "cb293b57-f31b-464e-b2e1-42d4edb59b7d-00011479",
+      masterId: "70777",
+      alterId: "163473",
+      billDate: "2026-07-24",
+      billNumber: "CG/RB/26-27/0215",
+      partyName: "Synthetic Branch",
+      cancelled: false,
+      optional: false,
+      items: [
+        {
+          lineNo: 0,
+          stockItemName: "Synthetic product",
+          quantity: "1.000000",
+          unit: "Kg",
+          amount: "10.00",
+          actualQty: "1 Kg",
+          billedQty: "1 Kg",
+          rate: "10/Kg",
+        },
+      ],
+    };
+    const snapshot = await prisma.tallySalesSnapshot.create({
+      data: {
+        connectionId: connection.id,
+        monthKey: "2026-07",
+        fromDate: "2026-07-01",
+        throughDate: "2026-07-31",
+        observedAt: new Date(),
+        sourceHash: hashSales("ignored-case-test"),
+        jobId: "ignored-case-test",
+        summary: {},
+      },
+    });
+    const source = await prisma.tallySalesVoucher.create({
+      data: {
+        ...emptyBill,
+        billNumber: "CG/RB/26-27/0215",
+        snapshotId: snapshot.id,
+        items: undefined,
+      },
+    });
+    const { items, ...otherFields } = otherBill;
+    const other = await prisma.tallySalesVoucher.create({
+      data: { ...otherFields, snapshotId: snapshot.id, items: { create: items } },
+    });
+    const job = await prisma.tallyDaybookJob.create({
+      data: {
+        connectionId: connection.id,
+        monthKey: "2026-07",
+        fromDate: "2026-07-01",
+        throughDate: "2026-07-31",
+        status: "SUCCEEDED",
+        completedAt: new Date(),
+      },
+    });
+    const save = (includeCase = true) =>
+      prisma.tallyDaybookJob.update({
+        where: { id: job.id },
+        data: {
+          summary: {
+            _daybookProducts: {
+              observedAt: new Date().toISOString(),
+              capture: {
+                version: "daybook.products.v1",
+                status: "complete",
+                voucherTypes: [
+                  { typeName: "CREDIT SALE-CG", family: "Sales" },
+                  { typeName: "Credit Note", family: "Credit Note" },
+                ],
+                vouchers: (includeCase ? [emptyBill, otherBill] : [otherBill]).map((bill) => ({
+                  ...bill,
+                  references: [],
+                })),
+              },
+            },
+          } as Prisma.InputJsonValue,
+        },
+      });
+    await save();
+    const result = await comparison.compareDaybookSales(auth, job.id);
+    assert.equal(result.status, "matched_with_ignored");
+    assert.equal(result.counts!.matchedBills, 1);
+    assert.equal(result.counts!.ignoredBills, 1);
+    assert.equal(result.counts!.differentBills, 0);
+    assert.equal(result.differenceCount, 0);
+    assert.equal(result.ignoredCases![0].sales!.number, "CG/RB/26-27/0215");
+    assert.equal(result.ignoredCases![0].daybook!.number, "CG/RB/26-27/0217");
+    await prisma.tallySalesItem.update({
+      where: { voucherId_lineNo: { voucherId: other.id, lineNo: 0 } },
+      data: { quantity: "2.000000" },
+    });
+    const changed = await comparison.compareDaybookSales(auth, job.id);
+    assert.equal(changed.status, "different");
+    assert.equal(changed.counts!.ignoredBills, 1);
+    assert.equal(
+      changed.counts!.differentBills,
+      1,
+      "An unrelated real quantity mismatch is never suppressed",
+    );
+    await prisma.tallySalesVoucher.update({ where: { id: source.id }, data: { cancelled: false } });
+    const active = await comparison.compareDaybookSales(auth, job.id);
+    assert.equal(active.counts!.ignoredBills, 0);
+    assert.equal(
+      active.counts!.differentBills,
+      2,
+      "The exception stops applying if this record's status changes",
+    );
+    await save(false);
+    const missing = await comparison.compareDaybookSales(auth, job.id);
+    assert.equal(missing.counts!.onlySales, 1);
+    assert.equal(missing.counts!.ignoredBills, 0, "A missing side is not ignored");
+    console.log(
+      "Specific user-requested comparison exception: separate ignored count/evidence, other active same-number bills still checked, changed status and missing side not suppressed: PASS",
+    );
+  } finally {
+    await prisma.tallyConnection.delete({ where: { id: connection.id } });
+  }
 }
 
 async function testRecoveryDiagnostic() {
@@ -823,6 +1085,606 @@ except d.DaybookRejected as e:
   console.log(
     "Compatible ledger layouts publish once; conflicting bill references retain both sections/source file evidence without changing financial data: PASS",
   );
+  const billLookup = load<typeof import("./daybook-bill-products.server")>(
+    "src/features/tally/daybook-bill-products.server.ts",
+  );
+  const comparison = load<typeof import("./daybook-sales-comparison.server")>(
+    "src/features/tally/daybook-sales-comparison.server.ts",
+  );
+  const sourceJobId = published.published!.id;
+  const sourceJob = await prisma.tallyDaybookJob.findUniqueOrThrow({ where: { id: sourceJobId } });
+  const sourceSummary = sourceJob.summary as Prisma.JsonObject;
+  const lookupInput = {
+    jobId: sourceJobId,
+    voucherGuid: prefix + "-00000001",
+    ledgerLineNumber: 1,
+    allocationNumber: 1,
+    reference: "INV-101",
+  };
+  await assert.rejects(
+    billLookup.getDaybookBillProducts({ ...auth, role: Role.SALES_OFFICER }, lookupInput),
+    /Super Admin/,
+  );
+  await assert.rejects(
+    comparison.compareDaybookSales({ ...auth, role: Role.SALES_OFFICER }, sourceJobId),
+    /Super Admin/,
+  );
+  await assert.rejects(
+    billLookup.getDaybookBillProducts(auth, { ...lookupInput, reference: "FORGED-BILL" }),
+    /does not match/,
+  );
+  await assert.rejects(
+    billLookup.getDaybookBillProducts(auth, { ...lookupInput, voucherGuid: prefix + "-ffffffff" }),
+    /not uniquely identified/,
+  );
+  const beforeLookup = await values();
+  const lookupAlias = await prisma.dealerAlias.create({
+    data: {
+      tallyName: "Original Tally Alias",
+      tallyKey: "originaltallyalias",
+      systemDealerId: "daybook-dealer",
+    },
+  });
+  const invoiceMonth = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7) - 2, 1))
+    .toISOString()
+    .slice(0, 7);
+  const snapshot = await prisma.tallySalesSnapshot.create({
+    data: {
+      connectionId: id,
+      monthKey: invoiceMonth,
+      fromDate: invoiceMonth + "-01",
+      throughDate: invoiceMonth + "-28",
+      observedAt: new Date(),
+      sourceHash: hashSales("bill-products-fixture"),
+      jobId: "bill-products-test",
+      summary: {},
+    },
+  });
+  const originalBill = await prisma.tallySalesVoucher.create({
+    data: {
+      snapshotId: snapshot.id,
+      guid: prefix + "-0000abcd",
+      masterId: "11",
+      alterId: "12",
+      billDate: invoiceMonth + "-03",
+      billNumber: "INV-101",
+      typeName: "Sales",
+      family: "Sales",
+      partyName: "Original Tally Alias",
+      cancelled: false,
+      optional: false,
+      ledgerEntries: [],
+      items: {
+        create: [
+          {
+            lineNo: 0,
+            stockItemName: "NEON original pack",
+            quantity: "1.500000",
+            unit: "Kg",
+            amount: "100.25",
+            actualQty: "1.5 Kg",
+            billedQty: "1.5 Kg",
+            rate: "",
+          },
+          {
+            lineNo: 1,
+            stockItemName: "Unmapped original product",
+            quantity: "2.000000",
+            unit: "Nos",
+            amount: "45.00",
+            actualQty: "2 Nos",
+            billedQty: "2 Nos",
+            rate: "",
+          },
+        ],
+      },
+    },
+  });
+  const otherBill = await prisma.tallySalesVoucher.create({
+    data: {
+      snapshotId: snapshot.id,
+      guid: prefix + "-0000abce",
+      masterId: "13",
+      alterId: "14",
+      billDate: invoiceMonth + "-03",
+      billNumber: "INV-101",
+      typeName: "Sales",
+      family: "Sales",
+      partyName: "Different party",
+      cancelled: false,
+      optional: false,
+      ledgerEntries: [],
+    },
+  });
+  assert.equal(
+    (await billLookup.getDaybookBillProducts(auth, lookupInput)).status,
+    "missing",
+    "old Daybook captures never fall back to existing Sales products",
+  );
+  assert.equal((await comparison.compareDaybookSales(auth, sourceJobId)).status, "unavailable");
+  const types = [
+    { typeName: "Sales", family: "Sales" },
+    { typeName: "Credit Note", family: "Credit Note" },
+  ];
+  const makeEvidence = (vouchers: unknown[]) => ({
+    observedAt: new Date().toISOString(),
+    capture: { version: "daybook.products.v1", status: "complete", voucherTypes: types, vouchers },
+  });
+  await prisma.tallyDaybookJob.update({
+    where: { id: sourceJobId },
+    data: {
+      summary: { ...sourceSummary, _daybookProducts: makeEvidence([]) } as Prisma.InputJsonValue,
+    },
+  });
+  const asEvidence = async (billId: string) => {
+    const bill = await prisma.tallySalesVoucher.findUniqueOrThrow({
+      where: { id: billId },
+      include: { items: { orderBy: { lineNo: "asc" } } },
+    });
+    return {
+      guid: bill.guid,
+      masterId: bill.masterId,
+      alterId: bill.alterId,
+      billDate: bill.billDate,
+      billNumber: bill.billNumber,
+      typeName: bill.typeName,
+      family: bill.family as "Sales" | "Credit Note",
+      partyName: bill.partyName,
+      cancelled: bill.cancelled,
+      optional: bill.optional,
+      ledgerEntries: bill.ledgerEntries as { name: string; amount: string }[],
+      references: [bill.billNumber],
+      items: bill.items.map((item) => ({
+        lineNo: item.lineNo,
+        stockItemName: item.stockItemName,
+        quantity: item.quantity.toFixed(6),
+        amount: item.amount.toFixed(2),
+        unit: item.unit,
+        actualQty: item.actualQty,
+        billedQty: item.billedQty,
+        rate: item.rate,
+      })),
+    };
+  };
+  const firstBill = await asEvidence(originalBill.id),
+    secondBill = await asEvidence(otherBill.id);
+  let capturedBills = [firstBill, secondBill];
+  const historicalJob = await prisma.tallyDaybookJob.create({
+    data: {
+      connectionId: id,
+      monthKey: invoiceMonth,
+      fromDate: snapshot.fromDate,
+      throughDate: snapshot.throughDate,
+      status: "SUCCEEDED",
+      completedAt: new Date(),
+      summary: {},
+    },
+  });
+  const saveEvidence = async () =>
+    prisma.tallyDaybookJob.update({
+      where: { id: historicalJob.id },
+      data: {
+        summary: {
+          excludedVouchers: capturedBills.map((bill) => ({
+            guid: bill.guid,
+            voucherType: bill.typeName,
+          })),
+          _daybookProducts: makeEvidence(capturedBills),
+        } as Prisma.InputJsonValue,
+      },
+    });
+  await saveEvidence();
+  const found = await billLookup.getDaybookBillProducts(auth, lookupInput);
+  assert.equal(found.status, "matched");
+  assert.equal(found.source, "daybook");
+  assert.equal(found.bill!.date, invoiceMonth + "-03", "references search earlier Daybook months");
+  assert.equal(found.bill!.partyName, "Original Tally Alias");
+  assert.equal(found.bill!.items[0].quantity, "1.500000");
+  assert.equal(found.bill!.items[0].amount, "100.25", "no proration to payment amount");
+  assert.equal((await comparison.compareDaybookSales(auth, historicalJob.id)).status, "matched");
+  assert.equal(
+    (await comparison.compareDaybookSales(auth, historicalJob.id)).counts!.matchedBills,
+    2,
+  );
+  const own = await billLookup.getDaybookBillProducts(auth, {
+    jobId: historicalJob.id,
+    voucherGuid: firstBill.guid,
+    view: "voucher",
+  });
+  assert.equal(own.ownVoucher, true);
+  assert.equal(own.bill!.items.length, 2);
+  assert.equal(own.bill!.amounts!.subtotal, "145.25");
+  assert.equal(
+    own.bill!.amounts!.total,
+    null,
+    "a missing party ledger cannot be replaced with an inferred gross total",
+  );
+  capturedBills = [
+    {
+      ...firstBill,
+      ledgerEntries: [
+        { name: firstBill.partyName, amount: "-152.51" },
+        { name: "CGST", amount: "3.63" },
+        { name: "SGST", amount: "3.63" },
+      ],
+    },
+    secondBill,
+  ];
+  await saveEvidence();
+  const taxBill = await billLookup.getDaybookBillProducts(auth, {
+    jobId: historicalJob.id,
+    voucherGuid: firstBill.guid,
+    view: "voucher",
+  });
+  assert.equal(taxBill.bill!.amounts!.total, "152.51");
+  assert.equal(taxBill.bill!.amounts!.adjustments, "0.00");
+  assert.equal(taxBill.bill!.amounts!.taxes[0].kind, "CGST");
+  assert.equal(taxBill.bill!.amounts!.taxes[1].kind, "SGST");
+  assert.equal(taxBill.bill!.ledgerEntries![0].amount, "-152.51");
+  capturedBills = [{ ...firstBill, family: "Credit Note", typeName: "Credit Note", items: [],
+    ledgerEntries: [{ name: firstBill.partyName, amount: "60600.00" },
+      { name: "CGST", amount: "-4622.03" }, { name: "SGST", amount: "-4622.03" },
+      { name: "Scheme discount", amount: "-51355.94" }] }, secondBill];
+  await saveEvidence();
+  const financialCreditBill = await billLookup.getDaybookBillProducts(auth, { jobId: historicalJob.id, voucherGuid: firstBill.guid, view: "voucher" });
+  assert.equal(financialCreditBill.bill!.items.length, 0);
+  assert.equal(financialCreditBill.bill!.amounts!.amountExcludingGst, "-51355.94");
+  assert.equal(financialCreditBill.bill!.amounts!.total, "-60600.00");
+  capturedBills = [firstBill, secondBill];
+  await saveEvidence();
+  // Mutating the independent Sales fixture must affect only the comparison, never displayed Daybook products.
+  await prisma.tallySalesItem.update({
+    where: { voucherId_lineNo: { voucherId: originalBill.id, lineNo: 0 } },
+    data: { quantity: "9.000000" },
+  });
+  assert.equal(
+    (await billLookup.getDaybookBillProducts(auth, lookupInput)).bill!.items[0].quantity,
+    "1.500000",
+  );
+  const different = await comparison.compareDaybookSales(auth, historicalJob.id);
+  assert.equal(different.status, "different");
+  assert.equal(different.counts!.differentBills, 1);
+  assert.equal(different.differences![0].sales!.items[0].quantity, "9.000000");
+  assert.deepEqual(Array.from(different.differences![0].products![0].fields), ["Quantity"]);
+  assert.equal(different.differences![0].daybook!.masterId, "11");
+  assert.equal(different.differences![0].daybook!.productTotal, "145.25");
+  assert.equal(different.companyName, "Synthetic Company");
+  assert.equal(different.daybookJobId, historicalJob.id);
+  assert.equal(different.salesSnapshotId, snapshot.id);
+  await prisma.tallySalesItem.update({
+    where: { voucherId_lineNo: { voucherId: originalBill.id, lineNo: 0 } },
+    data: { quantity: "1.500000" },
+  });
+  await prisma.tallySalesVoucher.update({
+    where: { id: originalBill.id },
+    data: { ledgerEntries: [{ name: "Financial adjustment", amount: "-7.00" }] },
+  });
+  assert.equal(
+    (await comparison.compareDaybookSales(auth, historicalJob.id)).status,
+    "different",
+    "financial-only differences must also be visible",
+  );
+  await prisma.tallySalesVoucher.update({
+    where: { id: originalBill.id },
+    data: { ledgerEntries: [] },
+  });
+  // Product order is presentational; repeated lines must still retain their multiplicity.
+  firstBill.items.reverse();
+  await saveEvidence();
+  assert.equal((await comparison.compareDaybookSales(auth, historicalJob.id)).status, "matched");
+  firstBill.items.push({ ...firstBill.items[0], lineNo: 99 });
+  await saveEvidence();
+  assert.equal((await comparison.compareDaybookSales(auth, historicalJob.id)).status, "different");
+  firstBill.items.pop();
+  firstBill.items.reverse();
+  firstBill.billNumber = "PRINTED-NUMBER";
+  await saveEvidence();
+  assert.equal(
+    (await billLookup.getDaybookBillProducts(auth, lookupInput)).bill!.number,
+    "PRINTED-NUMBER",
+    "Tally New Ref may differ from printed number",
+  );
+  firstBill.billNumber = "INV-101";
+  const missingInput = { ...lookupInput, allocationNumber: 2, reference: "INV-102" };
+  await saveEvidence();
+  assert.equal((await billLookup.getDaybookBillProducts(auth, missingInput)).status, "missing");
+  capturedBills = [firstBill];
+  await saveEvidence();
+  assert.equal((await comparison.compareDaybookSales(auth, historicalJob.id)).counts!.onlySales, 1);
+  capturedBills = [
+    firstBill,
+    secondBill,
+    { ...secondBill, guid: prefix + "-0000abcf", partyName: firstBill.partyName },
+  ];
+  await saveEvidence();
+  assert.equal((await billLookup.getDaybookBillProducts(auth, lookupInput)).status, "ambiguous");
+  assert.equal(
+    (await comparison.compareDaybookSales(auth, historicalJob.id)).counts!.onlyDaybook,
+    1,
+  );
+  capturedBills = [firstBill, secondBill];
+  firstBill.cancelled = true;
+  await saveEvidence();
+  assert.equal((await billLookup.getDaybookBillProducts(auth, lookupInput)).bill!.cancelled, true);
+  assert.equal((await comparison.compareDaybookSales(auth, historicalJob.id)).status, "different");
+  firstBill.cancelled = false;
+  // A cancelled, renumbered source record must not mislabel a separate active
+  // branch-transfer voucher sharing its old printed number.
+  {
+    const cancelledSource = await prisma.tallySalesVoucher.create({
+      data: {
+        snapshotId: snapshot.id,
+        guid: prefix + "-0000abc1",
+        masterId: "42",
+        alterId: "100",
+        billDate: invoiceMonth + "-23",
+        billNumber: "CG/RB/26-27/0215",
+        typeName: "Sales",
+        family: "Sales",
+        partyName: "",
+        cancelled: true,
+        optional: true,
+        ledgerEntries: [],
+      },
+    });
+    const branchSource = await prisma.tallySalesVoucher.create({
+      data: {
+        snapshotId: snapshot.id,
+        guid: prefix + "-0000abc2",
+        masterId: "43",
+        alterId: "101",
+        billDate: invoiceMonth + "-23",
+        billNumber: "CG/RB/26-27/0215",
+        typeName: "Sales",
+        family: "Sales",
+        partyName: "Example Branch",
+        cancelled: false,
+        optional: false,
+        ledgerEntries: [
+          { name: "Example Branch", amount: "-12500.00" },
+          { name: "Branch Transfer", amount: "12500.00" },
+        ],
+        items: {
+          create: [
+            {
+              lineNo: 0,
+              stockItemName: "Transfer product",
+              quantity: "5.000000",
+              unit: "Kg",
+              amount: "12500.00",
+              actualQty: "5 Kg",
+              billedQty: "5 Kg",
+              rate: "2500/Kg",
+            },
+          ],
+        },
+      },
+    });
+    const cancelledEvidence = {
+      ...(await asEvidence(cancelledSource.id)),
+      billNumber: "CG/RB/26-27/0217",
+      alterId: "200",
+    };
+    const branchEvidence = await asEvidence(branchSource.id);
+    const details = {
+      stage: "vouchers",
+      month: invoiceMonth,
+      companyName: "Synthetic Company",
+      fromDate: snapshot.fromDate,
+      throughDate: snapshot.throughDate,
+      voucher: {
+        guid: cancelledEvidence.guid,
+        date: cancelledEvidence.billDate,
+        voucherNumber: cancelledEvidence.billNumber,
+        masterId: cancelledEvidence.masterId,
+        alterId: cancelledEvidence.alterId,
+        narration: "Original saved narration <not HTML>",
+        cancelled: "Yes",
+        optional: "Yes",
+        ledgerEntries: [],
+        ledgerEntryCount: 0,
+      },
+    };
+    await prisma.tallyDaybookJob.update({
+      where: { id: historicalJob.id },
+      data: {
+        summary: {
+          excludedVouchers: [
+            { guid: cancelledEvidence.guid, details },
+            { guid: branchEvidence.guid, amount: "12500.00", direction: "debit" },
+          ],
+          _daybookProducts: makeEvidence([
+            firstBill,
+            secondBill,
+            cancelledEvidence,
+            branchEvidence,
+          ]),
+        } as Prisma.InputJsonValue,
+      },
+    });
+    const detailed = await comparison.compareDaybookSales(auth, historicalJob.id);
+    assert.equal(detailed.counts!.matchedBills, 3);
+    assert.equal(detailed.counts!.differentBills, 1);
+    assert.equal(detailed.counts!.onlySales, 0);
+    assert.equal(detailed.counts!.onlyDaybook, 0);
+    const mismatch = detailed.differences![0];
+    assert.equal(mismatch.guid, cancelledEvidence.guid);
+    assert.equal(mismatch.reason, "Changed: Bill number");
+    assert.equal(mismatch.fields![0].daybook, "CG/RB/26-27/0217");
+    assert.equal(mismatch.fields![0].sales, "CG/RB/26-27/0215");
+    assert.equal(mismatch.daybook!.rawCancelled, "Yes");
+    assert.equal(mismatch.daybook!.narration, details.voucher.narration);
+    assert.equal(mismatch.daybook!.alterId, "200");
+    assert.equal(mismatch.sales!.alterId, "100");
+    assert.equal(
+      mismatch.daybook!.productTotal,
+      null,
+      "Missing amounts remain unavailable, never invented zero",
+    );
+    assert.equal(mismatch.sales!.partyLedgerAmount, null);
+    assert.ok(
+      !("cancelledAt" in mismatch.daybook!),
+      "Capture time or Alter ID cannot invent a cancellation timestamp",
+    );
+    assert.equal(
+      mismatch.numberMatches!.count,
+      2,
+      "Same printed number is searched in both complete period captures",
+    );
+    for (const match of mismatch.numberMatches!.vouchers) {
+      assert.equal(match.bill.guid, branchSource.guid);
+      assert.equal(match.bill.party, "Example Branch");
+      assert.equal(match.bill.cancelled, false);
+      assert.equal(match.bill.optional, false);
+      assert.equal(match.bill.partyLedgerAmount, "-12500.00");
+      assert.equal(match.bill.productTotal, "12500.00");
+    }
+    assert.equal(
+      mismatch.numberMatches!.vouchers.find((match) => match.source === "Daybook")!.bill
+        .capturedAmount!.amount,
+      "12500.00",
+    );
+    assert.equal((await values()).liveRecovery.toFixed(2), beforeLookup.liveRecovery.toFixed(2));
+    await prisma.tallySalesVoucher.deleteMany({
+      where: { id: { in: [cancelledSource.id, branchSource.id] } },
+    });
+    await saveEvidence();
+    console.log(
+      "Comparison diagnostics: exact bill-number difference, real saved flags, separate same-number branch voucher, party/product amounts, source IDs/raw narration and no invented cancellation time: PASS",
+    );
+  }
+  const emptyBill = {
+    ...secondBill,
+    guid: prefix + "-0000abd0",
+    partyName: firstBill.partyName,
+    billNumber: "INV-102",
+    references: ["INV-102"],
+  };
+  capturedBills.push(emptyBill);
+  await saveEvidence();
+  assert.equal((await billLookup.getDaybookBillProducts(auth, missingInput)).bill!.items.length, 0);
+  await prisma.tallySalesSnapshot.update({
+    where: { id: snapshot.id },
+    data: { throughDate: invoiceMonth + "-27" },
+  });
+  assert.equal(
+    (await comparison.compareDaybookSales(auth, historicalJob.id)).status,
+    "period_mismatch",
+  );
+  await prisma.tallySalesSnapshot.update({
+    where: { id: snapshot.id },
+    data: { throughDate: snapshot.throughDate },
+  });
+  const publicStatus = await svc.daybookStatus(auth, month);
+  assert.ok(
+    !("_daybookProducts" in (publicStatus.published!.summary as Record<string, unknown>)),
+    "full product dataset is not in status polling responses",
+  );
+  const advanceJob = await prisma.tallyDaybookJob.create({
+    data: {
+      connectionId: id,
+      monthKey: month,
+      fromDate: month + "-01",
+      throughDate: last,
+      status: "SUCCEEDED",
+      createdAt: new Date("2026-04-01T00:00:00Z"),
+      completedAt: new Date("2026-04-01T00:00:00Z"),
+      summary: {
+        dealerRows: [
+          {
+            creditVouchers: [
+              {
+                guid: prefix + "-00000097",
+                voucherType: "Receipt",
+                billAllocations: {
+                  scope: "selected_credit",
+                  entryCount: 1,
+                  entries: [
+                    {
+                      ledgerLineNumber: 1,
+                      allocationNumber: 1,
+                      ledgerName: "Verified Dealer",
+                      billReference: "INV-101",
+                      referenceType: "Advance",
+                      amount: "3.00",
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  assert.equal(
+    (
+      await billLookup.getDaybookBillProducts(auth, {
+        ...lookupInput,
+        jobId: advanceJob.id,
+        voucherGuid: prefix + "-00000097",
+      })
+    ).status,
+    "unlinked",
+  );
+  await prisma.tallyDaybookJob.update({ where: { id: advanceJob.id }, data: { status: "FAILED" } });
+  await assert.rejects(comparison.compareDaybookSales(auth, advanceJob.id), /unavailable/);
+  const otherConnection = await prisma.tallyConnection.create({
+    data: {
+      companyName: "Other Company",
+      anchorName: "Other",
+      anchorGuid: prefix + "-0000ffff",
+      credentialHash: hashSales("other-test"),
+      authorizedById: auth.userId,
+      enabled: false,
+    },
+  });
+  await prisma.tallyDaybookJob.create({
+    data: {
+      connectionId: otherConnection.id,
+      monthKey: invoiceMonth,
+      fromDate: snapshot.fromDate,
+      throughDate: snapshot.throughDate,
+      status: "SUCCEEDED",
+      completedAt: new Date(),
+      summary: {
+        _daybookProducts: makeEvidence([{ ...firstBill, guid: prefix + "-0000ffff" }]),
+      } as Prisma.InputJsonValue,
+    },
+  });
+  assert.equal(
+    (await billLookup.getDaybookBillProducts(auth, lookupInput)).status,
+    "matched",
+    "other company product evidence cannot contaminate matches",
+  );
+  await prisma.tallyConnection.update({ where: { id }, data: { enabled: false } });
+  await assert.rejects(billLookup.getDaybookBillProducts(auth, lookupInput), /unavailable/);
+  await prisma.tallyConnection.update({ where: { id }, data: { enabled: true } });
+  const afterLookup = await values();
+  assert.equal(afterLookup.liveRecovery.toFixed(2), beforeLookup.liveRecovery.toFixed(2));
+  assert.equal(afterLookup.srCr.toFixed(2), beforeLookup.srCr.toFixed(2));
+  assert.equal(afterLookup.outstanding.toFixed(2), beforeLookup.outstanding.toFixed(2));
+  assert.equal(
+    (
+      await prisma.tallySalesItem.findUniqueOrThrow({
+        where: { voucherId_lineNo: { voucherId: originalBill.id, lineNo: 0 } },
+      })
+    ).amount.toFixed(2),
+    "100.25",
+  );
+  await prisma.tallySalesSnapshot.delete({ where: { id: snapshot.id } });
+  await prisma.tallyConnection.delete({ where: { id: otherConnection.id } });
+  await prisma.tallyDaybookJob.deleteMany({
+    where: { id: { in: [historicalJob.id, advanceJob.id] } },
+  });
+  await prisma.tallyDaybookJob.update({
+    where: { id: sourceJobId },
+    data: { summary: sourceSummary as Prisma.InputJsonValue },
+  });
+  await prisma.dealerAlias.delete({ where: { id: lookupAlias.id } });
+  console.log(
+    "Daybook-only products and read-only Sales comparison: independent source, New Ref matching, historical captures, full/duplicate/empty lines, complete period checks, differences, role/company boundaries and financial preservation: PASS",
+  );
   const partial = await refresh([], month + "-15");
   assert.ok(partial.reply.rejected);
   assert.ok((await partial.retry()).rejected);
@@ -1067,6 +1929,8 @@ print(json.dumps(messages,separators=(',',':')))
   const empty = await refresh([]);
   assert.ok(empty.reply.ok);
   assert.equal((await values()).srCr.toFixed(2), "0.00");
+  await testIgnoredComparison();
+  await testDealerAudit();
   await testRecoveryDiagnostic();
   // Range is a read-only union of independently authorized monthly publications.
   {

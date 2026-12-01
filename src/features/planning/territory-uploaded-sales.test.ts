@@ -26,7 +26,7 @@ const actual = (dealerId: string, productId: string, quantity: number, amount: n
   product: product(productId),
 });
 const officerQueries: Record<string, unknown>[] = [];
-function fakePrisma(uploads: unknown[]) {
+function fakePrisma(uploads: unknown[], tally: { snapshots: unknown[] } = { snapshots: [] }) {
   return {
     userGroup: { findUnique: async () => ({ name: "CG" }) },
     season: { findUnique: async () => ({ name: "Kharif", year: 2026, seasonalMode: "TOTAL_QUANTITY", monthlyMode: "TOTAL_QUANTITY",
@@ -41,13 +41,20 @@ function fakePrisma(uploads: unknown[]) {
     monthlyPlan: { findMany: async () => [{ seasonPlanId: "plan-1", seasonMonthId: "jul", status: "APPROVED" }] },
     planDealer: { findMany: async () => structuredClone(planDealers) },
     salesUploadMonth: { findMany: async () => structuredClone(uploads) },
+    // Tally Sales: the first read returns the month snapshots with actuals, the version check only id/jobId.
+    tallySalesSnapshot: { findMany: async (args: { select?: { actuals?: unknown } }) =>
+      structuredClone(args.select?.actuals ? tally.snapshots : (tally.snapshots as { id: string; jobId: string }[]).map(({ id, jobId }) => ({ id, jobId }))) },
+    tallySalesVoucher: { groupBy: async () => [], findMany: async () => [] },
+    dealer: { findMany: async () => [{ id: A, name: "Planned Dealer" }, { id: B, name: "Dealer Without Plan" }] },
+    dealerAlias: { findMany: async () => [] },
   };
 }
 const july = { monthKey: "2026-07", complete: true, coveredDealerIds: [], actuals: [actual(A, X, 10, 100), actual(A, Y, 2, 30), actual(B, X, 4, 40)] };
 
-function service(uploads: unknown[]) {
+function service(uploads: unknown[], tally?: { snapshots: unknown[] }) {
   return testLoader({
-    "@/lib/prisma": { prisma: fakePrisma(uploads) },
+    "@/lib/prisma": { prisma: fakePrisma(uploads, tally) },
+    "@/features/tally/rollout": { salesSyncEnabled: () => !!tally },
     "@/lib/http": { ApiError: TestApiError },
     "@/lib/scope": { getCurrentOwnerByDealer: async (ids: string[]) => new Map(ids.map((id) => [id, O1])) },
     "@/features/users/catalogue.server": { clearanceMapForGroup: async () => new Map() },
@@ -98,6 +105,18 @@ async function main() {
     .getGroupProductPlan(admin, "cg", "kharif", filter(true));
   assert.equal(row(partial, X).actual.qty, 5 + 4 + 7, "uncovered A uses MonthlyEntry; covered B uses the upload");
   console.log("  ok  months or dealers not in the store fall back to plan-line actuals");
+
+  // Tally Sales on: a dealer covered by a verified Tally month uses Tally (exact quantity); a dealer the Tally
+  // month does not cover falls back to the uploaded month; months without either use plan-line actuals.
+  const tallyJuly = { id: "snap-7", monthKey: "2026-07", actualDealerIds: [A], summary: { held: [] }, jobId: "job-7",
+    observedAt: new Date("2026-08-01T00:00:00Z"), actuals: [actual(A, X, 11.5, 115)] };
+  const layered = await service([july], { snapshots: [tallyJuly] }).getGroupProductPlan(admin, "cg", "kharif", filter(true));
+  assert.equal(row(layered, X).actual.qty, 11.5 + 4 + 7, "A from Tally (11.5, not the uploaded 10), B from the upload, August from plan lines");
+  assert.equal(row(layered, X).actual.amount, 115 + 40 + 70);
+  assert.equal(row(layered, Y).actual.qty, 0, "the uploaded Y line of A is replaced by A's Tally month");
+  assert.ok(Array.isArray(layered.dealerCredits), "credit notes are read only with Tally Sales");
+  assert.equal(legacy.dealerCredits, undefined);
+  console.log("  ok  Tally Sales month first, then the uploaded month, then plan-line actuals");
 
   // Sales Upload writes the month store: a full upload replaces the month, one officer only their dealers.
   const calls: { op: string; args: Record<string, unknown> }[] = [];
@@ -154,7 +173,7 @@ async function main() {
   await assert.rejects(getGroupProductPlan({ userId: "x", role: "VIEWER", groupId: "cg" } as never, "cg", "kharif", filter(true)), /Only an admin/);
   console.log("  ok  Sales Officers see only their own figures; managers and officers only their own state");
 
-  console.log("\nTerritory Plan uploaded sales: 6 checks passed");
+  console.log("\nTerritory Plan uploaded sales: 7 checks passed");
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });

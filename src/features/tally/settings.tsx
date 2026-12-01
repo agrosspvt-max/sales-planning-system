@@ -3,6 +3,8 @@ import { RecoveryDiagnosticButton } from "./recovery-diagnostic-dialog";
 import { TallyDaybookSync } from "./daybook-sync";
 import { TallyDaybookReview } from "./daybook-review";
 import { TallyDataFlow } from "./data-flow";
+import { TallySalesRefresh } from "./sales-refresh";
+import { TallyMissingRecords } from "./missing-records";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
@@ -19,7 +21,7 @@ const reasons: Record<string, string> = {
   NEGATIVE_RECOVERY_BUCKET: "Bill credits need reconciliation before recovery buckets can update",
 };
 const reasonText = (code: string) => reasons[code] ?? "Needs review";
-export function TallySettings({ daybookMonth }: { daybookMonth?: string }) {
+export function TallySettings({ daybookMonth, sales = false }: { daybookMonth?: string; sales?: boolean }) {
   const [access, setAccess] = useState<{ agentId: string; token: string } | null>(null);
   const q = useQuery<{
     configured: boolean;
@@ -87,13 +89,15 @@ export function TallySettings({ daybookMonth }: { daybookMonth?: string }) {
   return (
     <div className="w-full max-w-7xl space-y-4">
       <h1 className="text-xl font-semibold">Tally connection</h1>
-      <TallyDataFlow daybook={!!daybookMonth} />
+      <TallyDataFlow daybook={!!daybookMonth} sales={sales} />
+      {sales && <TallySalesRefresh chooseMonth />}
       {daybookMonth && (
         <>
-          <TallyDaybookSync currentMonth={daybookMonth} />
+          <TallyDaybookSync currentMonth={daybookMonth} salesComparison={sales} />
           <TallyDaybookReview />
         </>
       )}
+      {sales && <TallyMissingRecords />}
       <p>
         The office connector sends verified bill balances to current-month Recovery plans. Other
         plans and entered planning figures are preserved.

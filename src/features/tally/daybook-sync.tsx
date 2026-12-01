@@ -1,4 +1,5 @@
 "use client";
+import { DaybookSalesComparisonDialog } from "./daybook-sales-comparison-dialog";
 
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -47,7 +48,7 @@ const errors: Record<string, string> = {
   DAYBOOK_ISDEEMEDPOSITIVE_INVALID: "Tally did not return the ledger entry direction.",
 };
 
-function MonthStatus({ entry, onView }: { entry: DaybookMonthStatus; onView?: () => void }) {
+function MonthStatus({ entry, onView, salesComparison = false }: { entry: DaybookMonthStatus; onView?: () => void; salesComparison?: boolean }) {
   const { job, published } = entry;
   const summary = published?.summary;
   return (
@@ -74,6 +75,7 @@ function MonthStatus({ entry, onView }: { entry: DaybookMonthStatus; onView?: ()
             {summary.matchedDealers} dealers verified · {summary.changedRows} Recovery rows changed
           </p>
           <div className="flex flex-wrap items-center gap-2">
+            {salesComparison && <DaybookSalesComparisonDialog jobId={published!.id} />}
             {onView && (
               <Button variant="outline" size="sm" onClick={onView}>
                 View month
@@ -135,7 +137,7 @@ function MonthStatus({ entry, onView }: { entry: DaybookMonthStatus; onView?: ()
   );
 }
 
-export function TallyDaybookSync({ currentMonth }: { currentMonth: string }) {
+export function TallyDaybookSync({ currentMonth, salesComparison = false }: { currentMonth: string; salesComparison?: boolean }) {
   const lastMonth = currentMonth < "2027-03" ? currentMonth : "2027-03";
   const [fromMonth, setFromMonth] = useState(lastMonth);
   const [toMonth, setToMonth] = useState(lastMonth);
@@ -226,7 +228,7 @@ export function TallyDaybookSync({ currentMonth }: { currentMonth: string }) {
           capture them; period totals remain unavailable until the missing data is present.
         </p>
       )}
-      {single && entries[0] && <MonthStatus entry={entries[0]} />}
+      {single && entries[0] && <MonthStatus entry={entries[0]} salesComparison={salesComparison} />}
       {!single && !!entries.length && (
         <details className="rounded border p-3 text-sm">
           <summary className="cursor-pointer font-medium">
@@ -236,6 +238,7 @@ export function TallyDaybookSync({ currentMonth }: { currentMonth: string }) {
             {entries.map((entry) => (
               <div key={entry.month} className="rounded border p-3">
                 <MonthStatus
+                  salesComparison={salesComparison}
                   entry={entry}
                   onView={() => {
                     setFromMonth(entry.month);
@@ -266,7 +269,7 @@ export function TallyDaybookSync({ currentMonth }: { currentMonth: string }) {
             <summary className="w-fit cursor-pointer">ⓘ Data sources</summary>
             <p className="mt-2">
               Bill products come from the original Daybook month for each voucher. Territory Plan
-              sales still come from the Sales Register upload.
+              sales come from Tally Sales when it is on, otherwise from the Sales Register upload.
             </p>
           </details>
           <DaybookResultTables

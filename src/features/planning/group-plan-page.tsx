@@ -386,7 +386,9 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
       ) : visibleProducts.length === 0 && !hasCreditOnlyData ? (
         <div className="rounded-lg border bg-background p-10 text-center text-sm text-muted-foreground">No sales or plan data for this selection.</div>
       ) : (
-        <div className="w-max min-w-full rounded-lg border bg-background">
+        // The table scrolls inside its own box (both directions) so the page header, filters and tabs
+        // stay put; the column headings, Product column and totals stay pinned inside it.
+        <div className="max-h-[calc(100dvh-14rem)] min-h-64 overflow-auto rounded-lg border bg-background">
           <Table stickyFirstColumn stickyHeader stickyFooter externalScroll>
             <TableHeader>
               {/* Grouping row: SEASON BASELINE never changes with the period; THIS PERIOD + FINANCIALS do. */}

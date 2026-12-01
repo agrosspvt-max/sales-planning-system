@@ -1,6 +1,7 @@
 import { inOpenPlanningPeriod } from "@/lib/open-planning-period";
 import { indiaDay } from "@/features/tally/billwise";
 import { syncProgress } from "@/features/tally/service.server";
+import { assertManualDaybookMonthAvailable } from "@/features/tally/daybook.server";
 import "server-only";
 import { recoveryDealerCompleted } from "@/lib/recovery-plan-cache";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
@@ -2093,6 +2094,9 @@ export async function commitDaybook(ctx: AuthContext, buffer: Buffer, filename: 
   const parsed = parseDaybook(buffer);
   if (parsed.rows.length === 0) throw new ApiError(422, "No voucher rows were found in the Day Book");
   const res = await resolveDaybook(parsed, input.seasonMonthId);
+  // A month whose Recovery figures come from the Tally Daybook sync is not overwritten by an Excel upload
+  // (checked before Last Payment preparation, and again inside the write transaction below).
+  await assertManualDaybookMonthAvailable(prisma as unknown as Tx, input.seasonMonthId);
 
   const matched = [...res.matched.entries()].map(([dealerId, m]) => ({ dealerId, ...m }));
   // BEFORE any Recovery change: make the payments the report shows today permanent (the monthly commit resets the per-plan snapshots). If this cannot be done nothing has changed yet.
@@ -2109,6 +2113,7 @@ export async function commitDaybook(ctx: AuthContext, buffer: Buffer, filename: 
   let jobId = "";
   await prisma.$transaction(
     async (tx: Tx) => {
+      await assertManualDaybookMonthAvailable(tx, input.seasonMonthId);
       // The retained-receipt job uses a plain month ID, not a foreign key. Serialize
       // its creation with month removal/transfer, including an upload analyzed earlier.
       // A no-op row write is a version barrier for the transfer's SERIALIZABLE snapshot;

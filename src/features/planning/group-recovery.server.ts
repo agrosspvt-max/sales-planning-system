@@ -4,6 +4,7 @@ import "server-only";
 import { SEASON_MONTH_ORDER, calendarRows } from "@/lib/season-calendar";
 import { Role } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { daybookSyncEnabled } from "@/features/tally/rollout";
 import { territoryScope } from "./territory-access";
 import { ApiError, type AuthContext } from "@/lib/http";
 import { BUSINESS_WEEK_COUNT, businessWeekOfMonth } from "@/features/recovery/service.server";
@@ -73,10 +74,9 @@ type PlanDealerRow = {
 export async function getGroupRecovery(ctx: AuthContext, groupId: string, seasonId: string, seasonMonthId: string, bucketsIn: StatusBucket[], officerId?: string, unplanned = false): Promise<GroupRecovery> {
   // Admin: any state. Regional Manager: own state. Sales Officer: own state, own figures only.
   officerId = territoryScope(ctx, groupId).officerId ?? officerId;
-  // Recovery for dealers without a recovery plan needs receipts the Daybook upload does not keep yet,
-  // so Territory Recovery shows planned recovery only (the request flag is accepted and ignored).
-  void unplanned;
-  const includeUnplanned = false;
+  // Recovery for dealers without a Recovery plan comes from the Tally Daybook sync (receipts and SR/CR per
+  // dealer and month). Without it, Territory Recovery shows planned recovery only.
+  const includeUnplanned = unplanned && daybookSyncEnabled();
   const buckets = bucketsIn.length || includeUnplanned ? bucketsIn : (["approved"] as StatusBucket[]);
   const selected = new Set(buckets);
 
@@ -215,6 +215,38 @@ export async function getGroupRecovery(ctx: AuthContext, groupId: string, season
   }).sort((a, b) => a.officerName.localeCompare(b.officerName));
 
   const unplannedOfficers = new Set(included.filter((p) => p.status !== "APPROVED").map((p) => p.officerId));
+  if (includeUnplanned && month?.calendarYear && month.calendarMonth) {
+    const monthKey = `${month.calendarYear}-${String(month.calendarMonth).padStart(2, "0")}`;
+    const actuals = await prisma.tallyDaybookDealerMonth.findMany({
+      where: { monthKey, dealer: { isActive: true, deletedAt: null, status: { not: "DEFAULTER" } } },
+      select: { dealerId: true, dealer: { select: { name: true } }, liveRecovery: true, srCr: true },
+    });
+    const owners = await getCurrentOwnerByDealer(actuals.map((row) => row.dealerId));
+    const includedDealers = new Set(rows.flatMap((row) => row.dealers.map((dealer) => dealer.dealerId)));
+    // A dealer in an approved current-owner plan stays in the Approved bucket.
+    const approvedPlans = plans.filter((p) => p.status === "APPROVED");
+    for (const actual of actuals) {
+      const owner = owners.get(actual.dealerId);
+      if (!owner || !officerName.has(owner) || includedDealers.has(actual.dealerId)) continue;
+      if (approvedPlans.some((p) => p.officerId === owner && p.dealers.some((d) => d.dealerId === actual.dealerId))) continue;
+      let row = rows.find((candidate) => candidate.officerId === owner);
+      if (!row) {
+        row = { officerId: owner, officerName: officerName.get(owner)!, bucket: "unplanned",
+          status: "UNPLANNED", recoveryPlanId: "", dealers: [] };
+        rows.push(row);
+      }
+      const liveRecovery = num(actual.liveRecovery), srCr = num(actual.srCr);
+      row.dealers.push({
+        dealerId: actual.dealerId, dealerName: actual.dealer.name,
+        outstanding: 0, outstandingTillDate: 0, overdue: 0, due: 0, running: 0, runningTillDate: 0,
+        srCr, liveRecovery, actualRunningRecovery: liveRecovery + srCr,
+        monthRecoveryPlan: 0, monthRunningRecovery: 0, weeks: {}, dueByWeek: {},
+      });
+      includedDealers.add(actual.dealerId);
+      unplannedOfficers.add(owner);
+    }
+    rows.sort((a, b) => a.officerName.localeCompare(b.officerName));
+  }
 
   // DISPLAY-only: alias-preferred dealer names for the Territory Recovery dealer rows (identity stays the id).
   const recoveryDealerIds = new Set<string>();

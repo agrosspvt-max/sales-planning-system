@@ -54,6 +54,7 @@ function makeFakePrisma() {
 }
 
 const localRequire = createRequire(import.meta.url);
+let daybookOn = true;
 function loadService(prisma: object, ownerByDealer: Map<string, string>) {
   const filename = resolve("src/features/planning", "group-recovery.server.ts");
   const code = ts.transpileModule(readFileSync(filename, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
@@ -70,6 +71,7 @@ function loadService(prisma: object, ownerByDealer: Map<string, string>) {
     "@/features/recovery/recovery-calc": {},
     // Territory access (admin / own state / Sales Officer's own figures) is covered by territory-uploaded-sales.test.ts.
     "./territory-access": { territoryScope: () => ({}) },
+    "@/features/tally/rollout": { daybookSyncEnabled: () => daybookOn },
     "@/lib/dealer-display-name.server": { loadDealerAliasNameMap: async () => new Map() },
     // The authoritative current owner — the real function is tested separately; here we inject the known truth.
     "@/lib/scope": { getCurrentOwnerByDealer: async () => ownerByDealer },
@@ -109,13 +111,40 @@ async function main() {
   assert.ok(!(v2?.dealers ?? []).map((d) => d.dealerId).includes(D1), "after reverse, Shivveer no longer shows D1");
   console.log("  ok  reverse reassignment (→ Sunil) follows current owner");
 
-  // Recovery for dealers without a plan is not available from uploads: the Unplanned flag is ignored.
+  const unplannedDealer = "unplanned-dealer";
+  const fake = makeFakePrisma();
+  const plans = await fake.recoveryPlan.findMany();
+  plans[1].status = "DRAFT";
+  plans[1].dealers[0].liveRecovery = 25;
+  fake.recoveryPlan.findMany = async () => structuredClone(plans);
+  fake.season.findUnique = async () => ({ name: "Kharif", year: 2026,
+    months: [{ id: MONTH, name: "July", order: 1, calendarMonth: 7, calendarYear: 2026 }] });
+  const fakeWithCoverage = { ...fake, tallyDaybookDealerMonth: { findMany: async () => [
+    { dealerId: unplannedDealer, dealer: { name: "Dealer without Recovery plan" }, liveRecovery: 50, srCr: 12 },
+  ] } };
+  const unplannedSvc = loadService(fakeWithCoverage, new Map([[D1, SHIV], [D2, SHIV], [unplannedDealer, SHIV]]));
+  const withActuals = await unplannedSvc.getGroupRecovery(ADMIN, GROUP, SEASON, MONTH, ["approved"], undefined, true);
+  const unplannedRow = withActuals.rows.find((row) => row.officerId === SHIV)!;
+  assert.equal(unplannedRow.bucket, "unplanned");
+  assert.equal(unplannedRow.dealers.length, 3);
+  assert.equal(unplannedRow.dealers.reduce((sum, dealer) => sum + dealer.liveRecovery, 0), 75);
+  assert.equal(unplannedRow.dealers.find((dealer) => dealer.dealerId === unplannedDealer)?.srCr, 12);
+  const allFilters = await unplannedSvc.getGroupRecovery(ADMIN, GROUP, SEASON, MONTH, ["approved","draft","submitted"], undefined, true);
+  assert.equal(allFilters.rows.flatMap((row) => row.dealers).filter((dealer) => dealer.dealerId === D1).length, 1);
+  const onlyUnplanned = await unplannedSvc.getGroupRecovery(ADMIN, GROUP, SEASON, MONTH, [], undefined, true);
+  assert.equal(onlyUnplanned.filter.buckets.length, 0);
+  assert.equal(onlyUnplanned.rows.length, 1);
+  assert.equal(onlyUnplanned.officers.withUnplannedRecovery?.length, 1);
+  console.log("  ok  unapproved and missing-plan Daybook actuals appear once with Unplanned");
+  // Without the Tally Daybook sync there are no receipts for dealers without a plan: Unplanned is ignored.
+  daybookOn = false;
   const ignored = await loadService(makeFakePrisma(), new Map([[D1, SHIV], [D2, SHIV]]))
     .getGroupRecovery(ADMIN, GROUP, SEASON, MONTH, ["approved"], undefined, true);
   assert.equal(ignored.filter.includeUnplanned, false);
   assert.ok(ignored.rows.every((row) => row.bucket !== "unplanned"));
   assert.equal(ignored.officers.withUnplannedRecovery, undefined);
-  console.log("  ok  Unplanned recovery stays off (no Daybook receipts for dealers without a plan)");
+  daybookOn = true;
+  console.log("  ok  Unplanned recovery stays off while the Tally Daybook sync is off");
 
   console.log("\n3 group-recovery ownership and unplanned integration tests passed");
 }

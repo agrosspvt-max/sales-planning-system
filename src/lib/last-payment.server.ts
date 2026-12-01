@@ -3,6 +3,8 @@ import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
 import { latestReceiptAsOf, type ReceiptPoint } from "./last-payment";
 
+import { combineDaybookPaymentPoints, loadDaybookPaymentCoverage } from "./tally-daybook-payments.server";
+
 type ReadClient = Pick<Prisma.TransactionClient, "$queryRaw" | "lastPaymentReceipt">;
 /** Batched, informational sources only: stored per-plan pairs (tagged "snapshot") + every individual receipt of the
  * active imports. The selector sums the individual receipts on the winning date; the snapshot is the fallback only. */
@@ -41,18 +43,25 @@ export async function loadLastPaymentPoints(
 export async function latestReceiptAsOfByDealer(
   dealerIds: string[],
   throughDate: Date,
-  db: ReadClient = prisma,
+  db: ReadClient & Pick<Prisma.TransactionClient, "tallyDaybookDealerMonth"> = prisma,
 ) {
-  const points = await loadLastPaymentPoints(dealerIds, throughDate, db);
+  const through = throughDate.toISOString().slice(0, 10);
+  const [points, coverage] = await Promise.all([
+    loadLastPaymentPoints(dealerIds, throughDate, db),
+    loadDaybookPaymentCoverage(db, dealerIds, through),
+  ]);
+  for (const [id, months] of coverage) {
+    points.set(id, combineDaybookPaymentPoints(months, points.get(id) ?? []));
+  }
   const out = new Map<string, { date: string | null; amount: number | null }>();
   for (const [id, receipts] of points) {
-    const best = latestReceiptAsOf(receipts, throughDate.toISOString().slice(0, 10));
+    const best = latestReceiptAsOf(receipts, through);
     if (best) out.set(id, best);
   }
   return out;
 }
 
-type HistoryClient = ReadClient & Pick<Prisma.TransactionClient, "dealer">;
+type HistoryClient = ReadClient & Pick<Prisma.TransactionClient, "dealer" | "tallyDaybookDealerMonth">;
 
 /** Individual, accepted receipts survive import replacement in the permanent ledger. Limit per dealer,
  * never per plan, and never present a saved daily/monthly summary as an individual receipt. */
@@ -76,15 +85,26 @@ export async function loadIndividualReceiptHistory(dealerIds: string[], throughD
 }
 
 /** Keep the existing Last Payment column unchanged; the popup reads individual receipts from the
- * permanent ledger, independently of active/inactive upload batches and legacy plan snapshots. */
+ * permanent ledger, independently of active/inactive upload batches and legacy plan snapshots.
+ * Months verified by the Tally Daybook sync own their dates: their receipts (one total per day) replace
+ * Excel copies for those dates, for both the latest payment and the recent list. */
 export async function recoveryPaymentDetailsByDealer(dealerIds: string[], throughDate: Date, db: HistoryClient = prisma) {
-  const [points, history] = await Promise.all([
+  const cutoff = throughDate.toISOString().slice(0, 10);
+  const [points, history, coverage] = await Promise.all([
     loadLastPaymentPoints(dealerIds, throughDate, db),
     loadIndividualReceiptHistory(dealerIds, throughDate, db),
+    loadDaybookPaymentCoverage(db, dealerIds, cutoff),
   ]);
-  const cutoff = throughDate.toISOString().slice(0, 10);
-  return new Map(dealerIds.map(id => [id, {
-    latest: latestReceiptAsOf(points.get(id) ?? [], cutoff),
-    payments: history.get(id) ?? [],
-  }]));
+  return new Map(dealerIds.map(id => {
+    const months = coverage.get(id);
+    if (!months) return [id, { latest: latestReceiptAsOf(points.get(id) ?? [], cutoff), payments: history.get(id) ?? [] }];
+    const payments = combineDaybookPaymentPoints(months, history.get(id) ?? [])
+      .filter(point => point.amount > 0 && point.date <= cutoff)
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 5);
+    return [id, {
+      latest: latestReceiptAsOf(combineDaybookPaymentPoints(months, points.get(id) ?? []), cutoff),
+      payments,
+    }];
+  }));
 }

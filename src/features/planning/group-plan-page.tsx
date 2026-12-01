@@ -122,7 +122,7 @@ interface OfficerOpt { id: string; name: string }
  * a Sales Officer sees only their own figures (the server enforces the same scope). */
 export interface TerritoryAccess { canExport: boolean; officer?: OfficerOpt }
 
-export function GroupPlanPage({ groupId, groupName, showUnplanned = false, access = { canExport: true } }: { groupId: string; groupName: string; showUnplanned?: boolean; access?: TerritoryAccess }) {
+export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recoveryUnplanned = false, access = { canExport: true } }: { groupId: string; groupName: string; showUnplanned?: boolean; recoveryUnplanned?: boolean; access?: TerritoryAccess }) {
   const lockedOfficer = access.officer;
   const [tab, setTab] = useState<Tab>("territory");
   const [period, setPeriod] = useState<ReportPeriod | null>(null);
@@ -165,7 +165,7 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, acces
     <div className="flex flex-wrap gap-1 border-b">
       {([{ key: "territory", labelKey: "territory.tab.dealerSummary" }, { key: "product", labelKey: "territory.tab.productPlan" }, { key: "dealer-plan", labelKey: "territory.tab.dealerPlan" }, { key: "recovery", labelKey: "territory.tab.recovery" }] as { key: Tab; labelKey: LabelKey }[]).map(item => <button key={item.key} onClick={() => setTab(item.key)} className={cn("border-b-2 px-3 py-2 text-sm font-medium transition-colors",tab === item.key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>{t(item.labelKey)}</button>)}
     </div>
-    {tab === "recovery" ? <GroupRecovery stateIds={stateIds} periodQuery={periodQuery} toolbarTarget={toolbarTarget} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} showUnplanned={false}/>
+    {tab === "recovery" ? <GroupRecovery stateIds={stateIds} periodQuery={periodQuery} toolbarTarget={toolbarTarget} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} showUnplanned={recoveryUnplanned}/>
       : <GroupSalesPlan stateIds={stateIds} periodQuery={periodQuery} periodCaption={periodCaption} toolbarTarget={toolbarTarget} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} officerLabel={lockedOfficer?.name ?? officers?.find(officer => officer.id === officerId)?.name ?? "All Team Members"} showUnplanned={showUnplanned} dealerView={tab === "territory"} canExport={access.canExport}/>}
   </div>;
 }

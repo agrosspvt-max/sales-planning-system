@@ -137,10 +137,22 @@ export function TallySettings() {
                 </p>
               )}
               {!!q.data.job.summary.zeroedUnavailable?.length && (
-                <p>
-                  {q.data.job.summary.zeroedUnavailable.length} unavailable dealer entries set to
-                  zero under your Recovery rule.
-                </p>
+                <details className="rounded-md border p-3">
+                  <summary className="cursor-pointer">
+                    {q.data.job.summary.zeroedUnavailable.length} unavailable dealer entries set to
+                    zero under your Recovery rule. Show dealers
+                  </summary>
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    No Tally ledger was found under these names, so their Outstanding, Overdue, Due
+                    and Running were set to zero. If a dealer does owe money, correct its Dealer Alias
+                    to the exact Tally ledger name; the next refresh then reads its bills.
+                  </p>
+                  <ol className="mt-2 max-h-80 list-decimal space-y-0.5 overflow-auto pl-6 text-sm" aria-label="Dealers set to zero">
+                    {[...q.data.job.summary.zeroedUnavailable]
+                      .sort((a, b) => a.name.localeCompare(b.name))
+                      .map((row) => <li key={row.dealerId + row.name}>{row.name}</li>)}
+                  </ol>
+                </details>
               )}
             </div>
           )}

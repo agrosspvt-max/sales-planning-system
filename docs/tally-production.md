@@ -4,7 +4,7 @@
 |---|---|---|
 | 1 | Bill-wise Aging / outstanding for current-month Recovery plans | `TALLY_SYNC_ENABLED`, `TALLY_EXPECTED_DB_HOST` |
 | 2 | Daybook: Live Recovery and SR/CR on Recovery plans, Last Payment, unplanned Territory Recovery | stage 1 + `TALLY_DAYBOOK_SYNC_ENABLED` |
-| 3 (not yet) | Sales | — (Sales still comes from the Sales Register upload) |
+| 3 | Sales and bill details | stage 1 + `TALLY_SALES_SYNC_ENABLED` |
 
 All switches are Vercel **Production** environment variables (no custom branch). A change takes effect on the
 next production deploy.
@@ -55,14 +55,32 @@ Setup:
    `20261120000000_tally_daybook_batches`: three new Tally tables, no change to existing data.
 2. Deploy the code, then add `TALLY_DAYBOOK_SYNC_ENABLED=true` (Production) and redeploy when you are ready
    for Tally to take over the current month's Live Recovery and SR/CR.
-3. On the office PC run the connector version that includes Daybook (1.6.x, `Run-All-Sync.cmd`). Its Sales part
-   and the daily dealer reconciliation are not on production yet and will report `CLOUD_ENDPOINT_REJECTED`;
-   Aging and Daybook work.
+3. On the office PC use connector 1.6.11 or later with `Run-All-Sync.cmd`. It checks for optional endpoints
+   separately so Aging and Daybook can continue while Sales is unavailable.
 4. Check **Tally Connection → Daybook** for the current month and a current-month Recovery plan's Live Recovery.
 
 To switch Daybook off again, remove `TALLY_DAYBOOK_SYNC_ENABLED` and redeploy: the Excel Daybook upload is
 accepted again and Last Payment returns to the Excel/historical receipts. Figures Tally already wrote to
 Recovery plans stay until the next upload or refresh.
+
+## Stage 3 — Sales
+
+1. Before deploying Stage 3 code, verify the production migration target and apply
+   `20261117000000_tally_dealer_audit`, `20261118000000_tally_dealer_manual_refresh` and
+   `20261202000000_tally_sales_sync` with `npx prisma migrate deploy --schema prisma/schema.prisma`
+   from the reviewed release. These migrations leave the monthly plan quantity column as a whole number.
+2. Deploy with the Sales switch off. When ready for the cutover, set
+   `TALLY_SALES_SYNC_ENABLED=true` in Vercel Production and redeploy. Connector 1.6.11 picks up the
+   Sales endpoint on its next check. It automatically refreshes the current month. Use
+   **Planning → Tally Connection → Sales** to request earlier months.
+3. Compare the first published month's figures against the Sales Register before queuing historical
+   months. Territory Plan uses verified Tally coverage for each dealer and month, then the saved Excel
+   upload, then older plan actuals. Bill details are available where Tally supplied them.
+
+Excel uploads stay available until a month has a published Tally snapshot with verified dealer coverage.
+After that, refresh that month through Tally Connection. To permit Excel updates again, remove only
+`TALLY_SALES_SYNC_ENABLED` and redeploy. Existing values already written to monthly actuals remain until
+the next upload or sync.
 
 ## Limits (same as the test site)
 

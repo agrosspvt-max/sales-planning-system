@@ -1,4 +1,5 @@
 import "server-only";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { decorate, matchByName, similarity, tightKey, looseKey, type Keyed } from "@/lib/match-key";
 import { terminalSurvivor } from "@/lib/product-merge";
@@ -34,10 +35,10 @@ export interface ProductResolver {
   mergedIntoById: Map<string, string | null>;
 }
 
-export async function loadProductResolver(): Promise<ProductResolver> {
+export async function loadProductResolver(db: Pick<Prisma.TransactionClient, "product"> = prisma): Promise<ProductResolver> {
   // Load active/normal products PLUS merged sources (isActive false but mergedIntoId set): the merged source
   // names must still resolve to their survivor even though the source is hidden operationally.
-  const allRows = (await prisma.product.findMany({
+  const allRows = (await db.product.findMany({
     where: { OR: [{ isActive: true }, { mergedIntoId: { not: null } }] },
     select: { id: true, name: true, canonicalName: true, isActive: true, mergedIntoId: true },
   })) as { id: string; name: string; canonicalName: string | null; isActive: boolean; mergedIntoId: string | null }[];

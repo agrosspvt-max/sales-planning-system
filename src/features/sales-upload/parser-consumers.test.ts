@@ -32,6 +32,10 @@ async function main() {
 /* ---------------------------------------------- Sales Upload: preview + commit ---------------------------------------------- */
 {
   const created: Row[] = [], runs: Row[] = [], stored: Row[] = [], monthUpdates: Row[] = [];
+  const lockedMonths: string[] = [];
+  let salesEnabled = false;
+  let coveredMonth: string | null = null;
+  let connectionEnabled = true;
   const prisma = {
     seasonMonth: { findUnique: async () => ({ id: "m1", name: "October", calendarMonth: 10, calendarYear: 2026, season: { id: "s1", name: "Rabi", year: 2026 } }) },
     planDealer: {
@@ -50,12 +54,18 @@ async function main() {
       update: async ({ data }: { data: Row }) => { monthUpdates.push(data); return {}; },
     },
     salesUploadActual: { deleteMany: async () => ({ count: 0 }), createMany: async ({ data }: { data: Row[] }) => { stored.push(...data); return { count: data.length }; } },
-    $transaction: async (ops: Promise<unknown>[]) => Promise.all(ops),
+    tallySalesSnapshot: { findFirst: async ({ where }: { where: { monthKey: string; connection: { enabled: boolean }; actualDealerIds: { isEmpty: boolean } } }) =>
+      where.monthKey === coveredMonth && where.connection.enabled === connectionEnabled && where.actualDealerIds.isEmpty === false
+        ? { id: "published" } : null },
+    $executeRaw: async (_sql: TemplateStringsArray, key: string) => { lockedMonths.push(key); return 0; },
+    $transaction: async (ops: Promise<unknown>[] | ((tx: unknown) => unknown)): Promise<unknown> =>
+      typeof ops === "function" ? ops(prisma) : Promise.all(ops),
   };
   const load = testLoader({
     "@/lib/prisma": { prisma }, "@/lib/http": { ApiError: TestApiError }, "@/lib/audit": { writeAudit: async () => undefined },
     "@/lib/db-retry": { withDbRetry: <T,>(fn: () => Promise<T>) => fn() },
     "@/lib/dealer-resolver": { loadDealerResolver: async () => dealerResolver }, "@/lib/product-resolver": { loadProductResolver: async () => productResolver },
+    "@/features/tally/rollout": { salesSyncEnabled: () => salesEnabled },
   });
   const service = load("src/features/sales-upload/service.server.ts") as typeof import("./service.server");
 
@@ -76,6 +86,24 @@ async function main() {
     "d-ganesh|p-bc": [0, -1655.93, "month-2026-10"], "d-ganesh|p-mo": [20, 30219.05, "month-2026-10"], "d-other|p-mo": [10, 5000, "month-2026-10"],
   }, "the October 2026 month store holds the same signed figures");
   assert.deepEqual(JSON.parse(JSON.stringify(monthUpdates)), [{ complete: true, coveredDealerIds: [] }], "an all-officer upload covers the whole month");
+
+  salesEnabled = true;
+  coveredMonth = "2026-09";
+  await service.commitSalesUpload(ADMIN, BUFFER, "fallback.xlsx", { seasonMonthId: "m1" });
+  assert.deepEqual(lockedMonths, ["tally-sales:2026-10"]);
+  assert.equal(runs.length, 2, "another month's published snapshot does not block this Excel upload");
+
+  coveredMonth = "2026-10";
+  const beforeBlocked = { writes: created.length, runs: runs.length, covered: monthUpdates.length };
+  await assert.rejects(
+    service.commitSalesUpload(ADMIN, BUFFER, "blocked.xlsx", { seasonMonthId: "m1" }),
+    (error: unknown) => error instanceof TestApiError && error.status === 409,
+  );
+  assert.deepEqual({ writes: created.length, runs: runs.length, covered: monthUpdates.length }, beforeBlocked);
+
+  connectionEnabled = false;
+  await service.commitSalesUpload(ADMIN, BUFFER, "fallback.xlsx", { seasonMonthId: "m1" });
+  assert.equal(runs.length, 3, "revoked connector allows Excel fallback for a previously published month");
 }
 
 /* ---------------------------------------------- Scheme Upload: same parser, isolated persistence ---------------------------------------------- */

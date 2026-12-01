@@ -165,6 +165,16 @@ export async function disable(ctx: AuthContext) {
         where: { connectionId: row.id, status: "RUNNING" },
         data: { status: "FAILED", error: "CONNECTION_DISABLED" },
       });
+      const cancelledSales = await tx.tallySalesJob.updateManyAndReturn({
+        where: { connectionId: row.id, status: "RUNNING" },
+        data: { status: "FAILED", error: "CONNECTION_DISABLED", completedAt: new Date() },
+        select: { id: true },
+      });
+      if (cancelledSales.length) {
+        await tx.tallySalesChunk.deleteMany({
+          where: { jobId: { in: cancelledSales.map(({ id }) => id) } },
+        });
+      }
       await writeAudit(
         {
           userId: ctx.userId,

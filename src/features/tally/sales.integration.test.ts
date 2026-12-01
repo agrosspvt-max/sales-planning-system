@@ -12,7 +12,9 @@ import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import ts from "typescript";
 import * as db from "@prisma/client";
+import * as XLSX from "xlsx";
 import { z } from "zod";
+import { testLoader, TestApiError } from "@/features/dealer-tags/test-loader";
 import * as billwise from "./billwise";
 import * as changes from "./changes";
 import * as sales from "./sales";
@@ -101,6 +103,7 @@ function load<T>(file: string): T {
 modules["./sales-party-names"] = load("src/features/tally/sales-party-names.ts");
 modules["@/features/tally/sales-party-names"] = modules["./sales-party-names"];
 modules["./sales-range"] = load("src/features/tally/sales-range.ts");
+modules["./sales-month-lock.server"] = load("src/features/tally/sales-month-lock.server.ts");
 modules["@/lib/import/workbook"] = {};
 modules["@/lib/match-key"] = load("src/lib/match-key.ts");
 modules["@/lib/product-merge"] = load("src/lib/product-merge.ts");
@@ -480,6 +483,25 @@ async function main() {
   );
   connectionId = access.agentId;
   credential = access.token;
+  const upload = testLoader({
+    "@/lib/prisma": { prisma },
+    "@/lib/http": { ApiError: TestApiError },
+    "@/lib/audit": { writeAudit: async () => {} },
+  })<typeof import("@/features/sales-upload/service.server")>("src/features/sales-upload/service.server.ts");
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ["Group Name", "Particulars", "1-Oct-26", "9-Oct-26"],
+    ["", "", "Total", "Sales"],
+    ["", "", "Qty", "Value"],
+    ["CG", "Dealer A", 9, 900],
+    ["", "Product 10X1L", 9, 900],
+  ]), "Sales Register");
+  const excel = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer;
+  const imported = await upload.commitSalesUpload(actor, excel, "before-first-sync.xlsx", { seasonMonthId: "sales-month" });
+  assert.equal(imported.rowsImported, 1);
+  assert.equal((await actual()).saleQty, 9);
+  assert.equal((await actual()).saleValue?.toString(), "900");
+  assert.equal((await actual()).planQty, 77);
   await assert.rejects(
     () => call({ action: "claim", requestId: randomUUID() }, "x".repeat(43)),
     (e: any) => e.status === 401,
@@ -975,6 +997,13 @@ async function main() {
     actuals.find((a) => a.dealerId === "territory-missing-seasonal")?.quantity.toString(),
     "-0.75",
   );
+  await assert.rejects(
+    () => upload.commitSalesUpload(actor, excel, "after-sync.xlsx", { seasonMonthId: "sales-old" }),
+    (e: unknown) => e instanceof TestApiError && e.status === 409,
+  );
+  assert.equal((await actual("line-a", "sales-old")).saleValue?.toString(), "1040");
+  assert.equal(await prisma.salesUploadRun.count(), 1);
+  console.log("Excel cutover: fallback before Tally publication, then protects covered months: PASS");
 
   modules["./dealer-credit-adjustments"] = load("src/features/planning/dealer-credit-adjustments.ts");
   modules["./territory-sales"] = load("src/features/planning/territory-sales.ts");
@@ -1828,15 +1857,34 @@ async function main() {
 
   await svc.requestSalesRefresh(actor, month);
   const revokeJob = await claim();
+  const revokeScope = { jobId: revokeJob.id, leaseToken: revokeJob.leaseToken };
+  const pendingUpload = JSON.stringify(result(revokeJob));
+  const pendingHash = sales.hashSales(pendingUpload);
+  await call({ action: "begin", ...revokeScope, manifest: { chunks: 1, bytes: pendingUpload.length, sha256: pendingHash } });
+  await call({ action: "chunk", ...revokeScope, sequence: 0, hash: pendingHash, data: pendingUpload });
+  const lastPublished = await prisma.tallySalesSnapshot.findUniqueOrThrow({
+    where: { connectionId_monthKey: { connectionId, monthKey: month } },
+    select: { jobId: true },
+  });
   await (modules["./service.server"] as typeof import("./service.server")).disable(actor);
   await assert.rejects(
     () => call({ action: "heartbeat" }),
     (e: any) => e.status === 401,
   );
-  assert.equal(
-    (await prisma.tallySalesJob.findUniqueOrThrow({ where: { id: revokeJob.id } })).error,
-    "CONNECTION_DISABLED",
-  );
+  const revoked = await prisma.tallySalesJob.findUniqueOrThrow({ where: { id: revokeJob.id } });
+  assert.equal(revoked.error, "CONNECTION_DISABLED");
+  assert.equal(revoked.status, "FAILED");
+  assert.ok(revoked.completedAt);
+  assert.equal(await prisma.tallySalesChunk.count({ where: { jobId: revokeJob.id } }), 0);
+  assert.equal((await prisma.tallySalesSnapshot.findUniqueOrThrow({
+    where: { connectionId_monthKey: { connectionId, monthKey: month } },
+  })).jobId, lastPublished.jobId);
+  const replacement = await (modules["./service.server"] as typeof import("./service.server")).setup(actor);
+  credential = replacement.token;
+  await svc.requestSalesRefresh(actor, month);
+  const nextJob = await claim();
+  assert.ok(nextJob, "a replacement connector can claim without waiting for the revoked lease");
+  assert.notEqual(nextJob.id, revokeJob.id);
   assert.deepEqual(sales.salesPeriod("2026-09", "2026-10-31"), {
     monthKey: "2026-09",
     fromDate: "2026-09-01",

@@ -4,7 +4,7 @@ import { isAdministrativeRole } from "@/features/accounts/permissions";
 
 import { SEASON_MONTH_ORDER, monthLabel } from "@/lib/season-calendar";
 import { z } from "zod";
-import { Role, ImportStatus, PlanStatus, SeasonStatus, type Prisma } from "@prisma/client";
+import { Role, ImportStatus, PlanStatus, SeasonStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ApiError, type AuthContext } from "@/lib/http";
 import { similarity } from "@/lib/match-key";
@@ -15,6 +15,7 @@ import { isCurrentlyOwnedBy, resolveCurrentOwner, type OpenAssignment } from "@/
 import { writeAudit } from "@/lib/audit";
 import { parseSalesWorkbook, type ParsedSalesWorkbook } from "./parser";
 import { salesSyncEnabled } from "@/features/tally/rollout";
+import { lockSalesMonth } from "@/features/tally/sales-month-lock.server";
 
 function assertAdmin(ctx: AuthContext) {
   if (!isAdministrativeRole(ctx.role)) throw new ApiError(403, "Only the Super Admin can upload sales");
@@ -157,10 +158,10 @@ const NO_PLAN_OFFICER = "— No approved seasonal plan —";
  * route a reassigned dealer's new actuals back to the previous officer. Unassigned legacy dealers
  * retain their existing plan-based routing.
  */
-async function resolveWorkbook(parsed: ParsedSalesWorkbook, seasonMonthId: string, opts: { withReport?: boolean; officerId?: string } = {}): Promise<Resolution> {
+async function resolveWorkbook(parsed: ParsedSalesWorkbook, seasonMonthId: string, opts: { withReport?: boolean; officerId?: string } = {}, db: Prisma.TransactionClient = prisma): Promise<Resolution> {
   const withReport = opts.withReport ?? false;
   const officerId = opts.officerId; // when set, only this officer's approved seasonal plan is matched
-  const month = await prisma.seasonMonth.findUnique({
+  const month = await db.seasonMonth.findUnique({
     where: inOpenPlanningPeriod("seasonMonth", { id: seasonMonthId }),
     include: { season: { select: { id: true, name: true, year: true } } },
   });
@@ -169,12 +170,12 @@ async function resolveWorkbook(parsed: ParsedSalesWorkbook, seasonMonthId: strin
   // Dealer + product identity both come from the ONE shared resolver each (canonical → tight → loose →
   // fuzzy for products). Behaviour is unchanged from the previous inline version — the product matcher was
   // extracted verbatim to `loadProductResolver` so Sales Upload and Scheme Upload match identically.
-  const [resolver, productResolver] = await Promise.all([loadDealerResolver(), loadProductResolver()]);
+  const [resolver, productResolver] = await Promise.all([loadDealerResolver(db), loadProductResolver(db)]);
   const { products, productNameById, resolveProduct } = productResolver;
 
   // Approved active seasonal plans for this season → planLine lookup + dealers that have a plan.
   // Officer + dealer name are selected too (cheap joins) so the preview report can group by officer.
-  const plans = await prisma.planDealer.findMany({
+  const plans = await db.planDealer.findMany({
     where: {
       seasonPlan: {
         seasonId: month.season.id,
@@ -232,7 +233,7 @@ async function resolveWorkbook(parsed: ParsedSalesWorkbook, seasonMonthId: strin
   // ONE extra query, only for the report: the planned quantity per plan line for the target month.
   const plannedQtyByLine = new Map<string, number>();
   if (withReport && planLinesAll.length > 0) {
-    const entries = (await prisma.monthlyEntry.findMany({
+    const entries = (await db.monthlyEntry.findMany({
       where: { seasonMonthId: month.id, planLineId: { in: planLinesAll.map((p) => p.planLineId) } },
       select: { planLineId: true, planQty: true },
     })) as { planLineId: string; planQty: number }[];
@@ -247,12 +248,12 @@ async function resolveWorkbook(parsed: ParsedSalesWorkbook, seasonMonthId: strin
   const groupsWithCatalogue = new Set<string>();
   if (withReport && officerByDealer.size > 0) {
     const offIds = [...new Set([...officerByDealer.values()].map((o) => o.officerId))];
-    const officers = (await prisma.user.findMany({ where: { id: { in: offIds } }, select: { id: true, groupId: true } })) as { id: string; groupId: string | null }[];
+    const officers = (await db.user.findMany({ where: { id: { in: offIds } }, select: { id: true, groupId: true } })) as { id: string; groupId: string | null }[];
     const groupByOfficer = new Map(officers.map((o) => [o.id, o.groupId] as const));
     for (const [dealerId, o] of officerByDealer) { const g = groupByOfficer.get(o.officerId); if (g) groupByDealer.set(dealerId, g); }
     const groupIds = [...new Set([...groupByDealer.values()])];
     if (groupIds.length > 0) {
-      const cat = (await prisma.groupProductCatalogue.findMany({ where: { groupId: { in: groupIds } }, select: { groupId: true, productId: true, isActive: true } })) as { groupId: string; productId: string; isActive: boolean }[];
+      const cat = (await db.groupProductCatalogue.findMany({ where: { groupId: { in: groupIds } }, select: { groupId: true, productId: true, isActive: true } })) as { groupId: string; productId: string; isActive: boolean }[];
       for (const c of cat) { groupsWithCatalogue.add(c.groupId); if (c.isActive) activeCatalogue.add(`${c.groupId}|${c.productId}`); }
     }
   }
@@ -463,7 +464,7 @@ export interface SalesUploadResult {
  * idempotent/retry-safe. No rate/NBV snapshot is written; planning amounts read `rateSnapshot ?? live`.
  * Returns the number of PlanLines created.
  */
-async function autoAddUnplannedLines(pairs: { planDealerId: string; productId: string }[]): Promise<number> {
+async function autoAddUnplannedLines(pairs: { planDealerId: string; productId: string }[], db: Prisma.TransactionClient): Promise<number> {
   if (pairs.length === 0) return 0;
   const creates: Prisma.PlanLineCreateManyInput[] = pairs.map((p) => ({
     planDealerId: p.planDealerId,
@@ -474,7 +475,7 @@ async function autoAddUnplannedLines(pairs: { planDealerId: string; productId: s
   const CHUNK = 500;
   for (let i = 0; i < creates.length; i += CHUNK) {
     const slice = creates.slice(i, i + CHUNK);
-    const r = (await withDbRetry(() => prisma.planLine.createMany({ data: slice, skipDuplicates: true }))) as { count: number };
+    const r = (await withDbRetry(() => db.planLine.createMany({ data: slice, skipDuplicates: true }))) as { count: number };
     created += r.count;
   }
   return created;
@@ -490,12 +491,12 @@ async function autoAddUnplannedLines(pairs: { planDealerId: string; productId: s
  * Returns the number of PlanLines created.
  */
 async function autoAddUnplannedProducts(
-  ctx: AuthContext,
   seasonMonthId: string,
   selections: { officerId: string; productId: string }[],
+  db: Prisma.TransactionClient,
 ): Promise<number> {
   if (selections.length === 0) return 0;
-  const month = await prisma.seasonMonth.findUnique({ where: inOpenPlanningPeriod("seasonMonth", { id: seasonMonthId }), select: { seasonId: true } });
+  const month = await db.seasonMonth.findUnique({ where: inOpenPlanningPeriod("seasonMonth", { id: seasonMonthId }), select: { seasonId: true } });
   if (!month) return 0;
 
   const byOfficer = new Map<string, Set<string>>();
@@ -506,7 +507,7 @@ async function autoAddUnplannedProducts(
   }
   const allProductIds = [...new Set(selections.map((s) => s.productId))];
   const activeProductIds = new Set(
-    (await prisma.product.findMany({
+    (await db.product.findMany({
       where: { id: { in: allProductIds }, isActive: true },
       select: { id: true },
     })).map((p) => p.id),
@@ -515,13 +516,13 @@ async function autoAddUnplannedProducts(
   let created = 0;
   for (const [officerId, productIds] of byOfficer) {
     // The officer's approved, active seasonal plan for this season (the same plan Sales Upload imports into).
-    const plan = (await prisma.seasonPlan.findFirst({
+    const plan = (await db.seasonPlan.findFirst({
       where: inOpenPlanningPeriod("seasonPlan", { seasonId: month.seasonId, officerId, planningType: "SEASONAL", status: PlanStatus.APPROVED, isActiveVersion: true, lifecycleState: "ACTIVE" }),
       select: { id: true },
     })) as { id: string } | null;
     if (!plan) continue;
 
-    const planDealers = (await prisma.planDealer.findMany({
+    const planDealers = (await db.planDealer.findMany({
       where: { seasonPlanId: plan.id, dealer: { status: "ACTIVE" } },
       select: { id: true, lines: { where: { productId: { in: [...productIds] } }, select: { productId: true } } },
     })) as { id: string; lines: { productId: string }[] }[];
@@ -541,11 +542,10 @@ async function autoAddUnplannedProducts(
     const CHUNK = 500;
     for (let i = 0; i < creates.length; i += CHUNK) {
       const slice = creates.slice(i, i + CHUNK);
-      const r = (await withDbRetry(() => prisma.planLine.createMany({ data: slice, skipDuplicates: true }))) as { count: number };
+      const r = (await withDbRetry(() => db.planLine.createMany({ data: slice, skipDuplicates: true }))) as { count: number };
       created += r.count;
     }
   }
-  void ctx;
   return created;
 }
 
@@ -564,32 +564,59 @@ export async function commitSalesUpload(
 ): Promise<SalesUploadResult> {
   assertAdmin(ctx);
   const input = commitInputSchema.parse(raw);
-  // While Tally Sales is on, Tally owns the months its company covers (April 2026 – March 2027); an Excel
-  // upload would overwrite verified Tally actuals. Disable the Tally connection to use the upload fallback.
-  if (salesSyncEnabled()) {
-    const month = await prisma.seasonMonth.findUnique({ where: { id: input.seasonMonthId }, select: { calendarYear: true, calendarMonth: true } });
-    if (month?.calendarYear && month.calendarMonth) {
-      const monthKey = `${month.calendarYear}-${String(month.calendarMonth).padStart(2, "0")}`;
-      const owner = monthKey >= "2026-04" && monthKey <= "2027-03"
-        ? await prisma.tallyConnection.findFirst({ where: { enabled: true }, select: { id: true } })
-        : null;
-      if (owner) throw new ApiError(409, "Tally Sales manages this financial year. Refresh sales from Tally Connection instead of uploading. Disable the Tally connection first to use the Excel upload.");
-    }
-  }
   const parsed = parseSalesWorkbook(buffer);
   if (parsed.dealers.length === 0) throw new ApiError(422, "No dealer rows were found in the workbook");
+  const month = salesSyncEnabled() ? await prisma.seasonMonth.findUnique({
+    where: inOpenPlanningPeriod("seasonMonth", { id: input.seasonMonthId }),
+    select: { calendarYear: true, calendarMonth: true },
+  }) : null;
+  const monthKey = month?.calendarYear && month.calendarMonth
+    ? `${month.calendarYear}-${String(month.calendarMonth).padStart(2, "0")}`
+    : null;
+
+  const commit = await (monthKey ? prisma.$transaction(async (tx) => {
+    await lockSalesMonth(tx, monthKey);
+    const published = await tx.tallySalesSnapshot.findFirst({
+      where: { monthKey, connection: { enabled: true }, actualDealerIds: { isEmpty: false } },
+      select: { id: true },
+    });
+    if (published) {
+      throw new ApiError(409, "Tally Sales manages this month. Refresh it from Tally Connection.");
+    }
+    return commitResolvedUpload(ctx, parsed, filename, input, tx);
+  }, { timeout: 60000, maxWait: 10000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
+    : commitResolvedUpload(ctx, parsed, filename, input));
+
+  await writeAudit({
+    userId: ctx.userId, actorDesignation: ctx.designation,
+    action: "CREATE",
+    entity: "salesUpload",
+    entityId: commit.result.runId,
+    summary: commit.auditSummary,
+  });
+  return commit.result;
+}
+
+async function commitResolvedUpload(
+  ctx: AuthContext,
+  parsed: ParsedSalesWorkbook,
+  filename: string,
+  input: z.infer<typeof commitInputSchema>,
+  tx?: Prisma.TransactionClient,
+) {
+  const db = tx ?? prisma;
   // Resolve once to discover both importable rows AND matched-but-unplanned sales (unplannedPairs).
-  const first = await resolveWorkbook(parsed, input.seasonMonthId, { officerId: input.officerId });
+  const first = await resolveWorkbook(parsed, input.seasonMonthId, { officerId: input.officerId }, db);
   // AUTO ADDED lines are created BEFORE the import so the actuals post through the normal path:
   //  1. Automatic + dealer-specific — every sold product missing from that dealer's plan (the reported
   //     regression: these used to vanish; now they always become AUTO ADDED rows).
   //  2. Selection-based + officer-wide — the admin's explicit "add this product across the plan" choices
   //     from the Import Preview (kept for backward compatibility; skipDuplicates avoids double-creates).
-  const autoLines = await autoAddUnplannedLines(first.unplannedPairs);
-  const selectionLines = await autoAddUnplannedProducts(ctx, input.seasonMonthId, input.autoAddUnplanned);
+  const autoLines = await autoAddUnplannedLines(first.unplannedPairs, db);
+  const selectionLines = await autoAddUnplannedProducts(input.seasonMonthId, input.autoAddUnplanned, db);
   const autoAddedLines = autoLines + selectionLines;
   // Re-resolve only if new lines exist, so their (dealer, product) now map to a PlanLine and import.
-  const res = autoAddedLines > 0 ? await resolveWorkbook(parsed, input.seasonMonthId, { officerId: input.officerId }) : first;
+  const res = autoAddedLines > 0 ? await resolveWorkbook(parsed, input.seasonMonthId, { officerId: input.officerId }, db) : first;
   const monthId = res.targetMonth.id;
 
   // One actual per (planLine, month) — the parser already merged duplicates per dealer, but a
@@ -610,9 +637,8 @@ export async function commitSalesUpload(
 
   let runId = "";
   try {
-    // Which target entries already exist (UPDATE actuals) vs must be created (INSERT). Read outside a
-    // long transaction so no connection is pinned for the whole import.
-    const existing = (await prisma.monthlyEntry.findMany({
+    // Which target entries already exist (UPDATE actuals) vs must be created (INSERT).
+    const existing = (await db.monthlyEntry.findMany({
       where: { seasonMonthId: monthId, planLineId: { in: lineIds } },
       select: { id: true, planLineId: true },
     })) as { id: string; planLineId: string }[];
@@ -630,29 +656,36 @@ export async function commitSalesUpload(
     // `skipDuplicates` guards the (planLineId, seasonMonthId) unique so a retry after a partial run can
     // never create a duplicate row — the import stays idempotent.
     if (creates.length > 0) {
-      await withDbRetry(() => prisma.monthlyEntry.createMany({ data: creates, skipDuplicates: true }));
+      await withDbRetry(() => db.monthlyEntry.createMany({ data: creates, skipDuplicates: true }));
     }
 
-    // Existing entries: update ONLY the actual fields (saleQty/saleValue); planQty/planValue are
-    // preserved. Values are SET (not incremented), so each chunk is idempotent. Each chunk runs in its
-    // OWN short transaction (array form) so a DB connection is held for a fraction of a second and then
-    // released — no single 60s transaction pins a connection while other requests (auth, labels,
-    // notifications) need one. Chunk failures are retried on transient connectivity errors.
+    // Set only actuals and preserve planning inputs. Standard uploads retain their short chunk
+    // transactions. During the Tally cutover, all changes commit together under the month lock.
     const CHUNK = 500;
     for (let i = 0; i < updates.length; i += CHUNK) {
       const slice = updates.slice(i, i + CHUNK);
-      await withDbRetry(() =>
-        prisma.$transaction(slice.map((u) => prisma.monthlyEntry.update({ where: { id: u.id }, data: { saleQty: u.saleQty, saleValue: u.saleValue } }))),
-      );
+      if (tx) {
+        // One statement per chunk keeps the protected import short while the month is locked.
+        await tx.$executeRaw`UPDATE "MonthlyEntry" AS entry
+          SET "saleQty" = data.qty, "saleValue" = data.value, "updatedAt" = NOW()
+          FROM (VALUES ${Prisma.join(slice.map((row) =>
+            Prisma.sql`(${row.id}::text, ${row.saleQty}::integer, ${row.saleValue}::numeric)`
+          ))}) AS data(id, qty, value)
+          WHERE entry.id = data.id`;
+      } else {
+        await withDbRetry(() =>
+          prisma.$transaction(slice.map((u) => prisma.monthlyEntry.update({ where: { id: u.id }, data: { saleQty: u.saleQty, saleValue: u.saleValue } }))),
+        );
+      }
     }
 
-    if (res.targetMonth.monthKey) await saveUploadedMonth(res.targetMonth.monthKey, res.matched, input.officerId, res.planDealerIds);
+    if (res.targetMonth.monthKey) await saveUploadedMonth(res.targetMonth.monthKey, res.matched, input.officerId, res.planDealerIds, tx);
 
     // NOT wrapped in withDbRetry: SalesUploadRun has no unique key, so retrying a create whose INSERT
     // may have already committed (ack lost on a dropped connection) would append a DUPLICATE run row.
     // A transient failure here instead throws → the catch records FAILED and a re-import (idempotent)
     // writes a single fresh run — never a duplicate.
-    const run = (await prisma.salesUploadRun.create({
+    const run = (await db.salesUploadRun.create({
       data: {
         uploadedById: ctx.userId,
         workbookName: filename,
@@ -681,7 +714,8 @@ export async function commitSalesUpload(
     })) as { id: string };
     runId = run.id;
   } catch (e) {
-    await prisma.salesUploadRun.create({
+    if (tx) throw e; // The protected import rolls back all writes together.
+    await db.salesUploadRun.create({
       data: {
         uploadedById: ctx.userId,
         workbookName: filename,
@@ -699,22 +733,17 @@ export async function commitSalesUpload(
     throw e;
   }
 
-  await writeAudit({
-    userId: ctx.userId, actorDesignation: ctx.designation,
-    action: "CREATE",
-    entity: "salesUpload",
-    entityId: runId,
-    summary: `Sales Upload for ${res.targetMonth.seasonName} · ${res.targetMonth.name} — ${byLine.size} rows, ${dealersUpdatedCount} dealers, ${productsUpdatedCount} products${autoAddedLines > 0 ? `, ${autoAddedLines} auto-added plan line(s)` : ""} (workbook: ${filename})`,
-  });
-
   return {
-    runId,
-    rowsImported: byLine.size,
-    dealersUpdated: dealersUpdatedCount,
-    productsUpdated: productsUpdatedCount,
-    unknownDealers: res.unknownDealers.length,
-    unknownProducts: res.unknownProducts.length,
-    autoAddedLines,
+    result: {
+      runId,
+      rowsImported: byLine.size,
+      dealersUpdated: dealersUpdatedCount,
+      productsUpdated: productsUpdatedCount,
+      unknownDealers: res.unknownDealers.length,
+      unknownProducts: res.unknownProducts.length,
+      autoAddedLines,
+    },
+    auditSummary: `Sales Upload for ${res.targetMonth.seasonName} · ${res.targetMonth.name} — ${byLine.size} rows, ${dealersUpdatedCount} dealers, ${productsUpdatedCount} products${autoAddedLines > 0 ? `, ${autoAddedLines} auto-added plan line(s)` : ""} (workbook: ${filename})`,
   };
 }
 
@@ -725,10 +754,11 @@ export async function commitSalesUpload(
  * leaves every other dealer as previously uploaded. Quantities are rounded per row exactly like the
  * MonthlyEntry actuals so both stores agree. Delete + insert run in one transaction, so a retry is safe.
  */
-export async function saveUploadedMonth(monthKey: string, matched: Resolution["matched"], officerId: string | undefined, planDealerIds: string[]) {
+export async function saveUploadedMonth(monthKey: string, matched: Resolution["matched"], officerId: string | undefined, planDealerIds: string[], tx?: Prisma.TransactionClient) {
+  const db = tx ?? prisma;
   let scope: Set<string> | null = null;
   if (officerId) {
-    const assigned = (await prisma.dealerAssignment.findMany({
+    const assigned = (await db.dealerAssignment.findMany({
       where: { officerId, effectiveTo: null }, select: { dealerId: true },
     })) as { dealerId: string }[];
     scope = new Set([...assigned.map((row) => row.dealerId), ...planDealerIds]);
@@ -743,15 +773,17 @@ export async function saveUploadedMonth(monthKey: string, matched: Resolution["m
     rows.set(key, current);
   }
   const data = [...rows.values()].filter((row) => row.quantity !== 0 || row.amount !== 0);
-  const month = (await withDbRetry(() => prisma.salesUploadMonth.upsert({
+  const month = (await withDbRetry(() => db.salesUploadMonth.upsert({
     where: { monthKey }, create: { monthKey }, update: {}, select: { id: true, complete: true, coveredDealerIds: true },
   }))) as { id: string; complete: boolean; coveredDealerIds: string[] };
   const covered = scope && !month.complete ? [...new Set([...month.coveredDealerIds, ...scope])] : [];
-  await withDbRetry(() => prisma.$transaction([
-    prisma.salesUploadActual.deleteMany({ where: { monthId: month.id, ...(scope ? { dealerId: { in: [...scope] } } : {}) } }),
-    prisma.salesUploadActual.createMany({ data: data.map((row) => ({ ...row, monthId: month.id })) }),
-    prisma.salesUploadMonth.update({ where: { id: month.id }, data: scope ? { coveredDealerIds: covered } : { complete: true, coveredDealerIds: [] } }),
-  ]));
+  const writes = () => [
+    db.salesUploadActual.deleteMany({ where: { monthId: month.id, ...(scope ? { dealerId: { in: [...scope] } } : {}) } }),
+    db.salesUploadActual.createMany({ data: data.map((row) => ({ ...row, monthId: month.id })) }),
+    db.salesUploadMonth.update({ where: { id: month.id }, data: scope ? { coveredDealerIds: covered } : { complete: true, coveredDealerIds: [] } }),
+  ];
+  if (tx) await Promise.all(writes());
+  else await withDbRetry(() => prisma.$transaction(writes()));
 }
 
 /** Existing active Sales Officers for the "SELECT SALES OFFICER" dropdown (no new officer is ever created). */

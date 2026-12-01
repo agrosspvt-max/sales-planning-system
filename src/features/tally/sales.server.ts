@@ -16,6 +16,7 @@ import { hashSales, salesPeriod, validateSales, type SalesResult } from "./sales
 
 import { salesPartyNames } from "./sales-party-names";
 import { salesMonths } from "./sales-range";
+import { lockSalesMonth } from "./sales-month-lock.server";
 
 type Tx = Prisma.TransactionClient;
 const D = Prisma.Decimal;
@@ -755,6 +756,7 @@ export async function salesAgent(req: Request, raw: unknown) {
         // Commit the failed state before returning a stale-attempt response. Values remain untouched.
         return { rejected: true };
       }
+      await lockSalesMonth(db, job.monthKey);
       const summary = await publish(db, c, job, result, current);
       await db.tallySalesJob.update({
         where: { id: job.id },

@@ -265,24 +265,12 @@ export function ReportPeriodPicker({
             </>
           )}
           {kind === "month" && (
-            <div className="grid grid-cols-3 gap-2">
-              {MONTH_LABELS.map((name, index) => (
-                <button
-                  key={name}
-                  aria-label={`${name} ${year}`}
-                  aria-pressed={month === index + 1}
-                  className={cn(
-                    "rounded-md border py-3 text-sm",
-                    month === index + 1
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "hover:bg-muted",
-                  )}
-                  onClick={() => setMonth(index + 1)}
-                >
-                  {name.slice(0, 3)}
-                </button>
-              ))}
-            </div>
+            <NativeSelect
+              aria-label={t("territory.period.month")}
+              value={String(month)}
+              options={MONTH_LABELS.map((name, index) => ({ value: String(index + 1), label: name }))}
+              onChange={(event) => setMonth(Number(event.target.value))}
+            />
           )}
           {kind === "range" && (
             <div className="space-y-3">

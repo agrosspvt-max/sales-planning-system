@@ -41,6 +41,8 @@ const click = (text: string) => buttons.find(b => renderToStaticMarkup(<>{b.chil
 const fill = (id: string, value: string) => { inputs[id]!.onChange({ target: { value } }); render(); };
 render(); click("Create Account"); const html = render();
 assert.ok(html.includes("Designation (optional)"));
+assert.ok(html.includes("Tally Connection"));
+assert.ok(html.includes("Run Tally refreshes"));
 assert.equal(inputs["admin-designation"]!.required, undefined);
 fill("admin-name", "Amit"); fill("admin-login", "amit"); fill("admin-password", "local-test-password");
 assert.equal(buttons.find(b => b.type === "submit")!.disabled, false, "blank designation does not disable Save");

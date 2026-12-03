@@ -20,6 +20,7 @@ export const ADMIN_MODULES = [
   { id: "planImport", label: "Import Seasonal Plan", group: "Planning", href: "/planning/sales/import", actions: IMPORT },
   { id: "salesUpload", label: "Sales Upload", group: "Planning", href: "/planning/sales-upload", actions: IMPORT },
   { id: "dealerAlias", label: "Dealer Alias", group: "Planning", href: "/planning/dealer-alias", actions: ["read", "update", "delete"] },
+  { id: "tallyConnection", label: "Tally Connection", group: "Planning", href: "/planning/tally", actions: ["read", "refresh"] },
   { id: "approvals", label: "Approvals", group: "Planning", href: "/planning/approvals", actions: ["read", "approve", "reject", "return"] },
   { id: "payments", label: "Payments", group: "Planning", href: "/payments", actions: ["read", "payment"] },
   { id: "cnRequests", label: "CN Requests", group: "Requests", href: "/requests/cn", actions: ["read", "approve", "reject", "post", "verifyPayment"] },

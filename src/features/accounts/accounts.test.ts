@@ -79,7 +79,6 @@ async function main() {
   const NON_DELEGATABLE: Record<string, string> = {
     "/account-management": "owner-only", "/account": "every user's own password page", "/team-performance": "RM-only role workflow",
     "/planning/create": "aggregate entry; shown when any planning module is granted",
-    "/planning/tally": "Super Admin only: Tally connector access keys",
   };
   for (const item of NAV_ITEMS.flatMap((i) => i.children ?? [i])) {
     if (NON_DELEGATABLE[item.href]) continue;
@@ -87,6 +86,32 @@ async function main() {
     assert.ok(entry && entry.href === item.href, `sidebar item "${item.label}" (${item.href}) has its OWN permission entry in Account Management`);
   }
   assert.equal(ADMIN_MODULES.some((m) => (m.href as string) === "/account-management" || (m.id as string) === "accountManagement"), false, "Account Management stays owner-only: never in the catalogue");
+  const tallyPath = "/planning/tally";
+  const tallyView = custom({ tallyConnection: ["read"] });
+  const tallyRefresh = custom({ tallyConnection: ["read", "refresh"] });
+  const salesOnly = custom({ salesPlanning: ["read"] });
+  for (const [identity, allowed] of [[salesOnly, false], [custom(), false], [tallyView, true], [tallyRefresh, true]] as const) {
+    assert.equal(mayEnterPage(identity, tallyPath), allowed);
+    assert.equal(navForRole(identity.role, true, identity.permissions).some(item => item.href === tallyPath), allowed);
+  }
+  assert.equal(mayEnterPage(custom({ tallyConnection: ["refresh"] }), tallyPath), false);
+  assert.equal(navForRole(Role.SUPER_ADMIN).some(item => item.href === tallyPath), true);
+  for (const route of ["status", "sales-status", "daybook-sync", "dealer-audit", "missing-products",
+    "daybook-bill-products", "daybook-sales-comparison", "recovery-diagnostic"]) {
+    assertApiAccess(tallyView, "/api/tally/" + route, "GET");
+    deny(() => assertApiAccess(salesOnly, "/api/tally/" + route, "GET"));
+  }
+  assertApiAccess(tallyView, "/api/tally/daybook-preview", "POST");
+  for (const route of ["sales-refresh", "daybook-sync", "dealer-audit", "restart"]) {
+    deny(() => assertApiAccess(tallyView, "/api/tally/" + route, "POST"));
+    assertApiAccess(tallyRefresh, "/api/tally/" + route, "POST");
+  }
+  deny(() => assertApiAccess(tallyRefresh, "/api/tally/setup", "POST"));
+  deny(() => assertApiAccess(tallyRefresh, "/api/tally/setup", "DELETE"));
+  for (const route of ["agent", "sales-agent", "daybook-agent", "dealer-audit-agent", "refresh"]) {
+    deny(() => assertApiAccess(tallyRefresh, "/api/tally/" + route, "POST"));
+  }
+
   // Last Payment Report is a real permission entry with its meaningful actions, in the Insights group next to Reports.
   const lpr = ADMIN_MODULES.find((m) => m.id === "lastPaymentReport")!;
   assert.deepEqual([lpr.label, lpr.group, lpr.href, [...lpr.actions]], ["Last Payment Report", "Insights", "/reports/last-payment", ["read", "export", "create"]]);
@@ -178,6 +203,22 @@ async function main() {
   await assert.rejects(account.requireAccountOwner(root), e => (e as { status: number }).status === 403);
   const input = { name: "  Rahul  ", username: "Controller", password: "local-test-only", designation: "Operations Head", isActive: true, permissions: { cnRequests: ["read", "approve"] } };
   assert.equal(account.createAccountSchema.parse(input).username, "controller");
+  const savedTallyGrant = account.createAccountSchema.parse({ ...input, permissions: tallyRefresh.permissions }).permissions;
+  assert.deepEqual(Array.from(savedTallyGrant.tallyConnection ?? []), ["read", "refresh"]);
+  const tallyService = testLoader({
+    "@/lib/prisma": { prisma: {} },
+    "@/lib/http": { ApiError },
+    "@/lib/audit": { writeAudit() {} },
+  })<typeof import("../tally/service.server")>("src/features/tally/service.server.ts");
+  const viewActor = { ...root, ...tallyView };
+  const refreshActor = { ...root, ...tallyRefresh };
+  tallyService.assertTallyPermission(viewActor);
+  deny(() => tallyService.assertTallyPermission(viewActor, "refresh"));
+  tallyService.assertTallyPermission(refreshActor, "refresh");
+  deny(() => tallyService.assertSuper(refreshActor));
+  deny(() => tallyService.assertTallyPermission({ ...refreshActor, role: Role.SALES_OFFICER }));
+  tallyService.assertSuper(root);
+  tallyService.assertTallyPermission(root, "refresh");
   for (const designation of [undefined, null, "", "   "]) {
     assert.equal(account.createAccountSchema.parse({ ...input, designation }).designation, null, "new accounts may omit designation");
     assert.equal(account.editAccountSchema.parse({ ...input, designation, password: undefined }).designation, null, "designation may be cleared when editing");

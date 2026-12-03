@@ -29,6 +29,7 @@ function useAccountText() {
     lifecycle: useLabel("accounts.permission.lifecycle"),
     analyze: useLabel("accounts.permission.analyze"),
     review: useLabel("accounts.permission.review"),
+    refresh: useLabel("accounts.permission.refresh"),
     import: useLabel("accounts.permission.import"),
     upload: useLabel("accounts.permission.upload"),
     verify: useLabel("accounts.permission.verify"),

@@ -4,13 +4,13 @@ import { ApiError, type AuthContext } from "@/lib/http";
 import { loadProductResolver } from "@/lib/product-resolver";
 import { cleanProductName } from "@/features/sales-upload/parser";
 import { SALES_DISABLED_MESSAGE, salesSyncEnabled } from "./rollout";
-import { assertSuper } from "./service.server";
+import { assertTallyPermission } from "./service.server";
 import type { MissingProductsStatus } from "./missing-products";
 import { isExcludedSalesProduct } from "@/lib/sales-reporting-products";
 
 export async function missingProductsStatus(ctx: AuthContext): Promise<MissingProductsStatus> {
   if (!salesSyncEnabled()) throw new ApiError(404, SALES_DISABLED_MESSAGE);
-  assertSuper(ctx);
+  assertTallyPermission(ctx);
   const connection = await prisma.tallyConnection.findFirst({
     where: { enabled: true },
     select: { id: true },

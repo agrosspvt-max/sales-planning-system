@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ApiError, type AuthContext } from "@/lib/http";
-import { assertSuper } from "./service.server";
+import { assertTallyPermission } from "./service.server";
 import { DAYBOOK_DISABLED_MESSAGE, daybookSyncEnabled } from "./rollout";
 import { salesMonths } from "./sales-range";
 import { tight } from "./billwise";
@@ -31,7 +31,7 @@ export async function getRecoveryDiagnostic(
   raw: unknown,
 ): Promise<RecoveryDiagnostic> {
   if (!daybookSyncEnabled()) throw new ApiError(404, DAYBOOK_DISABLED_MESSAGE);
-  assertSuper(ctx);
+  assertTallyPermission(ctx);
   const params = input.parse(raw);
   const connection = await prisma.tallyConnection.findFirst({
     where: { enabled: true },

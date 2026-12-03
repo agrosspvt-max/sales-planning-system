@@ -21,7 +21,12 @@ const reasons: Record<string, string> = {
   NEGATIVE_RECOVERY_BUCKET: "Bill credits need reconciliation before recovery buckets can update",
 };
 const reasonText = (code: string) => reasons[code] ?? "Needs review";
-export function TallySettings({ daybookMonth, sales = false }: { daybookMonth?: string; sales?: boolean }) {
+export function TallySettings({ daybookMonth, sales = false, canRefresh, canManageConnector }: {
+  daybookMonth?: string;
+  sales?: boolean;
+  canRefresh: boolean;
+  canManageConnector: boolean;
+}) {
   const [access, setAccess] = useState<{ agentId: string; token: string } | null>(null);
   const q = useQuery<{
     configured: boolean;
@@ -90,14 +95,14 @@ export function TallySettings({ daybookMonth, sales = false }: { daybookMonth?: 
     <div className="w-full max-w-7xl space-y-4">
       <h1 className="text-xl font-semibold">Tally connection</h1>
       <TallyDataFlow daybook={!!daybookMonth} sales={sales} />
-      {sales && <TallySalesRefresh chooseMonth />}
+      {sales && <TallySalesRefresh chooseMonth canRefresh={canRefresh} />}
       {daybookMonth && (
         <>
-          <TallyDaybookSync currentMonth={daybookMonth} salesComparison={sales} />
+          <TallyDaybookSync currentMonth={daybookMonth} salesComparison={sales} canRefresh={canRefresh} />
           <TallyDaybookReview />
         </>
       )}
-      {sales && <TallyMissingRecords />}
+      {sales && <TallyMissingRecords canRefresh={canRefresh} />}
       <p>
         The office connector sends verified bill balances to current-month Recovery plans. Other
         plans and entered planning figures are preserved.
@@ -106,12 +111,14 @@ export function TallySettings({ daybookMonth, sales = false }: { daybookMonth?: 
       {q.data?.configured && q.data.enabled ? (
         <div>
           <p>Connector configured</p>
-          <Button variant="outline" disabled={revoke.isPending} onClick={() => revoke.mutate()}>
-            Disable connection
-          </Button>
+          {canManageConnector && (
+            <Button variant="outline" disabled={revoke.isPending} onClick={() => revoke.mutate()}>
+              Disable connection
+            </Button>
+          )}
           <p>Last contact: {displayTime(q.data.lastSeenAt)}</p>
           <p role="status">{progress.message}</p>
-          {canRestartRefresh(
+          {canRefresh && canRestartRefresh(
             q.data.job
               ? { ...q.data.job, heldCount: 0, progress: q.data.job.summary?.progress }
               : null,
@@ -121,7 +128,7 @@ export function TallySettings({ daybookMonth, sales = false }: { daybookMonth?: 
             </Button>
           )}
           {restart.error && <p role="alert">{restart.error.message}</p>}
-          {q.data.connectionAddress && (
+          {canManageConnector && q.data.connectionAddress && (
             <label className="my-3 block">
               Office connector website address
               <input
@@ -191,13 +198,15 @@ export function TallySettings({ daybookMonth, sales = false }: { daybookMonth?: 
             </p>
           )}
         </div>
-      ) : (
+      ) : canManageConnector ? (
         <Button
           disabled={setup.isPending || q.isLoading || !!q.error}
           onClick={() => setup.mutate()}
         >
           Create connector access
         </Button>
+      ) : q.data && (
+        <p>{q.data.configured ? "Connector disabled" : "Office connector setup is required."}</p>
       )}
       {q.data?.job?.summary?.held?.length ? (
         <div className="space-y-2">
@@ -215,8 +224,8 @@ export function TallySettings({ daybookMonth, sales = false }: { daybookMonth?: 
           )}
         </div>
       ) : null}
-      {setup.error && <p role="alert">{setup.error.message}</p>}
-      {access && (
+      {canManageConnector && setup.error && <p role="alert">{setup.error.message}</p>}
+      {canManageConnector && access && (
         <div className="space-y-2 rounded border p-4">
           <p>
             This access key is shown once. Enter it only in the office connector&apos;s hidden

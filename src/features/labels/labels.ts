@@ -2665,6 +2665,7 @@ export const DEFAULT_LABELS = {
   "accounts.permission.lifecycle": "Lifecycle actions",
   "accounts.permission.analyze": "Upload / Analyze",
   "accounts.permission.review": "Review",
+  "accounts.permission.refresh": "Run Tally refreshes",
   "accounts.permission.import": "Confirm / Import",
   "accounts.permission.upload": "Upload",
   "accounts.permission.verify": "Verify enrollment",

@@ -11,7 +11,7 @@ import { isExcludedSalesProduct, salesReportingSummary } from "@/lib/sales-repor
 import { salesUnit } from "./sales-units";
 import { terminalSurvivor } from "@/lib/product-merge";
 import { indiaDay } from "./billwise";
-import { assertEnabled, assertSuper, authenticateConnector, lockConnector } from "./service.server";
+import { assertEnabled, assertTallyPermission, authenticateConnector, lockConnector } from "./service.server";
 import { hashSales, salesPeriod, validateSales, type SalesResult } from "./sales";
 
 import { salesPartyNames } from "./sales-party-names";
@@ -787,7 +787,7 @@ function checkedPeriod(monthKey: string) {
 }
 export async function requestSalesRefresh(ctx: AuthContext, monthKey: string, toMonth = monthKey) {
   assertSalesEnabled();
-  assertSuper(ctx);
+  assertTallyPermission(ctx, "refresh");
   let months: string[];
   try {
     months = salesMonths(monthKey, toMonth, indiaDay());
@@ -818,7 +818,7 @@ export async function requestSalesRefresh(ctx: AuthContext, monthKey: string, to
 }
 export async function salesRangeStatus(ctx: AuthContext, fromMonth: string, toMonth: string) {
   assertSalesEnabled();
-  assertSuper(ctx);
+  assertTallyPermission(ctx);
   let months: string[];
   try {
     months = salesMonths(fromMonth, toMonth, indiaDay());
@@ -875,7 +875,7 @@ export async function salesRangeStatus(ctx: AuthContext, fromMonth: string, toMo
 
 export async function salesStatus(ctx: AuthContext, monthKey: string) {
   assertSalesEnabled();
-  assertSuper(ctx);
+  assertTallyPermission(ctx);
   checkedPeriod(monthKey);
   const c = await prisma.tallyConnection.findFirst({
     where: { enabled: true },

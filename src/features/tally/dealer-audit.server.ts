@@ -7,7 +7,7 @@ import { loadDealerResolver, type DealerResolver } from "@/lib/dealer-resolver";
 import { digest, indiaDay } from "./billwise";
 import type { DealerAuditSummary } from "./dealer-audit";
 import { dealerAuditEnabled } from "./rollout";
-import { assertSuper, authenticateConnector, lockConnector } from "./service.server";
+import { assertTallyPermission, authenticateConnector, lockConnector } from "./service.server";
 
 export const DEALER_AUDIT_BYTES = 2 * 1024 * 1024;
 const LEASE_MS = 10 * 60_000;
@@ -103,7 +103,7 @@ function assertTestPreview() {
 
 export async function dealerAuditStatus(ctx: AuthContext) {
   assertTestPreview();
-  assertSuper(ctx);
+  assertTallyPermission(ctx);
   const connection = await prisma.tallyConnection.findFirst({
     where: { enabled: true },
     select: { dealerAudit: true },
@@ -125,7 +125,7 @@ export async function dealerAuditStatus(ctx: AuthContext) {
 
 export async function requestDealerAudit(ctx: AuthContext, now = new Date()) {
   assertTestPreview();
-  assertSuper(ctx);
+  assertTallyPermission(ctx, "refresh");
   return prisma.$transaction(async (db) => {
     const connection = await db.tallyConnection.findFirst({
       where: { enabled: true },

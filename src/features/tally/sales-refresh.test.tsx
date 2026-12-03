@@ -75,6 +75,9 @@ const { TallySalesRefresh } = load<typeof import("./sales-refresh")>(
 const render = () => renderToStaticMarkup(<TallySalesRefresh chooseMonth />);
 assert.match(render(), /Sales from month/);
 assert.match(render(), /Sales to month/);
+const readOnlyRange = renderToStaticMarkup(<TallySalesRefresh chooseMonth canRefresh={false} />);
+assert.match(readOnlyRange, /Sales refresh details/);
+assert.doesNotMatch(readOnlyRange, /Refresh selected months|Refresh sales from Tally/);
 fail = true;
 cached = true;
 const html = render();

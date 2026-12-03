@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ApiError, type AuthContext } from "@/lib/http";
 import { assertDaybookEnabled } from "./daybook.server";
-import { assertSuper } from "./service.server";
+import { assertTallyPermission } from "./service.server";
 import { savedDaybookProducts } from "./daybook-products";
 
 export type ProductJob = {
@@ -26,7 +26,7 @@ const select = {
 } as const;
 export async function authorizedProductJob(ctx: AuthContext, jobId: string): Promise<ProductJob> {
   assertDaybookEnabled();
-  assertSuper(ctx);
+  assertTallyPermission(ctx);
   const job = await prisma.tallyDaybookJob.findFirst({
     where: { id: jobId, status: "SUCCEEDED", connection: { enabled: true } },
     select,

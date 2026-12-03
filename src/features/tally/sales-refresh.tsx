@@ -46,9 +46,11 @@ const reasons: Record<string, string> = {
 function SalesMonthRefresh({
   monthKey,
   chooseMonth = false,
+  canRefresh = true,
 }: {
   monthKey?: string;
   chooseMonth?: boolean;
+  canRefresh?: boolean;
 }) {
   const [chosen, setChosen] = useState(
     monthKey ?? new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).slice(0, 7),
@@ -94,18 +96,20 @@ function SalesMonthRefresh({
         </label>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <Button
-          variant="outline"
-          disabled={
-            !q.data?.configured ||
-            refresh.isPending ||
-            job?.status === "RUNNING" ||
-            job?.status === "QUEUED"
-          }
-          onClick={() => refresh.mutate()}
-        >
-          Refresh sales from Tally
-        </Button>
+        {canRefresh && (
+          <Button
+            variant="outline"
+            disabled={
+              !q.data?.configured ||
+              refresh.isPending ||
+              job?.status === "RUNNING" ||
+              job?.status === "QUEUED"
+            }
+            onClick={() => refresh.mutate()}
+          >
+            Refresh sales from Tally
+          </Button>
+        )}
         <Button
           variant="outline"
           aria-label="Sales refresh details"
@@ -275,7 +279,7 @@ type RangeStatus = {
     } | null;
   }[];
 };
-function SalesRangeRefresh() {
+function SalesRangeRefresh({ canRefresh }: { canRefresh: boolean }) {
   const current = today().slice(0, 7),
     max = current < "2027-03" ? current : "2027-03";
   const [fromMonth, setFrom] = useState(max),
@@ -349,13 +353,15 @@ function SalesRangeRefresh() {
             className="rounded border bg-background p-1"
           />
         </label>
-        <Button
-          variant="outline"
-          disabled={!!validation || !q.data?.configured || refresh.isPending || allQueued}
-          onClick={() => refresh.mutate()}
-        >
-          Refresh selected months
-        </Button>
+        {canRefresh && (
+          <Button
+            variant="outline"
+            disabled={!!validation || !q.data?.configured || refresh.isPending || allQueued}
+            onClick={() => refresh.mutate()}
+          >
+            Refresh selected months
+          </Button>
+        )}
       </div>
       <p className="text-sm text-muted-foreground">
         Months are read one at a time. Current-month sales and aging still refresh every 15 minutes
@@ -424,11 +430,11 @@ function SalesRangeRefresh() {
         Sales details for {months.includes(selected) ? selected : fromMonth}
       </p>
       {!validation && (
-        <SalesMonthRefresh monthKey={months.includes(selected) ? selected : fromMonth} />
+        <SalesMonthRefresh monthKey={months.includes(selected) ? selected : fromMonth} canRefresh={canRefresh} />
       )}
     </div>
   );
 }
-export function TallySalesRefresh(props: { monthKey?: string; chooseMonth?: boolean }) {
-  return props.chooseMonth ? <SalesRangeRefresh /> : <SalesMonthRefresh {...props} />;
+export function TallySalesRefresh(props: { monthKey?: string; chooseMonth?: boolean; canRefresh?: boolean }) {
+  return props.chooseMonth ? <SalesRangeRefresh canRefresh={props.canRefresh ?? true} /> : <SalesMonthRefresh {...props} />;
 }

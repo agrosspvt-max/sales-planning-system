@@ -3,6 +3,7 @@ import { recoveryEvidence, publicRecoverySummary } from "./recovery-evidence";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { Prisma, Role } from "@prisma/client";
 import { z } from "zod";
+import { hasAdminPermission } from "@/features/accounts/permissions";
 import { prisma } from "@/lib/prisma";
 import { writeAudit } from "@/lib/audit";
 import { ApiError, type AuthContext } from "@/lib/http";
@@ -36,6 +37,10 @@ const tokenHash = (s: string) => digest(s);
 export function assertSuper(ctx: AuthContext) {
   if (ctx.role !== Role.SUPER_ADMIN)
     throw new ApiError(403, "Only the Super Admin can configure Tally");
+}
+export function assertTallyPermission(ctx: AuthContext, action: "read" | "refresh" = "read") {
+  if (!hasAdminPermission(ctx, "tallyConnection", action))
+    throw new ApiError(403, "Permission required: Tally Connection / " + (action === "read" ? "View" : "Run Tally refreshes"));
 }
 const nonce = () => randomBytes(32).toString("base64url");
 const MAX_BODY = 128 * 1024,
@@ -292,7 +297,7 @@ export async function requestRefresh() {
 }
 export async function restartRefresh(ctx: AuthContext, jobId: string) {
   assertEnabled();
-  assertSuper(ctx);
+  assertTallyPermission(ctx, "refresh");
   return prisma.$transaction(
     async (tx) => {
       const job = await tx.tallySyncJob.findUnique({ where: { id: jobId } });

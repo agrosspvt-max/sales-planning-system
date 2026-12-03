@@ -6,7 +6,7 @@ import { TallyMissingProducts } from "./missing-products-panel";
 
 const tabs = ["Dealers", "Products"] as const;
 
-export function TallyMissingRecords() {
+export function TallyMissingRecords({ canRefresh }: { canRefresh: boolean }) {
   const [tab, setTab] = useState<(typeof tabs)[number]>("Dealers");
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -58,7 +58,7 @@ export function TallyMissingRecords() {
         id={"tally-missing-panel-" + tab}
         aria-labelledby={"tally-missing-tab-" + tab}
       >
-        {tab === "Dealers" ? <TallyDealerAudit /> : <TallyMissingProducts />}
+        {tab === "Dealers" ? <TallyDealerAudit canRefresh={canRefresh} /> : <TallyMissingProducts />}
       </div>
     </section>
   );

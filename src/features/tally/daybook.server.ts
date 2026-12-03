@@ -13,7 +13,7 @@ import { daybookDiagnosticsSchema } from "./daybook-diagnostics";
 import { DAYBOOK_DISABLED_MESSAGE, daybookSyncEnabled } from "./rollout";
 import { savedDaybookProducts } from "./daybook-products";
 import { daybookBillHeaders } from "./daybook-bill-amounts";
-import { assertSuper, authenticateConnector, lockConnector } from "./service.server";
+import { assertTallyPermission, authenticateConnector, lockConnector } from "./service.server";
 import {
   DAYBOOK_CHUNK_BYTES,
   daybookUploadChunk,
@@ -89,7 +89,7 @@ export async function assertManualDaybookMonthAvailable(db: Tx, seasonMonthId: s
 
 export async function daybookStatus(ctx: AuthContext, month: string) {
   assertDaybookEnabled();
-  assertSuper(ctx);
+  assertTallyPermission(ctx);
   const period = checkedPeriod(month);
   const connection = await prisma.tallyConnection.findFirst({
     where: { enabled: true },
@@ -148,7 +148,7 @@ function checkedDaybookRange(fromMonth: string, toMonth: string) {
 
 export async function daybookRangeStatus(ctx: AuthContext, fromMonth: string, toMonth: string) {
   assertDaybookEnabled();
-  assertSuper(ctx);
+  assertTallyPermission(ctx);
   const months = checkedDaybookRange(fromMonth, toMonth);
   const connection = await prisma.tallyConnection.findFirst({
     where: { enabled: true },
@@ -167,7 +167,7 @@ export async function requestDaybookRangeRefresh(
   toMonth: string,
 ) {
   assertDaybookEnabled();
-  assertSuper(ctx);
+  assertTallyPermission(ctx, "refresh");
   const months = checkedDaybookRange(fromMonth, toMonth);
   const periods = months.map((month) => checkedPeriod(month));
   return prisma.$transaction(
@@ -201,7 +201,7 @@ export async function requestDaybookRangeRefresh(
 
 export async function requestDaybookRefresh(ctx: AuthContext, month: string) {
   assertDaybookEnabled();
-  assertSuper(ctx);
+  assertTallyPermission(ctx, "refresh");
   const period = checkedPeriod(month);
   return prisma.$transaction(
     async (db) => {

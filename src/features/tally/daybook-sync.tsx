@@ -137,7 +137,11 @@ function MonthStatus({ entry, onView, salesComparison = false }: { entry: Dayboo
   );
 }
 
-export function TallyDaybookSync({ currentMonth, salesComparison = false }: { currentMonth: string; salesComparison?: boolean }) {
+export function TallyDaybookSync({ currentMonth, salesComparison = false, canRefresh = true }: {
+  currentMonth: string;
+  salesComparison?: boolean;
+  canRefresh?: boolean;
+}) {
   const lastMonth = currentMonth < "2027-03" ? currentMonth : "2027-03";
   const [fromMonth, setFromMonth] = useState(lastMonth);
   const [toMonth, setToMonth] = useState(lastMonth);
@@ -192,17 +196,19 @@ export function TallyDaybookSync({ currentMonth, salesComparison = false }: { cu
             onChange={(event) => setToMonth(event.target.value)}
           />
         </label>
-        <Button
-          variant="outline"
-          disabled={!valid || !status.data?.configured || refresh.isPending || (single && busy)}
-          onClick={() => refresh.mutate()}
-        >
-          {refresh.isPending
-            ? "Requesting refresh…"
-            : single
-              ? "Refresh Daybook from Tally"
-              : "Refresh selected months"}
-        </Button>
+        {canRefresh && (
+          <Button
+            variant="outline"
+            disabled={!valid || !status.data?.configured || refresh.isPending || (single && busy)}
+            onClick={() => refresh.mutate()}
+          >
+            {refresh.isPending
+              ? "Requesting refresh…"
+              : single
+                ? "Refresh Daybook from Tally"
+                : "Refresh selected months"}
+          </Button>
+        )}
       </div>
       {!valid && (
         <p role="alert" className="text-sm">

@@ -8,7 +8,7 @@ import { api } from "@/lib/api-client";
 import type { DealerAuditStatus } from "./dealer-audit";
 import { exportMissingDealers } from "./dealer-audit-export";
 
-export function TallyDealerAudit() {
+export function TallyDealerAudit({ canRefresh = true }: { canRefresh?: boolean }) {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const audit = useQuery({
@@ -41,13 +41,15 @@ export function TallyDealerAudit() {
         Refreshes daily from 2:00 pm IST while Tally and the office connector are running.
       </p>
       <div className="flex flex-wrap gap-2">
-        <Button
-          variant="outline"
-          disabled={!configured || audit.isLoading || refresh.isPending || Boolean(refreshState)}
-          onClick={() => refresh.mutate()}
-        >
-          {refresh.isPending || refreshState ? "Refresh requested" : "Refresh dealers from Tally"}
-        </Button>
+        {canRefresh && (
+          <Button
+            variant="outline"
+            disabled={!configured || audit.isLoading || refresh.isPending || Boolean(refreshState)}
+            onClick={() => refresh.mutate()}
+          >
+            {refresh.isPending || refreshState ? "Refresh requested" : "Refresh dealers from Tally"}
+          </Button>
+        )}
         <Button
           type="button"
           variant="outline"

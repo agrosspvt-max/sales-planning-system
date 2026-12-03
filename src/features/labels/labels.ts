@@ -172,6 +172,7 @@ export const DEFAULT_LABELS = {
   "territory.tab.dealerPlan": "Dealer Plan",
   "territory.tab.recovery": "Territory Recovery",
   "territory.action.states": "States",
+  "territory.action.allStates": "All States",
   "territory.action.allTeamMembers": "All Team Members",
   "territory.action.period": "Period",
   "territory.action.moreFilters": "More Filters",

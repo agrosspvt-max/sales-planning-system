@@ -24,5 +24,5 @@ export default async function Page({ params }: { params: Promise<{ groupId: stri
   if (!group) notFound();
   if (!isAdmin && viewer?.groupId !== groupId) return <Forbidden />;
   const officer = role === Role.SALES_OFFICER && viewer ? { id: viewer.id, name: viewer.name } : undefined;
-  return <GroupPlanPage groupId={groupId} groupName={group.name} showUnplanned recoveryUnplanned={daybookSyncEnabled()} access={{ canExport: isAdmin, officer, tallySales: salesSyncEnabled() }} />;
+  return <GroupPlanPage groupId={groupId} groupName={group.name} showUnplanned recoveryUnplanned={daybookSyncEnabled()} access={{ isAdmin, officer, tallySales: salesSyncEnabled() }} />;
 }

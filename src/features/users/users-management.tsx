@@ -22,15 +22,15 @@ import {
 } from "@/components/ui/dialog";
 import { Role } from "@prisma/client";
 import { NativeSelect } from "@/components/ui/select";
-import { DistrictUsersView } from "./district-users-view";
+import { SubgroupUsersView } from "./subgroup-users-view";
 import { UsersTablePanel } from "./user-table";
 
-const views = { group: "State View", all: "All Users", district: "District View" } as const;
+const views = { group: "State View", all: "All Users", subgroup: "Subgroup View" } as const;
 type View = keyof typeof views;
 interface Group { id: string; name: string; description: string | null; memberCount: number }
 
 /**
- * Users page. Admins can browse by State or District, or list all users. Regional Manager: a scoped,
+ * Users page. Admins can browse by State or Subgroup, or list all users. Regional Manager: a scoped,
  * read-only variant — NO Group View, only the Sales Officers of their own group, plus the same
  * Territory Plan button (opening their group's plan). Both reuse UsersTablePanel.
  */
@@ -63,7 +63,7 @@ export function UsersManagement({ role = Role.SUPER_ADMIN, groupId = null }: { r
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Users & States" subtitle="Manage users, states and district memberships." />
+      <PageHeader title="Users & States" subtitle="Manage users, states and subgroup memberships." />
       <div className="inline-flex rounded-md border bg-background p-0.5 text-sm">
         {(Object.keys(views) as View[]).map((v) => (
           <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={cn("rounded px-3 py-1.5 font-medium", view === v ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>
@@ -73,7 +73,7 @@ export function UsersManagement({ role = Role.SUPER_ADMIN, groupId = null }: { r
       </div>
       {view === "group" && <GroupCards onOpen={setGroup} />}
       {view === "all" && <AllUsersPanel />}
-      {view === "district" && <DistrictUsersView />}
+      {view === "subgroup" && <SubgroupUsersView />}
     </div>
   );
 }

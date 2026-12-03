@@ -60,6 +60,7 @@ model User {
   dailyWorkReviewsGiven    DailyWorkReview[]           @relation("DailyWorkReviewReviewer")
   dealerAssignments        DealerAssignment[]          @relation("OfficerDealers")
   districtMemberships      DistrictUser[]
+  subgroupMemberships      UserSubgroupMember[]
   importRecords            DealerImportRecord[]
   enrolledSchemePlans      DealerSchemePlan[]          @relation("EnrolledSchemePlans")
   rmActedSchemePlans       DealerSchemePlan[]          @relation("RmActedSchemePlans")
@@ -103,6 +104,30 @@ model UserGroup {
   schemeStates     SchemeState[]
   members          User[]
   districts        District[]
+  subgroups        UserSubgroup[]
+}
+
+/// A user-managed roster under a State, independent of Party Planning districts.
+model UserSubgroup {
+  id          String               @id @default(cuid())
+  groupId     String
+  name        String
+  nameKey     String
+  createdAt   DateTime             @default(now())
+  group       UserGroup            @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  memberships UserSubgroupMember[]
+
+  @@unique([groupId, nameKey])
+}
+
+model UserSubgroupMember {
+  subgroupId String
+  userId     String
+  subgroup   UserSubgroup @relation(fields: [subgroupId], references: [id], onDelete: Cascade)
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([subgroupId, userId])
+  @@index([userId])
 }
 
 /// Commercial Scheme Master. This is intentionally independent of sales planning in Phase 1;
@@ -2350,7 +2375,7 @@ model District {
   @@index([groupId, isActive])
 }
 
-/// A district roster is independent of the user's state and territory.
+/// Legacy user assignments from District View, retained for history.
 model DistrictUser {
   districtId String
   userId     String

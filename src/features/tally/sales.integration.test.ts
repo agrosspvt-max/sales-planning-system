@@ -1283,6 +1283,14 @@ async function main() {
     assert.equal(splitProduct.creditNotes.amount, -5);
     assert.equal(splitProduct.creditNotes.quantity, 0);
     assert.equal(splitProduct.net.amount, Number(beforeSplitActual.amount.add(75)));
+    const otherState = await prisma.userGroup.create({ data: { name: "Other state in dealer breakdown" } });
+    try {
+      const multiStateRead = await readBills("a", { stateIds: [otherState.id, group.id] });
+      assert.deepEqual(multiStateRead, splitRead, "adding another state keeps the dealer's bills and sales/returns/credit breakdown");
+      assert.equal((await readBills("a", { stateIds: [otherState.id] })).bills.length, 0, "a dealer outside the selected states has no bills");
+    } finally {
+      await prisma.userGroup.delete({ where: { id: otherState.id } });
+    }
     assert.equal(splitRead.bills.find((row) => row.number === "SPLIT-3")!.unallocatedAmount, -12);
     const ledgerBill = splitRead.bills.find(row => row.number === "SPLIT-3")!;
     assert.equal(ledgerBill.amounts?.withoutGst, "-12.00");
@@ -1568,7 +1576,7 @@ async function main() {
   });
   await assert.rejects(
     missingProducts.missingProductsStatus({ ...actor, role: db.Role.SALES_OFFICER }),
-    /Super Admin/,
+    (error: unknown) => error instanceof ApiError && error.status === 403,
   );
   assert.equal(mixedSummary.held.some((dealer) => dealer.dealerId === "a"), false);
   assert.deepEqual(mixedSummary.unmatchedProducts[0].stockItems, ["MAXX CELODI (50X160)GM"]);

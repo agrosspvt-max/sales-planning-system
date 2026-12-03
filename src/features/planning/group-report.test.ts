@@ -26,6 +26,15 @@ assert.deepEqual(durationValues(row),[300,20,280,5,295,30,5,25,3000,1500,500]);
 assert.equal(row.actualNbv,250);assert.equal(result.dealerCredits![0].notes.length,1);
 assert.equal(result.officers.total,1);assert.equal(result.officers.includedCount,1);
 assert.equal(JSON.stringify(sources),before,"merging cannot modify stored/source report figures");
+const scopedBill = { snapshotId: "november-bills", monthKey: "2026-11" };
+const combinedBills = mergeGroupReports([
+  sources[0],
+  { ...sources[1], dealerBillScope: [scopedBill], dealerBillHistoryIncomplete: false },
+  { ...sources[1], dealerBillScope: [scopedBill], dealerBillHistoryIncomplete: true },
+]);
+assert.deepEqual(combinedBills.dealerBillScope, [scopedBill], "keep a later state's bill scope and deduplicate overlapping snapshots");
+assert.equal(combinedBills.dealerBillHistoryIncomplete, true, "a later scope can contain sales with no bill evidence");
+assert.equal(result.dealerBillScope, undefined, "ordinary reports do not carry bill scopes");
 const financialRow = {dealerId:"dealer",name:"Dealer",productId:"product",productName:"Product",nbvPercent:.5,planAmount:3000,planNbv:1500,actualQty:5,actualAmount:-500.25,actualNbv:-250.125,actualUnits:[{unit:"kg",quantity:5}]};
 const wire = encodeGroupReport({...result,dealerProducts:[financialRow],filter:{...result.filter,groupBy:"dealer"}});
 assert.equal(wire.dealerProducts,undefined);

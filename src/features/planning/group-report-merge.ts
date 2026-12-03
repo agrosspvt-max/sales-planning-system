@@ -129,6 +129,11 @@ export function mergeGroupReports(reports: GroupProductPlan[]): GroupProductPlan
   result.products = [...products.values()]; result.dealerProducts = [...dealers.values()];
   result.creditDealerProducts = result.dealerProducts; result.dealerCredits = [...credits.values()];
   result.officers = { total: included.size + excluded.length, includedCount: included.size, byBucket, excluded, withUnplannedSales: refs("withUnplannedSales") };
+  // Keep every already-authorized snapshot for the requested dealer, including later states.
+  if (reports.some(report => report.dealerBillScope !== undefined)) {
+    result.dealerBillScope = unique(reports.flatMap(report => report.dealerBillScope ?? []), scope => scope.snapshotId);
+    result.dealerBillHistoryIncomplete = reports.some(report => report.dealerBillHistoryIncomplete);
+  }
   delete result.calendarActuals; delete result.calendarCredits;
   return result;
 }

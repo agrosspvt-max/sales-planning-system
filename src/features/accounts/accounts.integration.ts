@@ -66,6 +66,20 @@ async function main() {
   assert.ok(!(await db.auditLog.findMany()).some(a => a.summary?.includes(body.password)));
 
   const officer = await db.user.create({ data: { name: "Test SO", username: "account_test_so", role: Role.SALES_OFFICER, passwordHash: "not-a-login-fixture" } });
+  const previousOfficer = await db.user.create({ data: { name: "Previous SO", username: "account_test_previous_so", role: Role.SALES_OFFICER, passwordHash: "not-a-login-fixture" } });
+  const assignedDealer = await db.dealer.create({ data: { name: "Currently assigned dealer" } });
+  const inactiveDealer = await db.dealer.create({ data: { name: "Inactive assigned dealer", isActive: false, status: "INACTIVE" } });
+  const oldAssignment = new Date("2026-01-01");
+  const currentAssignment = new Date("2026-06-01");
+  await db.dealerAssignment.createMany({ data: [
+    { dealerId: assignedDealer.id, officerId: previousOfficer.id, effectiveFrom: oldAssignment, effectiveTo: currentAssignment },
+    { dealerId: assignedDealer.id, officerId: previousOfficer.id, effectiveFrom: oldAssignment },
+    { dealerId: assignedDealer.id, officerId: officer.id, effectiveFrom: currentAssignment },
+    { dealerId: inactiveDealer.id, officerId: officer.id, effectiveFrom: currentAssignment },
+  ] });
+  const dealerCounts = new Map((await users.listOfficers(root)).map(row => [row.id, row.dealerCount]));
+  assert.equal(dealerCounts.get(previousOfficer.id), 0, "ended assignments and stale open rows do not inflate the previous officer's count");
+  assert.equal(dealerCounts.get(officer.id), 1, "the current active dealer counts once under the current officer");
   const dealer = await db.dealer.create({ data: { name: "Test Dealer" } });
   const request = await db.cnRequest.create({ data: { officerId: officer.id, dealerId: dealer.id, cnType: "Freight", details: "Account permission regression" } });
   const accepted = { status: "ACCEPTED_NOT_POSTED", reason: "OTHER", acceptanceReasonDetails: "Test only", cnExpiryDays: 30 };

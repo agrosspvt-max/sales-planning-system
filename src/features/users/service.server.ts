@@ -9,6 +9,7 @@ import { ApiError, invalidateAuthCache, type AuthContext } from "@/lib/http";
 import { writeAudit } from "@/lib/audit";
 import { protectManagedUser } from "@/features/accounts/service.server";
 import { ROLE_LABELS } from "@/lib/rbac";
+import { getCurrentOwnerByDealer } from "@/lib/scope";
 
 /**
  * User & Organization management. Reuses the existing User model, bcrypt hashing and audit —
@@ -206,7 +207,7 @@ export async function deleteUser(ctx: AuthContext, userId: string) {
 export type UserFilter = "active" | "inactive" | "deleted" | "all";
 
 /** Sales Officers (and, when includeManagers=true, Regional Managers) for the management UI, with
- *  group + assigned-dealer counts. Soft-deleted hidden unless explicitly requested. Optionally scoped
+ *  group + current active dealer counts. Soft-deleted hidden unless explicitly requested. Optionally scoped
  *  to one group. `includeManagers` defaults FALSE so planning officer-selectors that reuse this stay
  *  Sales-Officer-only; only the Users page opts in to also list RMs. Server-side filtering. */
 export async function listOfficers(ctx: AuthContext, filter: UserFilter = "active", groupId?: string, includeManagers = false) {
@@ -235,12 +236,21 @@ export async function listOfficers(ctx: AuthContext, filter: UserFilter = "activ
     select: {
       id: true, name: true, username: true, role: true, isActive: true, deletedAt: true, territory: true,
       group: { select: { id: true, name: true } },
-      _count: { select: { dealerAssignments: true } },
+      dealerAssignments: {
+        where: { effectiveTo: null, dealer: { isActive: true, deletedAt: null } },
+        select: { dealerId: true },
+      },
     },
   })) as {
     id: string; name: string; username: string; role: Role; isActive: boolean; deletedAt: Date | null; territory: string | null;
-    group: { id: string; name: string } | null; _count: { dealerAssignments: number };
+    group: { id: string; name: string } | null; dealerAssignments: { dealerId: string }[];
   }[];
+
+  const ownerByDealer = await getCurrentOwnerByDealer(rows.flatMap(user => user.dealerAssignments.map(({ dealerId }) => dealerId)));
+  const dealerCounts = new Map<string, number>();
+  for (const officerId of ownerByDealer.values()) {
+    dealerCounts.set(officerId, (dealerCounts.get(officerId) ?? 0) + 1);
+  }
 
   return rows.map((u) => ({
     id: u.id,
@@ -253,6 +263,6 @@ export async function listOfficers(ctx: AuthContext, filter: UserFilter = "activ
     groupId: u.group?.id ?? null,
     groupName: u.group?.name ?? null,
     territory: u.territory ?? null,
-    dealerCount: u._count.dealerAssignments,
+    dealerCount: dealerCounts.get(u.id) ?? 0,
   }));
 }

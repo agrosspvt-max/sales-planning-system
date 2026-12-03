@@ -59,6 +59,7 @@ model User {
   dailyWorkReviews         DailyWorkReview[]           @relation("DailyWorkReviewOfficer")
   dailyWorkReviewsGiven    DailyWorkReview[]           @relation("DailyWorkReviewReviewer")
   dealerAssignments        DealerAssignment[]          @relation("OfficerDealers")
+  districtMemberships      DistrictUser[]
   importRecords            DealerImportRecord[]
   enrolledSchemePlans      DealerSchemePlan[]          @relation("EnrolledSchemePlans")
   rmActedSchemePlans       DealerSchemePlan[]          @relation("RmActedSchemePlans")
@@ -2343,9 +2344,21 @@ model District {
   aliases        DistrictAlias[]
   mappings       DealerMarketMapping[]
   marketRequests MarketRequest[]
+  memberships    DistrictUser[]
 
   @@unique([groupId, nameKey])
   @@index([groupId, isActive])
+}
+
+/// A district roster is independent of the user's state and territory.
+model DistrictUser {
+  districtId String
+  userId     String
+  district   District @relation(fields: [districtId], references: [id], onDelete: Cascade)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([districtId, userId])
+  @@index([userId])
 }
 
 /// An APPROVED alternative spelling of a district ("Barabanki" for "Bara Banki"), unique within the state. Used only to resolve imported /

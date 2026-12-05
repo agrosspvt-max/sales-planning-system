@@ -13,7 +13,7 @@ import { loadEffectiveProduct } from "@/features/products/merge.server";
 import { loadDealerAliasNameMap } from "@/lib/dealer-display-name.server";
 import { getCurrentOwnerByDealer } from "@/lib/scope";
 import { isCurrentlyOwnedBy } from "@/lib/dealer-ownership";
-import { compareSalesPlans, includesTerritorySale } from "./territory-sales";
+import { compareSalesPlans, includesTerritorySale, isSeasonalPlanMember, seasonalBucketByDealer } from "./territory-sales";
 import { deriveTerritoryPlanMetrics } from "./group-plan-metrics";
 import type { DealerProductFinancialRow } from "./group-dealer-summary";
 import type { PlanSplit } from "./product-plan-views";
@@ -38,10 +38,14 @@ function num(d: unknown): number {
  *   - Submitted = status ∈ {PENDING_RM, PENDING_ADMIN}          (the app's PENDING set)
  *   - Draft     = status ∈ {DRAFT, RETURNED, REJECTED}          (the app's EDITABLE set)
  *
- * Filtering (per the requirement, the two are never mixed):
- *   - Seasonal Total  → filters SEASONAL plans by bucket; one representative plan per officer per bucket
+ * Which DEALERS a status filter shows is decided by SEASONAL plans only (`seasonalBucketByDealer`): with
+ * Approved ticked, only dealers in an approved seasonal plan appear, and their sales count in every month of
+ * the period whatever that month's monthly plan status. Unplanned adds every dealer not in an approved
+ * seasonal plan. Plan FIGURES keep their own plan's status:
+ *   - Seasonal Total  → SEASONAL plans by bucket; one representative plan per officer per bucket
  *                       (Approved→active approved version, Submitted→latest pending, Draft→latest editable).
- *   - Specific Month / Month Range → filters MONTHLY plans by bucket (MonthlyPlan.status per season-month).
+ *   - Specific Month / Month Range / Planned (All Months) → MONTHLY plan quantities count only when that
+ *                       month's MonthlyPlan.status is in the selected bucket AND the dealer is selected.
  *
  * Single source of truth: every value is emitted as an atomic `Contribution` (officer→dealer→plan[→month]).
  * A product's `total` and `byBucket` totals are the SUM of its contributions, so the drawer breakdown and
@@ -457,6 +461,9 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
       const plan = planById.get(pd.seasonPlanId);
       if (!plan) continue;
       if (!isCurrentlyOwnedBy(seasonalOwnerByDealer.get(pd.dealer.id), plan.officerId)) continue;
+      // Only dealers genuinely IN this seasonal plan contribute its figures (not No Plan, not added from Monthly
+      // Planning, not only Additional / Auto Added products) — the same membership that decides their status.
+      if (!isSeasonalPlanMember(pd)) continue;
       const isBaseline = baselineRepIds.has(pd.seasonPlanId);
       const periodBucket = repPlanBucket.get(pd.seasonPlanId); // set only for period (selected) reps
       const approvedSeasonDealer = approvedRepIds.has(pd.seasonPlanId) && !pd.noPlan && !pd.fromMonthlyPlan;
@@ -512,10 +519,14 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
         where: { seasonPlanId: { in: allPlanIds }, dealer: { deletedAt: null } },
         select: {
           seasonPlanId: true,
+          noPlan: true,
+          fromMonthlyPlan: true,
           dealer: { select: { id: true, name: true, isActive: true, status: true } },
           lines: {
             select: {
               productId: true,
+              isAdditional: true,
+              isAutoAdded: true,
               rateSnapshot: true,
               nbvPercentSnapshot: true,
               product: { select: { name: true, technicalName: true, rate: true, nbvPercent: true } },
@@ -526,7 +537,13 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
     }),
   ]);
   const monthlyOwnerByDealer = await getCurrentOwnerByDealer(monthlyDealers.map((pd) => pd.dealer.id));
-  const monthlyStatus = new Map(monthlyPlans.map((p) => [`${p.seasonPlanId}:${p.seasonMonthId}`, p.status]));
+  // The status filter selects DEALERS by their seasonal plan only (see the file header): approved when the
+  // current owner's representative approved seasonal plan holds the dealer, else submitted/draft, else none.
+  const repPlanStatus = new Map<string, StatusBucket>();
+  for (const [key, p] of repByOfficerBucket) repPlanStatus.set(p.id, key.split(":")[1] as StatusBucket);
+  const dealerSeasonBucket = seasonalBucketByDealer(monthlyDealers, repPlanStatus, (pd) =>
+    isCurrentlyOwnedBy(monthlyOwnerByDealer.get(pd.dealer.id), planById.get(pd.seasonPlanId)!.officerId));
+  const seasonBucketOf = (dealerId: string): StatusBucket | null => dealerSeasonBucket.get(dealerId) ?? null;
   const mpBucket = new Map<string, { bucket: StatusBucket; status: string }>();
   const mpBaseline = new Set<string>();
   for (const mp of monthlyPlans) {
@@ -543,6 +560,12 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
       const plan = planById.get(pd.seasonPlanId);
       if (!plan) continue;
       if (!isCurrentlyOwnedBy(monthlyOwnerByDealer.get(pd.dealer.id), plan.officerId)) continue;
+      // Monthly plan quantities need BOTH: the month plan's own status in the bucket (below) and the dealer
+      // selected by its seasonal status — the same dealer gate as sales, for the period and for the baseline.
+      const dealerBucket = seasonBucketOf(pd.dealer.id);
+      const dealerInBaseline = includesTerritorySale(dealerBucket, baselineBuckets, includeUnplanned);
+      const dealerInPeriod = includesTerritorySale(dealerBucket, selected, includeUnplanned);
+      if (!dealerInBaseline && !dealerInPeriod) continue;
       for (const l of pd.lines) {
         if (excludedProduct(l) || !l.monthlyEntries.some(entry => monthNameById.has(entry.seasonMonthId))) continue;
         const row = ensureRow(l);
@@ -552,8 +575,8 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
         for (const e of l.monthlyEntries) {
           const key = `${pd.seasonPlanId}:${e.seasonMonthId}`;
           if (!monthNameById.has(e.seasonMonthId)) continue;
-          const inBaseline = mpBaseline.has(key);
-          const mp = mpBucket.get(key);
+          const inBaseline = dealerInBaseline && mpBaseline.has(key);
+          const mp = dealerInPeriod ? mpBucket.get(key) : undefined;
           if (!inBaseline && !mp) continue; // this month is in neither the baseline nor a selected bucket
           const planInput = valueMonthly ? num(e.planValue ?? 0) : num(e.planQty);
           const fig = figuresForMode(monthlyMode, planInput, rate, nbvPct);
@@ -685,8 +708,9 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
       const officerId = actualOwners.get(dealer.id) ?? monthlyOwnerByDealer.get(dealer.id)
         ?? (pd ? planById.get(pd.seasonPlanId)?.officerId : undefined);
       if (!officerId || !officerName.has(officerId)) return;
-      const state = pd ? monthlyStatus.get(`${pd.seasonPlanId}:${monthId}`) : undefined;
-      const bucket = state ? bucketOfStatus(state) : null;
+      // Seasonal status only: a dealer in an approved seasonal plan counts as Approved in EVERY month, whether or
+      // not that month has an approved monthly plan.
+      const bucket = seasonBucketOf(dealer.id);
       const inSeason = includesTerritorySale(bucket, baselineBuckets, includeUnplanned);
       const inPeriod = (isTotal || selectedMonthSet.has(monthId))
         && includesTerritorySale(bucket, selected, includeUnplanned);
@@ -749,7 +773,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
       where: { id: { in: pendingIds }, deletedAt: null },
       select: { id: true, name: true },
     }) : []).map(dealer => [dealer.id, dealer]));
-    // Bill reads reuse the same ownership, month and monthly-status policy as the
+    // Bill reads reuse the same ownership, month and seasonal-status policy as the
     // actuals below. This internal scope is only requested by the dealer bill API.
     const billPlan = billDealerId ? dealerPlans.get(billDealerId) : undefined;
     const billOwner = billDealerId ? (await getCurrentOwnerByDealer([billDealerId])).get(billDealerId)
@@ -758,10 +782,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
     for (const snapshot of snapshots) {
       const monthId = monthByKey.get(snapshot.monthKey)!;
       if (billDealerId && billOwner && officerName.has(billOwner) && snapshot.actualDealerIds.includes(billDealerId)) {
-        const pd = dealerPlans.get(billDealerId);
-        const state = pd ? monthlyStatus.get(`${pd.seasonPlanId}:${monthId}`) : undefined;
-        const bucket = state ? bucketOfStatus(state) : null;
-        if ((isTotal || selectedMonthSet.has(monthId)) && includesTerritorySale(bucket, selected, includeUnplanned))
+        if ((isTotal || selectedMonthSet.has(monthId)) && includesTerritorySale(seasonBucketOf(billDealerId), selected, includeUnplanned))
           dealerBillScope.push({ snapshotId: snapshot.id, monthKey: snapshot.monthKey });
       }
       const review = salesProductReview(snapshot.summary);
@@ -812,7 +833,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
     if (tallySales) {
       // Dealer-level financial notes have no stock lines and therefore cannot be
       // deducted again through product actuals. Read them once for this report,
-      // using the same exact names, current owner and monthly approval policy.
+      // using the same exact names, current owner and seasonal-status policy.
       const [allDealers, aliases] = await Promise.all([
         prisma.dealer.findMany({ where: { deletedAt: null }, select: { id: true, name: true } }),
         prisma.dealerAlias.findMany({ select: { tallyName: true, systemDealerId: true } }),
@@ -833,15 +854,10 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
       };
       const ownership = (dealerId: string) => owners.get(dealerId) ?? monthlyOwnerByDealer.get(dealerId)
         ?? (dealerPlans.has(dealerId) ? planById.get(dealerPlans.get(dealerId)!.seasonPlanId)?.officerId : undefined);
-      const monthlyBucket = (dealerId: string, monthId: string) => {
-        const pd = dealerPlans.get(dealerId);
-        const status = pd ? monthlyStatus.get(`${pd.seasonPlanId}:${monthId}`) : undefined;
-        return status ? bucketOfStatus(status) : null;
-      };
       const included = (dealerId: string, monthId: string) => {
         const owner = ownership(dealerId);
         return !!owner && officerName.has(owner) && (isTotal || selectedMonthSet.has(monthId))
-          && includesTerritorySale(monthlyBucket(dealerId, monthId), selected, includeUnplanned);
+          && includesTerritorySale(seasonBucketOf(dealerId), selected, includeUnplanned);
       };
       const scopedSnapshots = snapshots.filter((snapshot) => isTotal || selectedMonthSet.has(monthByKey.get(snapshot.monthKey)!));
       const snapshotById = new Map(scopedSnapshots.map((snapshot) => [snapshot.id, snapshot]));
@@ -903,7 +919,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
           taxes: amounts.taxes,
         });
         const owner = ownership(dealerId)!;
-        const bucket = monthlyBucket(dealerId, monthId);
+        const bucket = seasonBucketOf(dealerId);
         if (dealerView && bucket) officersByBucket[bucket].add(owner);
         if (includeUnplanned && bucket !== "approved") unplannedOfficers.add(owner);
       }

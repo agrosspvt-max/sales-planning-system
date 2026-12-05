@@ -71,21 +71,23 @@ const row = (report: { products: { productId: string; seasonSales: number; actua
 async function main() {
   const { getGroupProductPlan } = service([july]);
 
-  // Approved only: July (approved monthly plan) from the upload store, not the older MonthlyEntry 5.
+  // Approved only: dealer A is in the approved seasonal plan, so EVERY month counts — July from the upload store
+  // (replacing the older MonthlyEntry 5) and August from its plan-line actual, although August has no monthly plan.
   const approved = await getGroupProductPlan(admin, "cg", "kharif", filter(false));
-  assert.equal(row(approved, X).seasonSales, 10, "July X comes from the uploaded month, replacing the older plan-line actual");
-  assert.equal(row(approved, X).actual.qty, 10);
+  assert.equal(row(approved, X).seasonSales, 10 + 7, "July X comes from the uploaded month (not the older plan-line 5); August counts too");
+  assert.equal(row(approved, X).actual.qty, 10 + 7);
   assert.equal(row(approved, Y).actual.qty, 2);
+  assert.ok(!approved.creditDealerProducts?.some((dealer) => dealer.dealerId === B), "the dealer without a seasonal plan is not Approved");
   assert.equal(approved.filter.includeUnplanned, false);
-  console.log("  ok  approved months read the uploaded month store; older plan-line actuals are replaced");
+  console.log("  ok  approved seasonal dealers count in every month; the upload store replaces older plan-line actuals");
 
-  // Unplanned: the dealer without any plan (July) and the planned dealer's August without a monthly plan.
+  // Unplanned adds the dealer that is in no seasonal plan.
   const all = await getGroupProductPlan(admin, "cg", "kharif", filter(true));
   assert.equal(row(all, X).actual.qty, 10 + 4 + 7, "July upload (A 10, B 4) + August fallback (A 7)");
   assert.equal(row(all, X).actual.amount, 100 + 40 + 70);
   assert.deepEqual(plain(all.officers.withUnplannedSales?.map((officer) => officer.id)), [O1]);
   assert.ok(all.creditDealerProducts?.some((dealer) => dealer.dealerId === B), "sidebar rows list the dealer without a plan");
-  console.log("  ok  Unplanned adds dealers without a plan and months without a monthly plan");
+  console.log("  ok  Unplanned adds dealers that are not in an approved seasonal plan");
 
   // Plan View: Planned = dealer has a seasonal target for the product; everything else is Unplanned.
   const splits = computePlanSplits(all.products, all.dealerProducts ?? []);

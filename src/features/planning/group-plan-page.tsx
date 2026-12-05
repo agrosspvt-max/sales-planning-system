@@ -565,7 +565,7 @@ export function StatusFilter({ buckets, onToggle, unplanned, compact = false }: 
         </label>
       ))}
       {unplanned && (
-        <label className="flex cursor-pointer items-center gap-1.5" title={unplanned.title ?? "Actuals for months without an approved monthly plan"}>
+        <label className="flex cursor-pointer items-center gap-1.5" title={unplanned.title ?? "Sales of dealers not in an approved seasonal plan"}>
           <input type="checkbox" className="h-4 w-4" checked={unplanned.checked} onChange={unplanned.onToggle} />
           {t("territory.filter.unplanned")}
         </label>

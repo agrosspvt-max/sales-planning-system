@@ -14,7 +14,6 @@ import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { PageHeader } from "@/components/layout/page-header";
 
 /* --------------------------------- API shapes (mirror scheme-payments.server) --------------------------------- */
 
@@ -107,12 +106,6 @@ export function SchemePaymentsPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader
-        crumbs={[{ label: "Planning" }, { label: "Payments" }]}
-        title="Payments"
-        subtitle="Record and review payments received on enrolled schemes and verified part bills. Payments are the source of truth for money received."
-      />
-
       {/* Filters */}
       <div className="grid gap-3 rounded-lg border bg-muted/20 p-3 md:grid-cols-3">
         <div className="space-y-1.5">

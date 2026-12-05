@@ -136,7 +136,7 @@ export function GroupRecovery({ stateIds = [], periodQuery, toolbarTarget, group
       <StatusFilter compact buckets={buckets} onToggle={toggleBucket} unplanned={showUnplanned ? {
         checked: includeUnplanned,
         onToggle: () => {if (includeUnplanned && !buckets.length) setBuckets(["approved"]);setIncludeUnplanned(!includeUnplanned);},
-        title: "Recovery actuals without an approved Recovery plan",
+        title: "Recovery actuals for dealers without an approved seasonal plan",
       } : undefined}/>
       {periodQuery.view !== "month" && <label className="block space-y-1 text-sm"><span>{label("territory.filter.recoveryMonth")}</span><NativeSelect aria-label={label("territory.filter.recoveryMonth")} options={months.map(m=>({value:m.id,label:m.name}))} value={monthValue} onChange={event=>setMonthSelection({scope:periodKey,id:event.target.value})}/></label>}
       <p className="text-xs text-muted-foreground">Recovery shows one month at a time, so outstanding balances are counted once.</p>
@@ -173,7 +173,7 @@ export function GroupRecovery({ stateIds = [], periodQuery, toolbarTarget, group
                   ? recoveryMonthTotals(r.dealers, storedMonth, "ratioOfSums")
                   : recoveryWeekTotals(r.dealers, storedWeek, weekNo, weekCount);
                 return (
-                  <TableRow key={r.officerId}>
+                  <TableRow key={`${r.officerId}:${r.bucket}`}>
                     <TableCell className="font-medium">
                       <button className="inline-flex items-center gap-1 text-left text-primary hover:underline" onClick={() => setDrawer(r)}>
                         {r.officerName} <ChevronRight className="h-3.5 w-3.5" />

@@ -105,8 +105,13 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
   return <div className="space-y-4">
     <PageHeader crumbs={access.isAdmin ? [{ label: "Masters" }, { label: "Users", href: "/masters/users" }, { label: groupName }, { label: "Territory Plan" }]
       : [{ label: "Planning" }, { label: "Sales Planning", href: "/planning/sales" }, { label: groupName }, { label: "Territory Plan" }]}
-      title={`${selectedStateLabel} — Territory Plan`} subtitle="Read-only planning and sales across the selected team.">
-      <div className="flex flex-wrap items-center gap-2" aria-label="Report filters">
+      title={`${selectedStateLabel} — Territory Plan`} subtitle="Read-only planning and sales across the selected team." />
+    {optionsError && <p role="alert" className="text-sm text-destructive">Unable to load report filters. Refresh the page.</p>}
+    <div className="flex flex-wrap gap-1 border-b">
+      {([{ key: "territory", labelKey: "territory.tab.dealerSummary" }, { key: "product", labelKey: "territory.tab.productPlan" }, { key: "dealer-plan", labelKey: "territory.tab.dealerPlan" }, { key: "recovery", labelKey: "territory.tab.recovery" }] as { key: Tab; labelKey: LabelKey }[]).map(item => <button key={item.key} id={`territory-tab-${item.key}`} type="button" aria-pressed={tab === item.key} onClick={() => setTab(item.key)} className={cn("border-b-2 px-3 py-2 text-sm font-medium transition-colors",tab === item.key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>{t(item.labelKey)}</button>)}
+    </div>
+    <section className="space-y-4" aria-labelledby={`territory-tab-${tab}`}>
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Report filters">
         <details className="relative">
           <summary className="max-w-52 cursor-pointer truncate rounded-md border bg-background px-3 py-2 text-sm">{t("territory.action.states")}: {selectedStateLabel}</summary>
           <div className="absolute left-0 z-30 mt-1 min-w-48 rounded-md border bg-background p-3 shadow-lg">
@@ -125,13 +130,9 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
         <ReportPeriodPicker value={selection} seasons={seasons} onChange={setPeriod}/>
         <div ref={setToolbarTarget} className="contents"/>
       </div>
-    </PageHeader>
-    {optionsError && <p role="alert" className="text-sm text-destructive">Unable to load report filters. Refresh the page.</p>}
-    <div className="flex flex-wrap gap-1 border-b">
-      {([{ key: "territory", labelKey: "territory.tab.dealerSummary" }, { key: "product", labelKey: "territory.tab.productPlan" }, { key: "dealer-plan", labelKey: "territory.tab.dealerPlan" }, { key: "recovery", labelKey: "territory.tab.recovery" }] as { key: Tab; labelKey: LabelKey }[]).map(item => <button key={item.key} onClick={() => setTab(item.key)} className={cn("border-b-2 px-3 py-2 text-sm font-medium transition-colors",tab === item.key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>{t(item.labelKey)}</button>)}
-    </div>
-    {tab === "recovery" ? <GroupRecovery stateIds={stateIds} periodQuery={periodQuery} toolbarTarget={toolbarTarget} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} showUnplanned={recoveryUnplanned}/>
-      : <GroupSalesPlan stateIds={stateIds} periodQuery={periodQuery} periodCaption={periodCaption} toolbarTarget={toolbarTarget} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} officerLabel={lockedOfficer?.name ?? officers?.find(officer => officer.id === officerId)?.name ?? "All Team Members"} showUnplanned={showUnplanned} dealerView={tab === "territory"} canExport={access.isAdmin} canChooseSeasonMetrics={access.isAdmin} tallySales={!!access.tallySales}/>}
+      {tab === "recovery" ? <GroupRecovery stateIds={stateIds} periodQuery={periodQuery} toolbarTarget={toolbarTarget} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} showUnplanned={recoveryUnplanned}/>
+        : <GroupSalesPlan stateIds={stateIds} periodQuery={periodQuery} periodCaption={periodCaption} toolbarTarget={toolbarTarget} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} officerLabel={lockedOfficer?.name ?? officers?.find(officer => officer.id === officerId)?.name ?? "All Team Members"} showUnplanned={showUnplanned} dealerView={tab === "territory"} canExport={access.isAdmin} canChooseSeasonMetrics={access.isAdmin} tallySales={!!access.tallySales}/>}
+    </section>
   </div>;
 }
 
@@ -560,7 +561,8 @@ export function StatusFilter({ buckets, onToggle, unplanned, compact = false }: 
     <div className={cn("items-center gap-3 text-sm", compact ? "flex flex-wrap" : "inline-flex rounded-md border bg-background px-3 py-1.5")}>
       <span className="font-medium text-muted-foreground">{t("territory.filter.includedPlans")}</span>
       {ALL_BUCKETS.map((b) => (
-        <label key={b} className="flex cursor-pointer items-center gap-1.5">
+        <label key={b} className="flex cursor-pointer items-center gap-1.5"
+          title={b === "approved" ? "Dealers with a product in an approved seasonal plan" : undefined}>
           <input type="checkbox" className="h-4 w-4" checked={buckets.includes(b)} onChange={() => onToggle(b)} />
           {t(BUCKET_KEY[b])}
         </label>

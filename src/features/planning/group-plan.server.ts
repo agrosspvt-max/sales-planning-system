@@ -42,8 +42,7 @@ function num(d: unknown): number {
  * Approved ticked, only dealers in an approved seasonal plan appear, and their sales count in every month of
  * the period whatever that month's monthly plan status. Unplanned adds every dealer not in an approved
  * seasonal plan. Plan FIGURES keep their own plan's status:
- *   - Seasonal Total  → SEASONAL plans by bucket; one representative plan per officer per bucket
- *                       (Approved→active approved version, Submitted→latest pending, Draft→latest editable).
+ *   - Seasonal Total  → one approved version per dealer, and the latest submitted or draft plan per officer.
  *   - Specific Month / Month Range / Planned (All Months) → MONTHLY plan quantities count only when that
  *                       month's MonthlyPlan.status is in the selected bucket AND the dealer is selected.
  *
@@ -305,12 +304,11 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
   // caller chose "Follow Selected Filters". These drive ONLY the 5 Season Baseline columns (+ amounts).
   const baselineBuckets: Set<StatusBucket> = filter.seasonMetrics === "filters" ? selected : new Set<StatusBucket>(["approved"]);
   const classifyPlanView = filter.productView === "plan" && !filter.noSeasonTargets;
-  const approvedRepIds = new Set<string>();
+  const approvedPlanIds = new Set(filter.noSeasonTargets ? [] : seasonPlans.filter(plan => plan.status === "APPROVED").map(plan => plan.id));
   const baselineRepIds = new Set<string>(); // representative seasonal plan ids for the baseline buckets
   for (const [key, p] of repByOfficerBucket) {
     const b = key.split(":")[1] as StatusBucket;
     if (!filter.noSeasonTargets && baselineBuckets.has(b)) baselineRepIds.add(p.id);
-    if (classifyPlanView && b === "approved") approvedRepIds.add(p.id);
   }
 
   // Product Merge (Phase 12): resolve each line's product to its EFFECTIVE (survivor) identity so a
@@ -407,13 +405,12 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
     isExcludedSalesProduct(line.product.name) ||
     isExcludedSalesProduct(eff.meta(eff.effId(line.productId))?.name ?? "");
 
-  // ===== SEASONAL pass (ALWAYS runs). Loads BOTH the Season-Baseline representative plans and the
-  // period (Seasonal-Total) representative plans in ONE query. Baseline plans feed Season Qty / Season
-  // Sales (+ amounts); period plans feed the period columns via addContribution. Reuses figuresForMode.
-  const repIds = [...new Set([...baselineRepIds, ...repPlanBucket.keys(), ...approvedRepIds])];
+  // Seasonal plans supply dealer membership, season baselines and Seasonal Total figures.
+  const approvedByDealer = new Map<string, SeasonPlanRow>();
+  const repIds = [...new Set([...baselineRepIds, ...repPlanBucket.keys(), ...approvedPlanIds])];
   if (repIds.length > 0) {
     const planDealers = (await prisma.planDealer.findMany({
-      where: { seasonPlanId: { in: repIds }, dealer: { isActive: true, status: { not: "DEFAULTER" } } },
+      where: { seasonPlanId: { in: repIds }, dealer: { isActive: true, deletedAt: null, status: { not: "DEFAULTER" } } },
       select: {
         seasonPlanId: true,
         noPlan: true,
@@ -457,19 +454,30 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
     // away). This prevents a reassigned dealer from appearing — and being counted — under its OLD officer.
     // Historical PlanDealer rows are preserved; they are just excluded from this current-ownership aggregation.
     const seasonalOwnerByDealer = await getCurrentOwnerByDealer(planDealers.map((pd) => pd.dealer.id));
-    for (const pd of planDealers) {
+    const ownedMembers = planDealers.filter(pd => {
       const plan = planById.get(pd.seasonPlanId);
-      if (!plan) continue;
-      if (!isCurrentlyOwnedBy(seasonalOwnerByDealer.get(pd.dealer.id), plan.officerId)) continue;
-      // Only dealers genuinely IN this seasonal plan contribute its figures (not No Plan, not added from Monthly
-      // Planning, not only Additional / Auto Added products) — the same membership that decides their status.
-      if (!isSeasonalPlanMember(pd)) continue;
-      const isBaseline = baselineRepIds.has(pd.seasonPlanId);
-      const periodBucket = repPlanBucket.get(pd.seasonPlanId); // set only for period (selected) reps
-      const approvedSeasonDealer = approvedRepIds.has(pd.seasonPlanId) && !pd.noPlan && !pd.fromMonthlyPlan;
+      return plan && isCurrentlyOwnedBy(seasonalOwnerByDealer.get(pd.dealer.id), plan.officerId)
+        && isSeasonalPlanMember({ ...pd, lines: pd.lines.filter(line => !excludedProduct(line)) });
+    });
+    // Every approved version can qualify a dealer. Use one version per dealer for plan figures.
+    for (const pd of ownedMembers) {
+      if (!approvedPlanIds.has(pd.seasonPlanId)) continue;
+      const plan = planById.get(pd.seasonPlanId)!;
+      const previous = approvedByDealer.get(pd.dealer.id);
+      if (!previous || compareSalesPlans(plan, previous) < 0) approvedByDealer.set(pd.dealer.id, plan);
+    }
+    for (const pd of ownedMembers) {
+      const plan = planById.get(pd.seasonPlanId)!;
+      const preferred = approvedByDealer.get(pd.dealer.id)?.id === plan.id;
+      const isBaseline = plan.status === "APPROVED" ? preferred && baselineBuckets.has("approved") : baselineRepIds.has(plan.id);
+      const periodBucket = plan.status === "APPROVED"
+        ? (preferred && selected.has("approved") ? "approved" : undefined)
+        : repPlanBucket.get(plan.id);
+      const markApprovedProducts = approvedPlanIds.has(plan.id) &&
+        (classifyPlanView || (preferred && filter.dealerSummary && selected.has("approved")));
       const inPeriod = isTotal && !!periodBucket;
       for (const l of pd.lines) {
-        const approvedProduct = approvedSeasonDealer && !l.isAdditional && !l.isAutoAdded;
+        const approvedProduct = markApprovedProducts && !l.isAdditional && !l.isAutoAdded;
         if ((!isBaseline && !inPeriod && !approvedProduct) || excludedProduct(l)) continue;
         const row = ensureRow(l);
         if (approvedProduct) dealerFinancials(pd.dealer, row).approvedSeasonProduct = true;
@@ -537,13 +545,15 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
     }),
   ]);
   const monthlyOwnerByDealer = await getCurrentOwnerByDealer(monthlyDealers.map((pd) => pd.dealer.id));
-  // The status filter selects DEALERS by their seasonal plan only (see the file header): approved when the
-  // current owner's representative approved seasonal plan holds the dealer, else submitted/draft, else none.
+  // Approved membership is recorded across versions above. The other buckets use their representative plans.
   const repPlanStatus = new Map<string, StatusBucket>();
-  for (const [key, p] of repByOfficerBucket) repPlanStatus.set(p.id, key.split(":")[1] as StatusBucket);
+  for (const [key, p] of repByOfficerBucket) {
+    const bucket = key.split(":")[1] as StatusBucket;
+    if (bucket !== "approved") repPlanStatus.set(p.id, bucket);
+  }
   const dealerSeasonBucket = seasonalBucketByDealer(monthlyDealers, repPlanStatus, (pd) =>
     isCurrentlyOwnedBy(monthlyOwnerByDealer.get(pd.dealer.id), planById.get(pd.seasonPlanId)!.officerId));
-  const seasonBucketOf = (dealerId: string): StatusBucket | null => dealerSeasonBucket.get(dealerId) ?? null;
+  const seasonBucketOf = (dealerId: string): StatusBucket | null => approvedByDealer.has(dealerId) ? "approved" : dealerSeasonBucket.get(dealerId) ?? null;
   const mpBucket = new Map<string, { bucket: StatusBucket; status: string }>();
   const mpBaseline = new Set<string>();
   for (const mp of monthlyPlans) {
@@ -619,6 +629,8 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
     for (const pd of monthlyDealers) {
       const plan = planById.get(pd.seasonPlanId)!;
       if (!isCurrentlyOwnedBy(monthlyOwnerByDealer.get(pd.dealer.id), plan.officerId)) continue;
+      const approved = approvedByDealer.get(pd.dealer.id);
+      if (approved && approved.id !== pd.seasonPlanId) continue;
       const existing = dealerPlans.get(pd.dealer.id);
       if (!existing || compareSalesPlans(plan, planById.get(existing.seasonPlanId)!) < 0)
         dealerPlans.set(pd.dealer.id, pd);

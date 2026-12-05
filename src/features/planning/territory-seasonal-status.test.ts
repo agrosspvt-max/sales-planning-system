@@ -45,7 +45,10 @@ const uploads = [
   { monthKey: "2026-09", complete: true, coveredDealerIds: [], actuals: [sale("A", X, 9)] },
 ];
 
-function fakePrisma(tally?: { snapshots: unknown[] }) {
+function fakePrisma(tally?: { snapshots: unknown[] }, olderApproval = false) {
+  const dealerRows = olderApproval
+    ? [...planDealers, pd("p0", "A", [line(X, 900)]), pd("p0", "B", [line(Y, 50)])]
+    : planDealers;
   return {
     userGroup: { findUnique: async () => ({ name: "MP" }) },
     season: { findUnique: async () => ({ name: "Kharif", year: 2026, seasonalMode: "TOTAL_QUANTITY", monthlyMode: "TOTAL_QUANTITY",
@@ -57,7 +60,8 @@ function fakePrisma(tally?: { snapshots: unknown[] }) {
     packSize: { findMany: async () => [] },
     user: { findMany: async () => [{ id: O1, name: "Officer One" }, { id: O2, name: "Officer Two" }] },
     seasonPlan: { findMany: async () => [
-      { id: "p1", officerId: O1, version: 1, status: "APPROVED", isActiveVersion: true },
+      { id: "p1", officerId: O1, version: 2, status: "APPROVED", isActiveVersion: true },
+      ...(olderApproval ? [{ id: "p0", officerId: O1, version: 1, status: "APPROVED", isActiveVersion: false }] : []),
       { id: "p2", officerId: O2, version: 1, status: "PENDING_RM", isActiveVersion: false },
     ] },
     monthlyPlan: { findMany: async () => [
@@ -65,7 +69,7 @@ function fakePrisma(tally?: { snapshots: unknown[] }) {
       { seasonPlanId: "p1", seasonMonthId: "aug", status: "DRAFT" },
     ] },
     planDealer: { findMany: async ({ where }: { where: { seasonPlanId?: { in?: string[] } } }) =>
-      structuredClone(planDealers.filter((row) => !where.seasonPlanId?.in || where.seasonPlanId.in.includes(row.seasonPlanId))) },
+      structuredClone(dealerRows.filter((row) => !where.seasonPlanId?.in || where.seasonPlanId.in.includes(row.seasonPlanId))) },
     salesUploadMonth: { findMany: async () => structuredClone(uploads) },
     tallySalesSnapshot: { findMany: async (args: { select?: { actuals?: unknown } }) => {
       const snaps = tally?.snapshots ?? [];
@@ -76,9 +80,9 @@ function fakePrisma(tally?: { snapshots: unknown[] }) {
     dealerAlias: { findMany: async () => [] },
   };
 }
-function service(tally?: { snapshots: unknown[] }) {
+function service(tally?: { snapshots: unknown[] }, olderApproval = false) {
   return testLoader({
-    "@/lib/prisma": { prisma: fakePrisma(tally) },
+    "@/lib/prisma": { prisma: fakePrisma(tally, olderApproval) },
     "@/features/tally/rollout": { salesSyncEnabled: () => !!tally },
     "@/lib/http": { ApiError: TestApiError },
     "@/lib/scope": { getCurrentOwnerByDealer: async (ids: string[]) => new Map(ids.flatMap((id) => owners.has(id) ? [[id, owners.get(id)!]] : [])) },
@@ -131,6 +135,13 @@ async function main() {
   assert.equal(row(approved, X)!.total.qty, 100, "Seasonal Total plan: A only");
   assert.equal(row(approved, X)!.plannedAllMonths, 10, "Planned (All Months): A's approved Jul only — Aug is a draft month plan, C is not Approved");
   ok("Approved: plan figures exclude dealers outside the approved seasonal plan; month plans still need approval");
+
+  const fromEitherVersion = await service(undefined, true).getGroupProductPlan(admin, "mp", "kharif", query(["approved"]));
+  assert.deepEqual(dealersOf(fromEitherVersion), ["A", "B"]);
+  assert.equal(row(fromEitherVersion, X)!.actual.qty, 24, "B's sales count through the older approved seasonal plan");
+  assert.equal(row(fromEitherVersion, X)!.seasonQty, 100, "A's older approval does not double count its target");
+  assert.equal(row(fromEitherVersion, Y)!.seasonQty, 50, "B's only approved seasonal target counts");
+  ok("Approved qualifies dealers across versions and counts seasonal figures once per dealer");
 
   // Specific month views.
   const aug = await getGroupProductPlan(admin, "mp", "kharif", query(["approved"], { view: "month", monthIds: ["aug"] }));

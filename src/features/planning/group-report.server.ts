@@ -138,7 +138,7 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
       const plannedIn = new Map<string, Set<string>>();
       reports.forEach((report, index) => {
         for (const row of report.dealerProducts ?? []) {
-          if (!row.seasonAmount && !row.plannedAllMonthsAmount && !row.planAmount) continue;
+          if (!row.approvedSeasonProduct && !row.seasonAmount && !row.plannedAllMonthsAmount && !row.planAmount) continue;
           const seasons = plannedIn.get(row.dealerId) ?? new Set<string>();
           seasons.add(tasks[index].source.id);
           plannedIn.set(row.dealerId, seasons);

@@ -40,6 +40,10 @@ function makeFakePrisma() {
     user: {
       findMany: async () => [{ id: SUNIL, name: "Sunil" }, { id: SHIV, name: "Shivveer Singh" }],
     },
+    planDealer: { findMany: async () => [SUNIL, SHIV].flatMap(officerId => [D1, D2].map(dealerId => ({
+      dealerId, noPlan: false, fromMonthlyPlan: false, seasonPlan: { officerId },
+      lines: [{ isAdditional: false, isAutoAdded: false, productId: "seasonal-product", product: { name: "Seasonal Product" } }],
+    }))) },
     recoveryPlan: {
       findMany: async () => [
         // Sunil's plan still has BOTH dealers as historical RecoveryPlanDealer rows.
@@ -71,6 +75,8 @@ function loadService(prisma: object, ownerByDealer: Map<string, string>) {
     "@/features/recovery/recovery-calc": {},
     // Territory access (admin / own state / Sales Officer's own figures) is covered by territory-uploaded-sales.test.ts.
     "./territory-access": { territoryScope: () => ({}) },
+    "./territory-sales": localRequire(resolve("src/features/planning", "territory-sales.ts")),
+    "@/features/products/merge.server": { loadEffectiveProduct: async () => ({ effId: (id: string) => id, meta: () => null }) },
     "@/features/tally/rollout": { daybookSyncEnabled: () => daybookOn },
     "@/lib/dealer-display-name.server": { loadDealerAliasNameMap: async () => new Map() },
     // The authoritative current owner — the real function is tested separately; here we inject the known truth.
@@ -114,28 +120,41 @@ async function main() {
   const unplannedDealer = "unplanned-dealer";
   const fake = makeFakePrisma();
   const plans = await fake.recoveryPlan.findMany();
+  const approvedSeasonalDealers = await fake.planDealer.findMany();
+  const approvedDaybookDealer = "approved-without-recovery-plan";
+  fake.planDealer.findMany = async () => [
+    ...approvedSeasonalDealers.filter(row => row.dealerId !== D2),
+    { ...approvedSeasonalDealers.find(row => row.seasonPlan.officerId === SHIV)!, dealerId: approvedDaybookDealer },
+  ];
   plans[1].status = "DRAFT";
   plans[1].dealers[0].liveRecovery = 25;
   fake.recoveryPlan.findMany = async () => structuredClone(plans);
   fake.season.findUnique = async () => ({ name: "Kharif", year: 2026,
     months: [{ id: MONTH, name: "July", order: 1, calendarMonth: 7, calendarYear: 2026 }] });
   const fakeWithCoverage = { ...fake, tallyDaybookDealerMonth: { findMany: async () => [
+    { dealerId: approvedDaybookDealer, dealer: { name: "Approved seasonal dealer" }, liveRecovery: 10, srCr: 0 },
     { dealerId: unplannedDealer, dealer: { name: "Dealer without Recovery plan" }, liveRecovery: 50, srCr: 12 },
   ] } };
-  const unplannedSvc = loadService(fakeWithCoverage, new Map([[D1, SHIV], [D2, SHIV], [unplannedDealer, SHIV]]));
+  const unplannedSvc = loadService(fakeWithCoverage, new Map([[D1, SHIV], [D2, SHIV], [unplannedDealer, SHIV], [approvedDaybookDealer, SHIV]]));
+  const onlyApproved = await unplannedSvc.getGroupRecovery(ADMIN, GROUP, SEASON, MONTH, ["approved"]);
+  const approvedRow = onlyApproved.rows.find(row => row.officerId === SHIV && row.bucket === "approved")!;
+  assert.equal(approvedRow.dealers.length, 2);
+  assert.equal(approvedRow.dealers.find(dealer => dealer.dealerId === D1)?.liveRecovery, 25, "stored recovery figures count for a seasonal dealer on a draft monthly recovery plan");
+  assert.equal(approvedRow.dealers.find(dealer => dealer.dealerId === approvedDaybookDealer)?.liveRecovery, 10, "seasonal approval includes available Daybook recovery for a dealer with no monthly recovery plan");
+  assert.ok(!onlyApproved.rows.some(row => row.dealers.some(dealer => dealer.dealerId === D2)), "monthly recovery alone does not qualify under Approved");
+
   const withActuals = await unplannedSvc.getGroupRecovery(ADMIN, GROUP, SEASON, MONTH, ["approved"], undefined, true);
-  const unplannedRow = withActuals.rows.find((row) => row.officerId === SHIV)!;
-  assert.equal(unplannedRow.bucket, "unplanned");
-  assert.equal(unplannedRow.dealers.length, 3);
-  assert.equal(unplannedRow.dealers.reduce((sum, dealer) => sum + dealer.liveRecovery, 0), 75);
-  assert.equal(unplannedRow.dealers.find((dealer) => dealer.dealerId === unplannedDealer)?.srCr, 12);
+  const unplannedRow = withActuals.rows.find(row => row.officerId === SHIV && row.bucket === "unplanned")!;
+  assert.equal(unplannedRow.dealers.length, 2);
+  assert.equal(unplannedRow.dealers.find(dealer => dealer.dealerId === unplannedDealer)?.srCr, 12);
   const allFilters = await unplannedSvc.getGroupRecovery(ADMIN, GROUP, SEASON, MONTH, ["approved","draft","submitted"], undefined, true);
-  assert.equal(allFilters.rows.flatMap((row) => row.dealers).filter((dealer) => dealer.dealerId === D1).length, 1);
+  assert.equal(allFilters.rows.flatMap(row => row.dealers).filter(dealer => dealer.dealerId === D1).length, 1);
   const onlyUnplanned = await unplannedSvc.getGroupRecovery(ADMIN, GROUP, SEASON, MONTH, [], undefined, true);
   assert.equal(onlyUnplanned.filter.buckets.length, 0);
   assert.equal(onlyUnplanned.rows.length, 1);
   assert.equal(onlyUnplanned.officers.withUnplannedRecovery?.length, 1);
-  console.log("  ok  unapproved and missing-plan Daybook actuals appear once with Unplanned");
+  assert.ok(!onlyUnplanned.rows.some(row => row.dealers.some(dealer => dealer.dealerId === D1)));
+  console.log("  ok  approved seasonal dealers retain recovery regardless of monthly recovery status; Unplanned adds non-seasonal dealers");
   // Without the Tally Daybook sync there are no receipts for dealers without a plan: Unplanned is ignored.
   daybookOn = false;
   const ignored = await loadService(makeFakePrisma(), new Map([[D1, SHIV], [D2, SHIV]]))

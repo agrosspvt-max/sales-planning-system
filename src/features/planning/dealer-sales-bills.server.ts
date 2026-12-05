@@ -32,7 +32,7 @@ export async function getDealerSalesBills(
   // Bills exist only for Tally Sales months; uploads carry no bills.
   if (!salesSyncEnabled()) throw new ApiError(404, SALES_DISABLED_MESSAGE);
   if (!dealerId || dealerId.length > 128) throw new ApiError(422, "A valid dealer is required");
-  // This enforces role/group/current ownership AND the actual report's monthly approval filters.
+  // This enforces role/group/current ownership AND the report's dealer and period filters.
   const report = await getGroupReport(
     ctx,
     groupId,

@@ -131,14 +131,14 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
       {([{ key: "territory", labelKey: "territory.tab.dealerSummary" }, { key: "product", labelKey: "territory.tab.productPlan" }, { key: "dealer-plan", labelKey: "territory.tab.dealerPlan" }, { key: "recovery", labelKey: "territory.tab.recovery" }] as { key: Tab; labelKey: LabelKey }[]).map(item => <button key={item.key} onClick={() => setTab(item.key)} className={cn("border-b-2 px-3 py-2 text-sm font-medium transition-colors",tab === item.key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>{t(item.labelKey)}</button>)}
     </div>
     {tab === "recovery" ? <GroupRecovery stateIds={stateIds} periodQuery={periodQuery} toolbarTarget={toolbarTarget} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} showUnplanned={recoveryUnplanned}/>
-      : <GroupSalesPlan stateIds={stateIds} periodQuery={periodQuery} periodCaption={periodCaption} toolbarTarget={toolbarTarget} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} officerLabel={lockedOfficer?.name ?? officers?.find(officer => officer.id === officerId)?.name ?? "All Team Members"} showUnplanned={showUnplanned} dealerView={tab === "territory"} canExport={access.isAdmin} tallySales={!!access.tallySales}/>}
+      : <GroupSalesPlan stateIds={stateIds} periodQuery={periodQuery} periodCaption={periodCaption} toolbarTarget={toolbarTarget} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} officerLabel={lockedOfficer?.name ?? officers?.find(officer => officer.id === officerId)?.name ?? "All Team Members"} showUnplanned={showUnplanned} dealerView={tab === "territory"} canExport={access.isAdmin} canChooseSeasonMetrics={access.isAdmin} tallySales={!!access.tallySales}/>}
   </div>;
 }
 
 /* ----------------------------- Territory sales ---------------------------- */
 
-function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, dealerPlanView, groupId, seasonId, officerId = "", officerLabel, showUnplanned = false, dealerView, canExport, tallySales }: {
-  stateIds: string[]; periodQuery: ReportPeriodQuery; periodCaption: string; toolbarTarget: HTMLElement | null; dealerPlanView: boolean; groupId: string; seasonId: string; officerId?: string; officerLabel: string; showUnplanned?: boolean; dealerView: boolean; canExport: boolean; tallySales: boolean;
+function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, dealerPlanView, groupId, seasonId, officerId = "", officerLabel, showUnplanned = false, dealerView, canExport, canChooseSeasonMetrics, tallySales }: {
+  stateIds: string[]; periodQuery: ReportPeriodQuery; periodCaption: string; toolbarTarget: HTMLElement | null; dealerPlanView: boolean; groupId: string; seasonId: string; officerId?: string; officerLabel: string; showUnplanned?: boolean; dealerView: boolean; canExport: boolean; canChooseSeasonMetrics: boolean; tallySales: boolean;
 }) {
   const [planDealerId, setPlanDealerId] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -334,7 +334,8 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
           </fieldset>
         )}
       </div>}
-      {!dealerView && !dealerPlanView && <label className="block space-y-1 text-sm"><span>{t("territory.filter.seasonMetrics")}</span><NativeSelect value={seasonMetrics} onChange={event=>setSeasonMetrics(event.target.value as "approved"|"filters")} options={[{value:"approved",label:t("territory.view.approvedBaseline")},{value:"filters",label:t("territory.view.followFilters")}]}/></label>}
+      {/* Season Metrics is admin-only; RM and Sales Officers always see the Approved Baseline (enforced by the API too). */}
+      {canChooseSeasonMetrics && !dealerView && !dealerPlanView && <label className="block space-y-1 text-sm"><span>{t("territory.filter.seasonMetrics")}</span><NativeSelect value={seasonMetrics} onChange={event=>setSeasonMetrics(event.target.value as "approved"|"filters")} options={[{value:"approved",label:t("territory.view.approvedBaseline")},{value:"filters",label:t("territory.view.followFilters")}]}/></label>}
     </ReportFilterDialog>
     {!dealerView && !dealerPlanView && <details className="relative"><summary className="cursor-pointer rounded-md border bg-background px-3 py-2 text-sm">{t("territory.action.display")}</summary><div className="absolute right-0 z-30 mt-1 w-44 rounded-md border bg-background p-3 shadow-lg"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={showAmounts} onChange={toggleAmounts}/>{t("territory.action.showAmounts")}</label></div></details>}
         {canExport && <Button

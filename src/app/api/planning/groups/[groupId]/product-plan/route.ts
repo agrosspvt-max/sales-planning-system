@@ -1,6 +1,7 @@
 export const maxDuration = 120;
 import { type NextRequest } from "next/server";
 import { handle, ok, requireAuth, ApiError } from "@/lib/http";
+import { isAdministrativeRole } from "@/features/accounts/permissions";
 import { getGroupReport } from "@/features/planning/group-report.server";
 
 import { encodeGroupReport } from "@/features/planning/group-report-transport";
@@ -22,6 +23,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ groupId: st
     const seasonId = q.get("seasonId");
     if (!seasonId) throw new ApiError(422, "seasonId is required");
 
-    return ok(encodeGroupReport(await getGroupReport(auth, groupId, seasonId, readGroupPlanFilter(q))));
+    const filter = readGroupPlanFilter(q);
+    // Season Metrics is admin-only: Regional Managers and Sales Officers always get the Approved Baseline.
+    if (!isAdministrativeRole(auth.role)) filter.seasonMetrics = "approved";
+    return ok(encodeGroupReport(await getGroupReport(auth, groupId, seasonId, filter)));
   });
 }

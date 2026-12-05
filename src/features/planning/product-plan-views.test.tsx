@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as XLSX from "xlsx";
-import { buildGroupPlanWorkbook, getProductPlanColumns, productColumnReview, productColumnTotals } from "./group-plan-export";
-import { categoryViewRows, computePlanSplits, dealerSalesIndex, planViewRows, viewTotal, type ViewFigures } from "./product-plan-views";
+import { buildGroupPlanWorkbook, getProductPlanColumns, planViewColumnReview, productColumnReview, productColumnTotals } from "./group-plan-export";
+import { categoryViewRows, computePlanSplits, dealerSalesIndex, groupedPlanViewRows, planViewRows, viewTotal, type ViewFigures } from "./product-plan-views";
 import { testLoader, TestApiError } from "../dealer-tags/test-loader";
+import type { DealerProductFinancialRow } from "./group-dealer-summary";
 import type { GroupProductPlan } from "./group-plan.server";
 import { decodeGroupReport, encodeGroupReport } from "./group-report-transport";
+const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 
 const categories = [
   { id: "ob", name: "O & B", nbvPercent: 0.35, notation: "O&B", color: null },
@@ -120,6 +122,47 @@ const header = sheet.findIndex((row) => row[0] === "Category" && row[1] === "Sea
 assert.equal(sheet[header + 1][0], "O & B"); assert.equal(sheet[header + 3][0], "Uncategorized"); assert.equal(sheet[header + 4][0], "Total");
 console.log("View Type sidebar and Excel: sales-ordered products, category heading, View line and totals: PASS");
 
+const approvedGroupingRows: DealerProductFinancialRow[] = [
+  { dealerId: "d1", name: "Dealer with approved plan", productId: "a", productName: "A", nbvPercent: 0.35,
+    approvedSeasonProduct: true, seasonQty: 5, seasonAmount: 500, plannedAllMonths: 5, plannedAllMonthsAmount: 500,
+    planAmount: 200, planNbv: 70, productPeriodPlan: measure(5, 500, 175),
+    seasonSales: 4, seasonSalesAmount: 400, seasonUnits: [{ unit: "kg", quantity: 4 }],
+    actualQty: 3, actualAmount: 300, actualNbv: 105, actualUnits: [{ unit: "kg", quantity: 3 }] },
+  { dealerId: "d1", name: "Dealer with approved plan", productId: "b", productName: "B", nbvPercent: 0.35,
+    planAmount: 0, planNbv: 0, actualQty: 1, actualAmount: 100, actualNbv: 35, actualUnits: [{ unit: "l", quantity: 1 }] },
+  { dealerId: "d2", name: "Draft-only dealer", productId: "b", productName: "B", nbvPercent: 0.35,
+    seasonQty: 8, seasonAmount: 800, productPeriodPlan: measure(2, 200, 70), planAmount: 200, planNbv: 70,
+    actualQty: 2, actualAmount: 200, actualNbv: 70 },
+];
+const both = groupedPlanViewRows(products, approvedGroupingRows, "both");
+assert.deepEqual(both.map(row => [row.label, row.dealerCount, row.children?.map(child => child.label)]), [
+  ["Planned", 1, ["Planned Products", "Unplanned Products"]], ["Unplanned", 1, ["Unplanned Products"]],
+]);
+assert.deepEqual(both.map(row => row.actual.amount), [400, 200]);
+assert.deepEqual(both[0].children?.map(row => [row.actual.amount, row.total.amount]), [[300, 500], [100, 0]]);
+assert.deepEqual(both[0].children?.[1].products[0].dealers?.map(row => row.dealerId), ["d1"]);
+assert.equal(planViewColumnReview(both[0].children![1], "planAmount"), "—");
+assert.equal(planViewColumnReview(both[0].children![0], "remaining"), undefined, "a fully allocated plan has a real zero");
+assert.equal(both[0].children![0].remaining, 0);
+assert.equal(planViewColumnReview(both[0], "periodSold"), "Mixed units");
+assert.equal(groupedPlanViewRows([products[1]], approvedGroupingRows, "both")[0].actual.amount, 100,
+  "Category hides a product's figures without changing its dealer's approved classification");
+const dealerOnly = groupedPlanViewRows(products, approvedGroupingRows, "dealers");
+assert.deepEqual(dealerOnly.map(row => row.dealers?.map(dealer => [dealer.name, dealer.actual.amount])), [
+  [["Dealer with approved plan", 400]], [["Draft-only dealer", 200]],
+]);
+assert.deepEqual(groupedPlanViewRows(products, approvedGroupingRows, "products").map(row => row.actual.amount), [300, 300]);
+const groupingExport = buildGroupPlanWorkbook(XLSX, { group: "CG", season: "S", period: "S", officer: "All", plans: "Approved", category: "All",
+  view: "product", showAmounts: false, baseline: "Approved", rowLabel: "Plan",
+  rows: both.map(row => ({ ...row, productName: row.label })),
+}).workbook;
+const groupSheet = XLSX.utils.sheet_to_json<(string | number)[]>(groupingExport.Sheets["Product Plan"], { header: 1 });
+const groupHeader = groupSheet.find(row => row[0] === "Plan")!;
+assert.deepEqual(groupSheet.slice(-6).map(row => row[0]), ["Planned", "  Planned Products", "  Unplanned Products", "Unplanned", "  Unplanned Products", "Total"]);
+assert.equal(groupSheet.at(-1)![groupHeader.indexOf("Act. Amt")], 600, "Excel counts the parents once");
+assert.equal(groupSheet.find(row => row[0] === "  Unplanned Products")![groupHeader.indexOf("Plan Amt")], "—");
+console.log("Plan View grouping: approved dealer membership, product subrows, dealer drill-downs, filtered categories, missing values and unduplicated Excel totals: PASS");
+
 // The report service attaches the split only for Plan View, before dealer rows lose their season fields.
 async function serviceChecks() {
   const season = { id: "kharif", name: "Kharif", year: 2026, status: "OPEN", startMonth: null, startYear: null, endMonth: null, endYear: null,
@@ -132,7 +175,7 @@ async function serviceChecks() {
       byBucket: { approved: { qty: 4, amount: 400, nbv: 140, officerCount: 1 }, submitted: { qty: 0, amount: 0, nbv: 0, officerCount: 0 }, draft: { qty: 0, amount: 0, nbv: 0, officerCount: 0 } },
       contributions: splitProducts[0].contributions.map((c) => ({ ...c, bucket: "approved" as const, officerId: "o", officerName: "O", dealerName: c.dealerId, planId: "p", planType: "SEASONAL" as const, version: 1, status: "APPROVED", monthId: null, monthName: null })),
       drawer: [] }],
-    dealerProducts: dealerRows.filter((row) => row.productId === "a").map((row) => ({ ...row, name: row.dealerId, productName: "A", nbvPercent: 0.35, planAmount: 0, planNbv: 0 })),
+    dealerProducts: dealerRows.filter((row) => row.productId === "a").map((row) => ({ ...row, name: row.dealerId, productName: "A", nbvPercent: 0.35, planAmount: 0, planNbv: 0, approvedSeasonProduct: row.dealerId === "d1" })),
     calendarActuals: [{ monthKey: "2026-11", dealerId: "d1", productId: "a", qty: 2, amount: 200, nbv: 70, season: false, period: true, units: [] },
       { monthKey: "2026-11", dealerId: "d2", productId: "a", qty: 1, amount: 100, nbv: 35, season: false, period: true, units: [] }],
   });
@@ -150,6 +193,9 @@ async function serviceChecks() {
   const split = planned.products[0].planSplit!;
   assert.equal(split.planned.seasonQty, 10); assert.equal(split.planned.total.amount, 300); assert.equal(split.planned.actual.amount, 200);
   assert.equal(split.unplanned.actual.amount, 100); assert.equal(split.unplanned.plannedAllMonths, 2);
+  const groupedWire = decodeGroupReport(JSON.parse(JSON.stringify(encodeGroupReport(planned))));
+  const plannedPart = groupedPlanViewRows(groupedWire.products, groupedWire.creditDealerProducts ?? [], "both")[0];
+  assert.deepEqual(plain([plannedPart.seasonQty, plannedPart.total.amount, plannedPart.actual.amount]), [10, 300, 200]);
   const productReport = await getGroupReport(actor, "cg", "kharif", base);
   assert.equal(productReport.products[0].planSplit, undefined);
   const decoded = decodeGroupReport(JSON.parse(JSON.stringify(encodeGroupReport(productReport))));

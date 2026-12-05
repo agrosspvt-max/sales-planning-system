@@ -300,10 +300,13 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
   // Season Baseline buckets: APPROVED by default (management baseline), or the selected buckets when the
   // caller chose "Follow Selected Filters". These drive ONLY the 5 Season Baseline columns (+ amounts).
   const baselineBuckets: Set<StatusBucket> = filter.seasonMetrics === "filters" ? selected : new Set<StatusBucket>(["approved"]);
+  const classifyPlanView = filter.productView === "plan" && !filter.noSeasonTargets;
+  const approvedRepIds = new Set<string>();
   const baselineRepIds = new Set<string>(); // representative seasonal plan ids for the baseline buckets
   for (const [key, p] of repByOfficerBucket) {
     const b = key.split(":")[1] as StatusBucket;
     if (!filter.noSeasonTargets && baselineBuckets.has(b)) baselineRepIds.add(p.id);
+    if (classifyPlanView && b === "approved") approvedRepIds.add(p.id);
   }
 
   // Product Merge (Phase 12): resolve each line's product to its EFFECTIVE (survivor) identity so a
@@ -403,17 +406,21 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
   // ===== SEASONAL pass (ALWAYS runs). Loads BOTH the Season-Baseline representative plans and the
   // period (Seasonal-Total) representative plans in ONE query. Baseline plans feed Season Qty / Season
   // Sales (+ amounts); period plans feed the period columns via addContribution. Reuses figuresForMode.
-  const repIds = [...new Set([...baselineRepIds, ...repPlanBucket.keys()])];
+  const repIds = [...new Set([...baselineRepIds, ...repPlanBucket.keys(), ...approvedRepIds])];
   if (repIds.length > 0) {
     const planDealers = (await prisma.planDealer.findMany({
       where: { seasonPlanId: { in: repIds }, dealer: { isActive: true, status: { not: "DEFAULTER" } } },
       select: {
         seasonPlanId: true,
+        noPlan: true,
+        fromMonthlyPlan: true,
         dealer: { select: { id: true, name: true } },
         lines: {
           select: {
             productId: true,
             inputMode: true,
+            isAdditional: true,
+            isAutoAdded: true,
             inputValue: true,
             rateSnapshot: true,
             nbvPercentSnapshot: true,
@@ -425,10 +432,14 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
       },
     })) as {
       seasonPlanId: string;
+      noPlan: boolean;
+      fromMonthlyPlan: boolean;
       dealer: { id: string; name: string };
       lines: {
         productId: string;
         inputMode: string | null;
+        isAdditional: boolean;
+        isAutoAdded: boolean;
         inputValue: unknown;
         rateSnapshot: unknown;
         nbvPercentSnapshot: unknown;
@@ -448,10 +459,14 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
       if (!isCurrentlyOwnedBy(seasonalOwnerByDealer.get(pd.dealer.id), plan.officerId)) continue;
       const isBaseline = baselineRepIds.has(pd.seasonPlanId);
       const periodBucket = repPlanBucket.get(pd.seasonPlanId); // set only for period (selected) reps
-      if (!isBaseline && (!isTotal || !periodBucket)) continue;
+      const approvedSeasonDealer = approvedRepIds.has(pd.seasonPlanId) && !pd.noPlan && !pd.fromMonthlyPlan;
+      const inPeriod = isTotal && !!periodBucket;
       for (const l of pd.lines) {
-        if (excludedProduct(l)) continue;
+        const approvedProduct = approvedSeasonDealer && !l.isAdditional && !l.isAutoAdded;
+        if ((!isBaseline && !inPeriod && !approvedProduct) || excludedProduct(l)) continue;
         const row = ensureRow(l);
+        if (approvedProduct) dealerFinancials(pd.dealer, row).approvedSeasonProduct = true;
+        if (classifyPlanView && inPeriod) dealerFinancials(pd.dealer, row);
         // Snapshot-first pricing (frozen on the line) with live-Master fallback.
         const rate = num(l.rateSnapshot ?? l.product.rate);
         const nbvPct = num(l.nbvPercentSnapshot ?? l.product.nbvPercent);

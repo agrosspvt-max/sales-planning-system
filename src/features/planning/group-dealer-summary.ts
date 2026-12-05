@@ -24,6 +24,9 @@ export interface DealerProductFinancialRow extends DealerFinancialRow {
   seasonSalesAmount?: number;
   seasonUnits?: { unit: string; quantity: number }[];
   planQty?: number;
+  approvedSeasonProduct?: boolean;
+  /** Product Plan contributions (seasonal targets for a season, monthly targets for a month or range). */
+  productPeriodPlan?: { qty: number; amount: number; nbv: number };
   nbvPending?: boolean;
   reviewNotice?: string;
   actualUnits?: { unit: string; quantity: number }[];

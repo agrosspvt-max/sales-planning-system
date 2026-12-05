@@ -6,6 +6,7 @@ import type { ProductCreditSummary } from "./product-credit-summary";
 import { proportionalCreditTotals, type DealerCreditAdjustment } from "./dealer-credit-adjustments";
 import { sumSalesMeasures } from "./dealer-sales-breakdown";
 import type { LabelKey } from "@/features/labels/labels";
+import { missingPlanViewValue, type ViewFigures } from "./product-plan-views";
 
 type Format = "quantity" | "currency" | "percent";
 interface PlanColumn<Row> {
@@ -20,7 +21,8 @@ interface PlanColumn<Row> {
 type ProductFigures = Pick<GroupProductRow,
   "seasonQty" | "plannedAllMonths" | "remaining" | "seasonSales" | "pendingSales" |
   "seasonAmount" | "plannedAllMonthsAmount" | "remainingAmount" | "seasonSalesAmount" |
-  "pendingAmount" | "total" | "actual" | "nbvPending" | "seasonSalesUnits" | "periodSalesUnits">;
+  "pendingAmount" | "total" | "actual" | "nbvPending" | "seasonSalesUnits" | "periodSalesUnits">
+  & Pick<ViewFigures, "planFields">;
 
 interface ProductColumn extends PlanColumn<ProductFigures> {
   title: string;
@@ -57,6 +59,11 @@ export function productColumnReview(row: Pick<ProductFigures, "nbvPending" | "se
   if (key === "actualNbv" && row.nbvPending) return "Pending";
   const units = key === "periodSold" ? row.periodSalesUnits : ["seasonSales", "pendingSales"].includes(key) ? row.seasonSalesUnits : undefined;
   if ((units?.length ?? 0) > 1) return "Mixed units";
+}
+
+export function planViewColumnReview(row: ProductFigures, key: string): string | undefined {
+  if (row.planFields && (missingPlanViewValue(row, key) || (key === "actualNbv" && row.nbvPending))) return "—";
+  return productColumnReview(row, key);
 }
 
 export function productColumnTotals(rows: readonly ProductFigures[], columns: readonly ProductColumn[]) {
@@ -159,9 +166,11 @@ interface ExportContext {
   category: string;
 }
 
+type ExportProductRow = ProductFigures & { productName: string };
+
 type PlanExport = ExportContext & { /** Current Labels wording; defaults are used when omitted. */ label?: (key: LabelKey) => string } & (
   | { view: "dealer"; rows: DealerFinancialRow[]; layout?: DealerSummaryLayout }
-  | { view: "product"; rows: (ProductFigures & { productName: string })[]; showAmounts: boolean; baseline: string; creditSummary?: ProductCreditSummary;
+  | { view: "product"; rows: (ExportProductRow & { children?: (ProductFigures & { label: string })[] })[]; showAmounts: boolean; baseline: string; creditSummary?: ProductCreditSummary;
       /** Product Plan View Type: first-column heading and the sheet's "View" line (Product View when omitted). */
       rowLabel?: string; viewLabel?: string }
 );
@@ -175,7 +184,7 @@ export function buildGroupPlanWorkbook(xlsx: typeof XLSX, options: PlanExport) {
     [name("territory.export.season", "Season"), options.season],
     [name("territory.export.period", "Period"), options.period],
     [name("territory.export.teamMember", "Team Member"), options.officer],
-    [name("territory.filter.includedPlans", "Included Plans"), options.plans],
+    [name("territory.filter.includedPlans", "Plan Type"), options.plans],
     [name("territory.filter.category", "Category"), options.category],
   ];
   if (options.view === "product") {
@@ -232,7 +241,10 @@ export function buildGroupPlanWorkbook(xlsx: typeof XLSX, options: PlanExport) {
     { id: "net", label: name("territory.row.netSales", "Net Sales"), sales: summary.netSales, nbv: summary.netNbv },
   ].map((row) => ({ label: row.label, values: columns.map((column, index) => column.key === "actualAmount" ? row.sales ?? "—" : column.key === "actualNbv" ? row.nbv ?? (summary.nbvPending ? "Pending" : "—") : row.id === "net" ? totals[index] : "") })) : [];
   return writeWorkbook(columns,
-    options.rows.map((row) => [row.productName, ...columns.map((column) => productColumnReview(row, column.key) ?? column.value(row))]),
+    options.rows.flatMap((row) => [
+      [row.productName, ...columns.map(column => planViewColumnReview(row, column.key) ?? column.value(row))],
+      ...(row.children ?? []).map(child => [`  ${child.label}`, ...columns.map(column => planViewColumnReview(child, column.key) ?? column.value(child))]),
+    ]),
     totals, financialRows);
 }
 

@@ -49,6 +49,7 @@ export function mergeGroupReports(reports: GroupProductPlan[]): GroupProductPlan
         dealers.set(key, row);
       }
       for (const field of dealerNumbers) row[field]! += source[field] ?? 0;
+      if (source.approvedSeasonProduct) row.approvedSeasonProduct = true;
       if (source.nbvPending) row.nbvPending = true;
       if (source.reviewNotice) row.reviewNotice = source.reviewNotice;
     }

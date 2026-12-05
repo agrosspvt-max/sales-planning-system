@@ -108,9 +108,22 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
   result.months = months;
   result.filter = { ...filter, buckets: reports[0].filter.buckets, monthIds: chosen.map(month => month.id), includeUnplanned: reports.some(r => r.filter.includeUnplanned) };
   // Plan View: split before dealer rows lose their period quantities and products lose their contributions.
-  if (filter.productView === "plan" && !summary && !filter.dealerPlan && filter.groupBy !== "dealer" && !dealerId) {
+  const planView = filter.productView === "plan" && !summary && !filter.dealerPlan && filter.groupBy !== "dealer" && !dealerId;
+  if (planView) {
     const splits = computePlanSplits(result.products, result.dealerProducts ?? []);
     for (const row of result.products) row.planSplit = splits.get(row.productId);
+    const dealerRows = new Map((result.dealerProducts ?? []).map(row => [`${row.dealerId}:${row.productId}`, row]));
+    for (const product of result.products) {
+      for (const contribution of product.contributions) {
+        if (!contribution.qty && !contribution.amount && !contribution.nbv) continue;
+        const row = dealerRows.get(`${contribution.dealerId}:${product.productId}`);
+        if (!row) continue;
+        const plan = row.productPeriodPlan ??= { qty: 0, amount: 0, nbv: 0 };
+        plan.qty += contribution.qty;
+        plan.amount += contribution.amount;
+        plan.nbv += contribution.nbv;
+      }
+    }
   }
   if (summary) {
     result.dealerSummaryLayout = filter.view === "month" ? "month" : !annual && filter.view === "total" ? "season" : "range";
@@ -182,7 +195,8 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
           delete row.seasonQty; delete row.seasonAmount; delete row.plannedAllMonths; delete row.plannedAllMonthsAmount;
         }
       }
-      delete row.seasonSales; delete row.seasonSalesAmount; delete row.seasonUnits; delete row.planQty;
+      if (!planView) { delete row.seasonSales; delete row.seasonSalesAmount; delete row.seasonUnits; }
+      delete row.planQty;
     }
     if (filter.groupBy === "dealer") delete result.creditDealerProducts;
     else { result.creditDealerProducts = rows; delete result.dealerProducts; }

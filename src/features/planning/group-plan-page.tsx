@@ -27,13 +27,13 @@ import { GroupDealerPlan } from "./group-dealer-plan";
 import { type ReportSeason } from "./group-report-period";
 import { GroupRecovery } from "./group-recovery-page";
 import { isNegativeTerritoryPlanMetric } from "./group-plan-metrics";
-import { downloadGroupPlan, getProductPlanColumns, productColumnTotals, productColumnReview } from "./group-plan-export";
+import { downloadGroupPlan, getProductPlanColumns, planViewColumnReview, productColumnTotals, productColumnReview } from "./group-plan-export";
 import { DealerSalesDrawer } from "./dealer-sales-drawer";
 import { DealerFinancialSummaryTable } from "./dealer-financial-summary-table";
 import { productCreditSummary } from "./product-credit-summary";
 import { ProductCreditFooter } from "./product-credit-footer";
 import { ProductCreditDrawer } from "./product-credit-drawer";
-import { PRODUCT_PLAN_VIEWS, categoryViewRows, dealerSalesIndex, planViewRows, viewTotal, type ProductPlanView } from "./product-plan-views";
+import { PLAN_VIEW_SCOPES, PRODUCT_PLAN_VIEWS, categoryViewRows, dealerSalesIndex, groupedPlanViewRows, viewTotal, type PlanViewScope, type ProductPlanView, type ViewGroup } from "./product-plan-views";
 import { ProductGroupDrawer, mixedUnitsTitle } from "./product-group-drawer";
 import { useLabelResolver } from "@/features/labels/label-ui";
 import type { LabelKey } from "@/features/labels/labels";
@@ -153,10 +153,16 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
   const [drawerDealerId, setDrawerDealerId] = useState<string | null>(null);
   // Product Plan "View Type": Product (default), Category (NBV categories) or Plan (seasonal target split).
   const [productView, setProductView] = useState<ProductPlanView>("product");
+  const [planViewScope, setPlanViewScope] = useState<PlanViewScope>("both");
+  const [expandedPlanGroups, setExpandedPlanGroups] = useState<string[]>([]);
   const [drawerGroupKey, setDrawerGroupKey] = useState<string | null>(null);
   const productTab = !dealerView && !dealerPlanView;
   const activeView: ProductPlanView = productTab ? productView : "product";
-  useEffect(() => { setDrawerGroupKey(null); setDrawerProductId(null); }, [activeView]);
+  useEffect(() => {
+    setDrawerGroupKey(null);
+    setDrawerProductId(null);
+    setExpandedPlanGroups([]);
+  }, [activeView, planViewScope]);
   const productTrigger = useRef<HTMLButtonElement>(null);
   const dealerTrigger = useRef<HTMLButtonElement>(null);
   const creditTrigger = useRef<HTMLButtonElement>(null);
@@ -199,17 +205,30 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
     enabled: !!seasonId,
     placeholderData: keepPreviousData,
   });
-  const visibleProducts = data?.products.filter((r) => !(r.nbvPending && categoryFilter) && matchesCategoryFilter(r.nbvPercent, categoryFilter, categories)) ?? [];
+  const visibleProducts = useMemo(() => data?.products.filter((r) => !(r.nbvPending && categoryFilter) && matchesCategoryFilter(r.nbvPercent, categoryFilter, categories)) ?? [],
+    [data?.products, categoryFilter, categories]);
   const drawerProduct = visibleProducts.find((r) => r.productId === drawerProductId);
-  // Category / Plan rows are sums of the same visible product rows, so the footer totals never change.
-  // Dealer sales behind each product (selected period) for the sidebar's product drill-down.
-  const dealerIndex = activeView === "product" ? undefined : dealerSalesIndex(visibleProducts, data?.creditDealerProducts ?? []);
-  const groupRowKey: Record<string, LabelKey> = { planned: "territory.row.planned", unplanned: "territory.row.unplanned", uncategorized: "territory.row.uncategorized" };
-  const viewRows = (activeView === "category" ? categoryViewRows(visibleProducts, categories, dealerIndex)
-    : activeView === "plan" ? planViewRows(visibleProducts, dealerIndex) : null)
-    ?.map((row) => (groupRowKey[row.key] ? { ...row, label: t(groupRowKey[row.key]) } : row)) ?? null;
-  const drawerGroup = viewRows?.find((row) => row.key === drawerGroupKey);
+  const groupedRows = useMemo(() => {
+    const dealerProducts = data?.creditDealerProducts ?? [];
+    if (activeView === "category") return categoryViewRows(visibleProducts, categories, dealerSalesIndex(visibleProducts, dealerProducts));
+    if (activeView === "plan") return groupedPlanViewRows(visibleProducts, dealerProducts, planViewScope);
+    return null;
+  }, [activeView, visibleProducts, categories, data?.creditDealerProducts, planViewScope]);
+  const groupRowKey: Record<string, LabelKey> = {
+    planned: "territory.row.planned", unplanned: "territory.row.unplanned", uncategorized: "territory.row.uncategorized",
+    "planned-planned-products": "territory.row.plannedProducts",
+    "planned-unplanned-products": "territory.row.unplannedProducts",
+    "unplanned-unplanned-products": "territory.row.unplannedProducts",
+  };
+  const translateGroup = (group: ViewGroup): ViewGroup => ({
+    ...group,
+    label: groupRowKey[group.key] ? t(groupRowKey[group.key]) : group.label,
+    children: group.children?.map(translateGroup),
+  });
+  const viewRows = groupedRows?.map(translateGroup);
+  const drawerGroup = viewRows?.flatMap(row => [row, ...(row.children ?? [])]).find(row => row.key === drawerGroupKey);
   const viewLabel = t(PRODUCT_PLAN_VIEWS.find((option) => option.value === activeView)?.labelKey ?? "territory.view.product");
+  const planViewScopeLabel = t(PLAN_VIEW_SCOPES.find(option => option.value === planViewScope)!.labelKey);
   const rowHeading = t(activeView === "category" ? "territory.col.category" : activeView === "plan" ? "territory.col.plan" : "territory.col.product");
   const dealers = useMemo(() => dealerView ? dealerSummaryRows(data?.dealerProducts ?? [], categoryFilter, categories, data?.dealerCredits, data?.openingDealerCredits,data?.openingBalanceAvailable) : [],
     [dealerView, data?.dealerProducts, data?.dealerCredits, data?.openingDealerCredits,data?.openingBalanceAvailable,categoryFilter, categories]);
@@ -278,7 +297,11 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
         await downloadGroupPlan({ ...context, label: t, view: "dealer", rows,layout:data.dealerSummaryLayout });
       } else {
         await downloadGroupPlan({ ...context, label: t, view: "product", showAmounts, baseline: baselineLabel, creditSummary: productCredits,
-          ...(viewRows ? { rows: viewRows.map((row) => ({ ...row, productName: row.label })), rowLabel: rowHeading, viewLabel } : { rows: visibleProducts }) });
+          ...(viewRows ? {
+            rows: viewRows.map(row => ({ ...row, productName: row.label })),
+            rowLabel: rowHeading,
+            viewLabel: activeView === "plan" ? `${viewLabel} · ${planViewScopeLabel}` : viewLabel,
+          } : { rows: visibleProducts }) });
       }
     } catch {
       setExportError("Couldn’t export the plan. Try again.");
@@ -287,15 +310,28 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
     }
   }
 
-  const extraCount = Number(categoryFilter !== "") + Number(includeUnplanned) + Number(buckets.join(",") !== "approved") + Number(seasonMetrics !== "approved") + Number(activeView !== "product");
-  const resetFilters = () => { setCategoryFilter(""); setIncludeUnplanned(false); setBuckets(["approved"]); setSeasonMetrics("approved"); setProductView("product"); };
+  const extraCount = Number(categoryFilter !== "") + Number(includeUnplanned) + Number(buckets.join(",") !== "approved") + Number(seasonMetrics !== "approved") + Number(activeView !== "product") + Number(activeView === "plan" && planViewScope !== "both");
+  const resetFilters = () => { setCategoryFilter(""); setIncludeUnplanned(false); setBuckets(["approved"]); setSeasonMetrics("approved"); setProductView("product"); setPlanViewScope("both"); };
   const toolbar = <>
     <ReportFilterDialog title={t("territory.action.moreFilters")} count={extraCount} onReset={resetFilters}>
       <StatusFilter compact buckets={buckets} onToggle={toggleBucket} unplanned={showUnplanned ? {checked:includeUnplanned,onToggle:()=>{if(includeUnplanned&&!buckets.length)setBuckets(["approved"]);setIncludeUnplanned(!includeUnplanned);}} : undefined}/>
       <label className="block space-y-1 text-sm"><span>{t("territory.filter.category")}</span><CategoryFilter categories={categories} value={categoryFilter} onChange={setCategoryFilter} className="w-full"/></label>
       {productTab && <div className="space-y-1 text-sm">
         <label className="block space-y-1"><span>{t("territory.filter.viewType")}</span><NativeSelect aria-label={t("territory.filter.viewType")} value={productView} onChange={event=>setProductView(event.target.value as ProductPlanView)} options={PRODUCT_PLAN_VIEWS.map((option) => ({ value: option.value, label: t(option.labelKey) }))}/></label>
-        {productView === "plan" && <p className="text-xs text-muted-foreground">Planned: the dealer has a seasonal target for the product. Unplanned: plans and sales without one. This is separate from the Unplanned checkbox above, which covers months without an approved monthly plan.</p>}
+        {productView === "plan" && (
+          <fieldset className="space-y-1 pt-2">
+            <legend className="sr-only">{t("territory.view.planGrouping")}</legend>
+            <div className="flex flex-wrap gap-x-4 gap-y-2">
+              {PLAN_VIEW_SCOPES.map(option => (
+                <label key={option.value} className="inline-flex cursor-pointer items-center gap-1.5">
+                  <input type="radio" name="territory-plan-view-breakdown" value={option.value}
+                    checked={planViewScope === option.value} onChange={() => setPlanViewScope(option.value)} />
+                  {t(option.labelKey)}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
       </div>}
       {!dealerView && !dealerPlanView && <label className="block space-y-1 text-sm"><span>{t("territory.filter.seasonMetrics")}</span><NativeSelect value={seasonMetrics} onChange={event=>setSeasonMetrics(event.target.value as "approved"|"filters")} options={[{value:"approved",label:t("territory.view.approvedBaseline")},{value:"filters",label:t("territory.view.followFilters")}]}/></label>}
     </ReportFilterDialog>
@@ -332,7 +368,13 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
         </p>
       )}
       </div></details>}
-      {productTab && activeView === "plan" && <p className="text-xs text-muted-foreground">Plan View · Planned: the dealer has a seasonal target ({seasonMetrics === "approved" ? "Approved" : "selected plans"} baseline) for the product. Unplanned: plans and sales for dealer-products without one. Click a row for its products.</p>}
+      {productTab && activeView === "plan" && <p className="text-xs text-muted-foreground">
+        {planViewScope === "both"
+          ? "Planned dealers have at least one product in an approved seasonal plan. Expand a row for the product split."
+          : planViewScope === "dealers"
+            ? "Planned dealers have at least one product in an approved seasonal plan. Click a row to see its dealers."
+            : "A product is planned for a dealer when it appears in that dealer’s approved seasonal plan. Click a row to see its products."}
+      </p>}
       {productTab && activeView === "category" && <p className="text-xs text-muted-foreground">Category View · each row adds up its products. Click a category for its products, highest sales first.</p>}
       {dealerView && data.dealerSummaryLayout === "month" && <p className="text-xs text-muted-foreground">{data.openingBalanceAvailable===false ? "Season pending is unavailable because no configured season covers this month." : "Season pending is the opening balance: seasonal target less net actuals through the previous month’s last date."}</p>}
       {isPlaceholderData ? (
@@ -375,14 +417,28 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
               </TableRow>
             </TableHeader>
             <TableBody>
-              {viewRows ? viewRows.map((group) => (
-                <TableRow key={group.key}>
-                  <TableCell className="font-medium">
-                    <button className="inline-flex flex-wrap items-center gap-1 text-left hover:underline" onClick={() => { setDrawerProductId(null); setDrawerGroupKey(group.key); }}>
+              {viewRows ? viewRows.flatMap(group => [
+                { group, child: false },
+                ...(expandedPlanGroups.includes(group.key) ? (group.children ?? []).map(child => ({ group: child, child: true })) : []),
+              ]).map(({ group, child }) => (
+                <TableRow key={group.key} className={cn(child && "bg-muted/20")}>
+                  <TableCell className={cn("font-medium", child && "pl-7")}>
+                    <button type="button" className="inline-flex flex-wrap items-center gap-1 text-left hover:underline"
+                      aria-expanded={group.children ? expandedPlanGroups.includes(group.key) : undefined}
+                      aria-haspopup={group.children ? undefined : "dialog"}
+                      onClick={() => {
+                        if (group.children) {
+                          setExpandedPlanGroups(previous => previous.includes(group.key)
+                            ? previous.filter(key => key !== group.key) : [...previous, group.key]);
+                          return;
+                        }
+                        setDrawerProductId(null);
+                        setDrawerGroupKey(group.key);
+                      }}>
                       <span className="text-primary">{group.label}</span>
                       {group.category && <CategoryBadge category={group.category} />}
-                      <span className="text-xs font-normal text-muted-foreground">({group.products.length})</span>
-                      <ChevronRight className="h-3.5 w-3.5 text-primary" />
+                      <span className="text-xs font-normal text-muted-foreground">({group.dealerCount ?? group.products.length})</span>
+                      <ChevronRight className={cn("h-3.5 w-3.5 text-primary", expandedPlanGroups.includes(group.key) && "rotate-90")} />
                     </button>
                   </TableCell>
                   {productColumns.map((column) => {
@@ -391,7 +447,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
                       <TableCell key={column.key} title={mixedUnitsTitle(group, column.key)} className={cn("text-right tabular-nums",
                         column.sectionStart && "border-l", column.muted && "text-muted-foreground",
                         column.comparison && isNegativeTerritoryPlanMetric(value) && "text-destructive")}>
-                        {productColumnReview(group, column.key) ?? (column.format === "currency" ? formatCurrency(value) : qtyFmt(value))}
+                        {planViewColumnReview(group, column.key) ?? (column.format === "currency" ? formatCurrency(value) : qtyFmt(value))}
                       </TableCell>
                     );
                   })}

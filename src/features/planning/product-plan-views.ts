@@ -1,5 +1,6 @@
 import { categoryForNbv, type Category } from "@/lib/product-category";
 import type { LabelKey } from "@/features/labels/labels";
+import type { DealerProductFinancialRow } from "./group-dealer-summary";
 
 /** Product Plan "View Type": the original product rows, NBV categories, or seasonal-target split. */
 export type ProductPlanView = "product" | "category" | "plan";
@@ -8,6 +9,24 @@ export const PRODUCT_PLAN_VIEWS: { value: ProductPlanView; label: string; labelK
   { value: "category", label: "Category View", labelKey: "territory.view.category" },
   { value: "plan", label: "Plan View", labelKey: "territory.view.plan" },
 ];
+
+export const PLAN_VIEW_SCOPES = [
+  { value: "products", labelKey: "territory.view.unplannedProducts" },
+  { value: "dealers", labelKey: "territory.view.unplannedDealers" },
+  { value: "both", labelKey: "territory.view.both" },
+] as const;
+export type PlanViewScope = (typeof PLAN_VIEW_SCOPES)[number]["value"];
+
+type PlanField = "season" | "allMonths" | "seasonSales" | "periodPlan" | "actual";
+const planColumnFields: Record<string, PlanField[]> = {
+  seasonQty: ["season"], seasonAmount: ["season"],
+  plannedAllMonths: ["allMonths"], plannedAllMonthsAmount: ["allMonths"],
+  remaining: ["season", "allMonths"], remainingAmount: ["season", "allMonths"],
+  seasonSales: ["seasonSales"], seasonSalesAmount: ["seasonSales"],
+  pendingSales: ["season", "seasonSales"], pendingAmount: ["season", "seasonSales"],
+  periodPlan: ["periodPlan"], planAmount: ["periodPlan"], planNbv: ["periodPlan"],
+  periodSold: ["actual"], actualAmount: ["actual"], actualNbv: ["actual"],
+};
 
 type Units = { unit: string; quantity: number }[];
 type Measure = { qty: number; amount: number; nbv: number };
@@ -44,6 +63,7 @@ export interface DealerSale {
 
 /** The figures a Product Plan table row renders. */
 export interface ViewFigures extends PlanFigures {
+  planFields?: PlanField[];
   remaining: number;
   remainingAmount: number;
   pendingSales: number;
@@ -61,10 +81,17 @@ export interface ViewProduct extends ViewFigures {
   /** Dealers who sold this product in the selected period, highest amount first. */
   dealers?: DealerSale[];
 }
+export interface ViewDealer extends ViewFigures {
+  dealerId: string;
+  name: string;
+}
 export interface ViewGroup extends ViewFigures {
   key: string;
   label: string;
   category?: Category | null;
+  dealerCount?: number;
+  dealers?: ViewDealer[];
+  children?: ViewGroup[];
   /** Products behind this row, highest Act. Amt (selected period) first. */
   products: ViewProduct[];
 }
@@ -164,13 +191,14 @@ function baseFigures(row: PlanFigures): PlanFigures {
   };
 }
 /** Same Territory Plan rules as a product row: Remaining = Planned (All Months) − Season; Pending = Sales − Season. */
-function derive(figures: PlanFigures, extra: Pick<ViewFigures, "nbvPending" | "seasonSalesUnits" | "periodSalesUnits">): ViewFigures {
+function derive(figures: PlanFigures, extra: Pick<ViewFigures, "nbvPending" | "seasonSalesUnits" | "periodSalesUnits" | "planFields">): ViewFigures {
   return {
     ...figures,
     remaining: roundQty(figures.plannedAllMonths - figures.seasonQty),
     remainingAmount: roundMoney(figures.plannedAllMonthsAmount - figures.seasonAmount),
     pendingSales: roundQty(figures.seasonSales - figures.seasonQty),
     pendingAmount: roundMoney(figures.seasonSalesAmount - figures.seasonAmount),
+    ...(extra.planFields ? { planFields: extra.planFields } : {}),
     ...(extra.nbvPending ? { nbvPending: true } : {}),
     ...(extra.seasonSalesUnits?.length ? { seasonSalesUnits: extra.seasonSalesUnits } : {}),
     ...(extra.periodSalesUnits?.length ? { periodSalesUnits: extra.periodSalesUnits } : {}),
@@ -204,6 +232,7 @@ function group(key: string, label: string, products: ViewProduct[], category?: C
       nbvPending: products.some((product) => product.nbvPending),
       seasonSalesUnits: unitUnion(products.map((product) => product.seasonSalesUnits)),
       periodSalesUnits: unitUnion(products.map((product) => product.periodSalesUnits)),
+      ...(products.some(product => product.planFields) ? { planFields: [...new Set(products.flatMap(product => product.planFields ?? []))] } : {}),
     }),
     products: [...products].sort(bySales),
   };
@@ -309,4 +338,100 @@ export function computePlanSplits(products: readonly SplitProductRow[], dealerRo
     splits.set(product.productId, { planned: rounded(planned), unplanned: rounded(unplanned), plannedDealerIds });
   }
   return splits;
+}
+
+
+export function missingPlanViewValue(row: ViewFigures, columnKey: string): boolean {
+  const fields = row.planFields;
+  return !!fields && (planColumnFields[columnKey]?.every(field => !fields.includes(field)) ?? false);
+}
+
+function dealerProductFigures(row: DealerProductFinancialRow): ViewFigures {
+  const figures: PlanFigures = {
+    seasonQty: row.seasonQty ?? 0, seasonAmount: row.seasonAmount ?? 0,
+    plannedAllMonths: row.plannedAllMonths ?? 0, plannedAllMonthsAmount: row.plannedAllMonthsAmount ?? 0,
+    seasonSales: row.seasonSales ?? 0, seasonSalesAmount: row.seasonSalesAmount ?? 0,
+    total: row.productPeriodPlan ?? emptyMeasure(),
+    actual: { qty: row.actualQty, amount: row.actualAmount, nbv: row.actualNbv },
+  };
+  const planFields: PlanField[] = [];
+  if (figures.seasonQty || figures.seasonAmount) planFields.push("season");
+  if (figures.plannedAllMonths || figures.plannedAllMonthsAmount) planFields.push("allMonths");
+  if (figures.seasonSales || figures.seasonSalesAmount || row.seasonUnits?.length) planFields.push("seasonSales");
+  if (row.productPeriodPlan) planFields.push("periodPlan");
+  if (row.actualQty || row.actualAmount || row.actualNbv || row.actualUnits?.length || row.nbvPending) planFields.push("actual");
+  return derive(figures, { planFields, nbvPending: row.nbvPending, seasonSalesUnits: row.seasonUnits, periodSalesUnits: row.actualUnits });
+}
+
+function bucketRows<T>(rows: readonly T[], key: (row: T) => string): Map<string, T[]> {
+  const buckets = new Map<string, T[]>();
+  for (const row of rows) {
+    const id = key(row);
+    const bucket = buckets.get(id);
+    if (bucket) bucket.push(row);
+    else buckets.set(id, [row]);
+  }
+  return buckets;
+}
+
+function sumPlanRows(rows: readonly ViewFigures[]) {
+  const sum = emptyPlanFigures();
+  for (const row of rows) addFigures(sum, row);
+  return derive(rounded(sum), {
+    planFields: [...new Set(rows.flatMap(row => row.planFields ?? []))],
+    nbvPending: rows.some(row => row.nbvPending),
+    seasonSalesUnits: unitUnion(rows.map(row => row.seasonSalesUnits)),
+    periodSalesUnits: unitUnion(rows.map(row => row.periodSalesUnits)),
+  });
+}
+
+/** Plan membership is read from the approved seasonal plan before the Category filter is applied. */
+export function groupedPlanViewRows(
+  products: readonly SourceProduct[],
+  dealerRows: readonly DealerProductFinancialRow[],
+  scope: PlanViewScope,
+): ViewGroup[] {
+  const plannedDealers = new Set(dealerRows.filter(row => row.approvedSeasonProduct).map(row => row.dealerId));
+  const productById = new Map(products.map(product => [product.productId, product]));
+  const allSales = dealerSalesIndex(products, dealerRows.filter(row => productById.has(row.productId)));
+  const rows = dealerRows.flatMap(row => {
+    if (!productById.has(row.productId)) return [];
+    const figures = dealerProductFigures(row);
+    return row.approvedSeasonProduct || figures.planFields?.length ? [{ ...row, figures }] : [];
+  });
+  type Detail = (typeof rows)[number];
+  const buildGroup = (key: string, label: string, items: readonly Detail[]): ViewGroup => {
+    const productRows = [...bucketRows(items, row => row.productId)].map(([id, entries]) => {
+      const itemDealers = new Set(entries.map(row => row.dealerId));
+      const sum = sumPlanRows(entries.map(row => row.figures));
+      return viewProduct({ ...productById.get(id)!, ...sum }, sum, allSales.get(id)?.filter(sale => itemDealers.has(sale.dealerId)));
+    });
+    return { planFields: [], ...group(key, label, productRows) };
+  };
+  if (scope === "products") {
+    return [
+      buildGroup("planned", "Planned", rows.filter(row => row.approvedSeasonProduct)),
+      buildGroup("unplanned", "Unplanned", rows.filter(row => !row.approvedSeasonProduct)),
+    ];
+  }
+
+  return [true, false].map(planned => {
+    const key = planned ? "planned" : "unplanned";
+    const label = planned ? "Planned" : "Unplanned";
+    const items = rows.filter(row => plannedDealers.has(row.dealerId) === planned);
+    const group = buildGroup(key, label, items);
+    const byDealer = bucketRows(items, row => row.dealerId);
+    group.dealerCount = byDealer.size;
+    if (scope === "dealers") {
+      group.dealers = [...byDealer].map(([dealerId, entries]) => ({
+        dealerId, name: entries[0].name, ...sumPlanRows(entries.map(row => row.figures)),
+      })).sort((a, b) => b.actual.amount - a.actual.amount || a.name.localeCompare(b.name));
+    } else {
+      group.children = [
+        ...(planned ? [buildGroup(`${key}-planned-products`, "Planned Products", items.filter(row => row.approvedSeasonProduct))] : []),
+        buildGroup(`${key}-unplanned-products`, "Unplanned Products", items.filter(row => !row.approvedSeasonProduct)),
+      ];
+    }
+    return group;
+  });
 }

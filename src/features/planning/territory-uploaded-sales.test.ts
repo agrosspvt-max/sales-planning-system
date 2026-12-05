@@ -17,7 +17,7 @@ const planDealers = [{
   lines: [
     line(X, 100, [{ seasonMonthId: "jul", saleQty: 5, saleValue: 50 }, { seasonMonthId: "aug", saleQty: 7, saleValue: 70 }]),
     // AUTO ADDED by an earlier upload: no seasonal target.
-    line(Y, 0, [{ seasonMonthId: "jul", saleQty: 2, saleValue: 30 }]),
+    { ...line(Y, 0, [{ seasonMonthId: "jul", saleQty: 2, saleValue: 30 }]), isAutoAdded: true },
   ],
 }];
 const actual = (dealerId: string, productId: string, quantity: number, amount: number) => ({
@@ -94,7 +94,13 @@ async function main() {
   assert.deepEqual(plain(splits.get(X)!.plannedDealerIds), [A]);
   assert.equal(splits.get(Y)!.unplanned.actual.qty, 2, "auto-added product without a target is Unplanned");
   assert.equal(splits.get(Y)!.planned.actual.qty, 0);
-  console.log("  ok  Plan View splits uploaded sales into Planned and Unplanned");
+  const classified = await getGroupProductPlan(admin, "cg", "kharif", {
+    ...filter(true), productView: "plan", seasonMetrics: "filters", buckets: ["draft"],
+  });
+  assert.deepEqual(plain(classified.dealerProducts?.filter(row => row.approvedSeasonProduct).map(row => [row.dealerId, row.productId])), [[A, X]],
+    "Only a genuine product on the approved seasonal plan qualifies, even when viewing other plan types and baseline figures");
+  assert.equal(classified.dealerProducts?.find(row => row.dealerId === A && row.productId === X)?.seasonQty, 0);
+  console.log("  ok  Plan View splits uploaded sales and classifies from the approved seasonal plan independently of displayed metrics");
 
   // Before the store has a month, every dealer keeps its MonthlyEntry actuals (no double counting).
   const legacy = await service([]).getGroupProductPlan(admin, "cg", "kharif", filter(true));

@@ -8,6 +8,10 @@ export interface CompactFinancials {
   products: { productId: string; productName: string; nbvPercent: number }[];
   values: CompactRow[];
   summary?: [number,number,number,number,number,number,boolean][];
+  planView?: [
+    approvedSeasonProduct: boolean, seasonSales: number, seasonSalesAmount: number,
+    seasonUnits: DealerProductFinancialRow["seasonUnits"] | null, periodPlan: DealerProductFinancialRow["productPeriodPlan"] | null,
+  ][];
   productBaseline?: [seasonQty: number, seasonAmount: number, allMonthsQty: number, allMonthsAmount: number][];
 }
 export type GroupReportWire = Omit<GroupProductPlan,"dealerProducts"|"creditDealerProducts"> & {
@@ -24,11 +28,13 @@ export function encodeGroupReport(report: GroupProductPlan): GroupReportWire {
   const payload:CompactFinancials = {target,dealers:[],products:[],values:[]};
   if (report.filter.dealerSummary) payload.summary=[];
   else if (target === "creditDealerProducts") payload.productBaseline = [];
+  if (report.filter.productView === "plan" && target === "creditDealerProducts") payload.planView = [];
   for (const row of rows) {
     if (!dealers.has(row.dealerId)) { dealers.set(row.dealerId,payload.dealers.length); payload.dealers.push({dealerId:row.dealerId,name:row.name}); }
     const productKey = `${row.productId}:${row.nbvPercent}`;
     if (!products.has(productKey)) { products.set(productKey,payload.products.length); payload.products.push({productId:row.productId,productName:row.productName,nbvPercent:row.nbvPercent}); }
     payload.summary?.push([row.seasonAmount??0,row.seasonNbv??0,row.plannedAllMonthsAmount??0,row.plannedAllMonthsNbv??0,row.openingActualAmount??0,row.openingActualNbv??0,!!row.openingNbvPending]);
+    payload.planView?.push([!!row.approvedSeasonProduct, row.seasonSales ?? 0, row.seasonSalesAmount ?? 0, row.seasonUnits ?? null, row.productPeriodPlan ?? null]);
     payload.productBaseline?.push([row.seasonQty ?? 0, row.seasonAmount ?? 0, row.plannedAllMonths ?? 0, row.plannedAllMonthsAmount ?? 0]);
     payload.values.push([dealers.get(row.dealerId)!,products.get(productKey)!,row.planAmount,row.planNbv,row.actualQty,row.actualAmount,row.actualNbv,row.nbvPending ?? null,row.reviewNotice ?? null,row.actualUnits ?? null]);
   }
@@ -44,6 +50,13 @@ export function decodeGroupReport(report: GroupReportWire): GroupProductPlan {
       seasonAmount: payload.productBaseline[index][1],
       plannedAllMonths: payload.productBaseline[index][2],
       plannedAllMonthsAmount: payload.productBaseline[index][3],
+    } : {}),
+    ...(payload.planView ? {
+      approvedSeasonProduct: payload.planView[index][0],
+      seasonSales: payload.planView[index][1],
+      seasonSalesAmount: payload.planView[index][2],
+      seasonUnits: payload.planView[index][3] ?? undefined,
+      productPeriodPlan: payload.planView[index][4] ?? undefined,
     } : {}),
     ...payload.dealers[dealer],...payload.products[product],planAmount,planNbv,actualQty,actualAmount,actualNbv,
     ...(nbvPending === null ? {} : {nbvPending}),...(reviewNotice === null ? {} : {reviewNotice}),...(actualUnits === null ? {} : {actualUnits}),

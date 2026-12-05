@@ -8,7 +8,7 @@ import { DealerName } from "@/features/dealers/dealer-name-ui";
 import { useLabelResolver } from "@/features/labels/label-ui";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { getProductPlanColumns } from "./group-plan-export";
-import { productColumnReview } from "./group-plan-export";
+import { planViewColumnReview } from "./group-plan-export";
 import { isNegativeTerritoryPlanMetric } from "./group-plan-metrics";
 import { unitBreakdown, type DealerSale, type ViewFigures, type ViewGroup, type ViewProduct } from "./product-plan-views";
 
@@ -92,6 +92,9 @@ export function ProductGroupDrawer({ group, columns, rowHeading, filterLabel, pe
 }) {
   const [openProductId, setOpenProductId] = useState<string | null>(null);
   const t = useLabelResolver();
+  const dealerView = group.dealers !== undefined;
+  const itemCount = group.dealers?.length ?? group.products.length;
+  const itemName = dealerView ? "dealer" : "product";
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
     document.addEventListener("keydown", onKey);
@@ -102,7 +105,7 @@ export function ProductGroupDrawer({ group, columns, rowHeading, filterLabel, pe
     return (
       <TableCell key={column.key} title={mixedUnitsTitle(row, column.key)} className={cn("whitespace-nowrap text-right tabular-nums", column.sectionStart && "border-l",
         column.muted && "text-muted-foreground", column.comparison && isNegativeTerritoryPlanMetric(value) && "text-destructive")}>
-        {productColumnReview(row, column.key) ?? (column.format === "currency" ? formatCurrency(value) : qtyFmt(value))}
+        {planViewColumnReview(row, column.key) ?? (column.format === "currency" ? formatCurrency(value) : qtyFmt(value))}
       </TableCell>
     );
   };
@@ -116,27 +119,32 @@ export function ProductGroupDrawer({ group, columns, rowHeading, filterLabel, pe
               {group.label}{group.category && <CategoryBadge category={group.category} />}
             </h2>
             <p className="text-xs text-muted-foreground">
-              {rowHeading} · {group.products.length} product{group.products.length === 1 ? "" : "s"} · highest sales first · {filterLabel}
+              {rowHeading} · {itemCount} {itemName}{itemCount === 1 ? "" : "s"} · highest sales first · {filterLabel}
             </p>
-            <p className="text-xs text-muted-foreground">Click a product to see the dealers who sold it.</p>
+            {!dealerView && <p className="text-xs text-muted-foreground">Click a product to see the dealers who sold it.</p>}
           </div>
           <button onClick={onClose} className="rounded p-1 hover:bg-accent" aria-label="Close"><X className="h-4 w-4" /></button>
         </div>
         <div className="flex-1 overflow-auto p-3">
-          {group.products.length === 0 ? (
-            <p className="p-6 text-center text-sm text-muted-foreground">No products for this row in the current selection.</p>
+          {itemCount === 0 ? (
+            <p className="p-6 text-center text-sm text-muted-foreground">No {itemName}s for this row in the current selection.</p>
           ) : (
             <Table stickyFirstColumn>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="min-w-[170px]">{t("territory.col.product")}</TableHead>
+                  <TableHead className="min-w-[170px]">{t(dealerView ? "territory.drawer.dealer" : "territory.col.product")}</TableHead>
                   {columns.map((column) => (
                     <TableHead key={column.key} className={cn("whitespace-nowrap text-right", column.sectionStart && "border-l")} title={column.title}>{t(column.labelKey)}</TableHead>
                   ))}
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {group.products.map((product) => {
+                {group.dealers ? group.dealers.map(dealer => (
+                  <TableRow key={dealer.dealerId}>
+                    <TableCell className="font-medium"><DealerName id={dealer.dealerId} name={dealer.name} /></TableCell>
+                    {columns.map(column => cell(dealer, column))}
+                  </TableRow>
+                )) : group.products.map((product) => {
                   const open = openProductId === product.productId;
                   return (
                     <Fragment key={product.productId}>

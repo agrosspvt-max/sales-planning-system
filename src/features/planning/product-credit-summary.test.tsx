@@ -257,7 +257,8 @@ const { workbook: pendingWorkbook } = buildGroupPlanWorkbook(XLSX, {
   showAmounts: false, baseline: "Approved", group: "State", season: "Season", period: "Month", officer: "All", plans: "Approved", category: "All", creditSummary: withPending,
 });
 const pendingCells = XLSX.utils.sheet_to_json<unknown[]>(pendingWorkbook.Sheets["Product Plan"], { header: 1 });
-assert.ok(pendingCells.some(row => row.includes("Mixed units")));
+const periodSoldIndex = pendingCells.find(row => row[0] === "Product")!.indexOf("Period Sold");
+assert.equal(pendingCells.find(row => row[0] === "Net Sales")?.[periodSoldIndex], "-", "Excel Net Sales shows a dash for mixed quantities");
 assert.equal(pendingCells.find(row => row[0] === "Net Sales")?.at(-1), "Pending");
 console.log(
   "Product Plan credits: total proportional NBV, credit-only dealer totals, preserved dealer calculations, category/unknown/zero guards, collapsed footer, drawer and Excel parity: PASS",

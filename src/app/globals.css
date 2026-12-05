@@ -165,6 +165,25 @@
   .sticky-first-col tr.bg-warning\/10 > td:first-child {
     background-color: color-mix(in srgb, hsl(var(--warning)) 10%, hsl(var(--background)));
   }
+
+  /* A Plan View child uses the same opaque tint in its frozen label cell and across its figures. */
+  .sticky-first-col tr[data-plan-branch="planned"] {
+    --plan-branch-color: hsl(var(--success));
+  }
+  .sticky-first-col tr[data-plan-branch="unplanned"] {
+    --plan-branch-color: hsl(var(--warning));
+  }
+  .sticky-first-col tbody tr[data-plan-branch] {
+    --plan-branch-tint: 13%;
+    --plan-branch-text: color-mix(in srgb, var(--plan-branch-color) 70%, hsl(var(--foreground)));
+  }
+  .sticky-first-col tbody tr[data-plan-branch]:hover {
+    --plan-branch-tint: 20%;
+  }
+  .sticky-first-col tbody tr[data-plan-branch],
+  .sticky-first-col tbody tr[data-plan-branch] > td:first-child {
+    background-color: color-mix(in srgb, var(--plan-branch-color) var(--plan-branch-tint), hsl(var(--background)));
+  }
 }
 
 /*

@@ -229,6 +229,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
   const drawerGroup = viewRows?.flatMap(row => [row, ...(row.children ?? [])]).find(row => row.key === drawerGroupKey);
   const viewLabel = t(PRODUCT_PLAN_VIEWS.find((option) => option.value === activeView)?.labelKey ?? "territory.view.product");
   const planViewScopeLabel = t(PLAN_VIEW_SCOPES.find(option => option.value === planViewScope)!.labelKey);
+  const groupedPlan = activeView === "plan" && planViewScope === "both";
   const rowHeading = t(activeView === "category" ? "territory.col.category" : activeView === "plan" ? "territory.col.plan" : "territory.col.product");
   const dealers = useMemo(() => dealerView ? dealerSummaryRows(data?.dealerProducts ?? [], categoryFilter, categories, data?.dealerCredits, data?.openingDealerCredits,data?.openingBalanceAvailable) : [],
     [dealerView, data?.dealerProducts, data?.dealerCredits, data?.openingDealerCredits,data?.openingBalanceAvailable,categoryFilter, categories]);
@@ -257,7 +258,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
 
   const productColumns = getProductPlanColumns(showAmounts);
   const totals = productColumnTotals(visibleProducts, productColumns);
-  // Grouped views review the footer against all visible units, matching their rows' "Mixed units".
+  // Grouped views check all visible units before showing a combined footer quantity.
   const reviewRows = viewRows ? [viewTotal(viewRows)] : visibleProducts;
   const unavailableColumns = Object.fromEntries(productColumns.flatMap(column => {
     const review = reviewRows.map(row => productColumnReview(row, column.key)).find(Boolean);
@@ -402,13 +403,13 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
             <TableHeader>
               {/* Grouping row: SEASON BASELINE never changes with the period; THIS PERIOD + FINANCIALS do. */}
               <TableRow className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                <TableHead className="min-w-[170px]" />
+                <TableHead className={groupedPlan ? "min-w-60" : "min-w-[170px]"} />
                 <TableHead className="border-l text-center" colSpan={seasonSpan}>{t("territory.section.seasonBaseline")} · {t(seasonMetrics === "approved" ? "territory.section.baselineApproved" : "territory.section.baselineFilters")}</TableHead>
                 <TableHead className="border-l text-center" colSpan={2}>{t("territory.section.thisPeriod")} · {periodLabel}</TableHead>
                 <TableHead className="border-l text-center" colSpan={4}>{t("territory.section.financials")} · {periodLabel}</TableHead>
               </TableRow>
               <TableRow>
-                <TableHead className="min-w-[170px]">{rowHeading}</TableHead>
+                <TableHead className={groupedPlan ? "min-w-60" : "min-w-[170px]"}>{rowHeading}</TableHead>
                 {productColumns.map((column) => (
                   <TableHead key={column.key} className={cn("text-right", column.sectionStart && "border-l")} title={column.title}>
                     {t(column.labelKey)}
@@ -417,14 +418,27 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
               </TableRow>
             </TableHeader>
             <TableBody>
-              {viewRows ? viewRows.flatMap(group => [
-                { group, child: false },
-                ...(expandedPlanGroups.includes(group.key) ? (group.children ?? []).map(child => ({ group: child, child: true })) : []),
-              ]).map(({ group, child }) => (
-                <TableRow key={group.key} className={cn(child && "bg-muted/20")}>
-                  <TableCell className={cn("font-medium", child && "pl-7")}>
-                    <button type="button" className="inline-flex flex-wrap items-center gap-1 text-left hover:underline"
-                      aria-expanded={group.children ? expandedPlanGroups.includes(group.key) : undefined}
+              {viewRows ? viewRows.flatMap(group => {
+                const expanded = expandedPlanGroups.includes(group.key);
+                const children = expanded ? group.children ?? [] : [];
+                return [
+                  { group, child: false, lastChild: false, expanded },
+                  ...children.map((child, index) => ({ group: child, child: true, lastChild: index === children.length - 1, expanded: false })),
+                ];
+              }).map(({ group, child, lastChild, expanded }) => (
+                <TableRow key={group.key}
+                  data-plan-branch={child ? group.key.endsWith("-unplanned-products") ? "unplanned" : "planned" : undefined}
+                  className={cn(group.children && "bg-muted/40")}>
+                  <TableCell className={cn("font-medium", child && "pl-10")}>
+                    {expanded && <span aria-hidden="true" className="pointer-events-none absolute bottom-0 left-[19px] top-[calc(50%+8px)] border-l border-muted-foreground/60" />}
+                    {child && (
+                      <span aria-hidden="true" className={cn("pointer-events-none absolute left-[19px] top-0 w-3.5 border-l border-muted-foreground/60", lastChild ? "bottom-1/2 border-b" : "bottom-0")}>
+                        {!lastChild && <span className="absolute top-1/2 w-full border-t border-muted-foreground/60" />}
+                      </span>
+                    )}
+                    <button type="button" className={cn("inline-flex items-center gap-1.5 text-left hover:underline",
+                      group.children && "font-semibold", child ? "whitespace-nowrap" : !group.children && "flex-wrap")}
+                      aria-expanded={group.children ? expanded : undefined}
                       aria-haspopup={group.children ? undefined : "dialog"}
                       onClick={() => {
                         if (group.children) {
@@ -435,10 +449,11 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
                         setDrawerProductId(null);
                         setDrawerGroupKey(group.key);
                       }}>
-                      <span className="text-primary">{group.label}</span>
+                      {group.children && <ChevronRight aria-hidden="true" className={cn("h-3.5 w-3.5 shrink-0 text-primary", expanded && "rotate-90")} />}
+                      <span className={cn("text-primary", child && "text-[color:var(--plan-branch-text)]")}>{group.label}</span>
                       {group.category && <CategoryBadge category={group.category} />}
-                      <span className="text-xs font-normal text-muted-foreground">({group.dealerCount ?? group.products.length})</span>
-                      <ChevronRight className={cn("h-3.5 w-3.5 text-primary", expandedPlanGroups.includes(group.key) && "rotate-90")} />
+                      <span className="shrink-0 text-xs font-normal text-muted-foreground">({group.dealerCount ?? group.products.length})</span>
+                      {!group.children && <ChevronRight aria-hidden="true" className={cn("h-3.5 w-3.5 shrink-0 text-primary", child && "text-[color:var(--plan-branch-text)]")} />}
                     </button>
                   </TableCell>
                   {productColumns.map((column) => {

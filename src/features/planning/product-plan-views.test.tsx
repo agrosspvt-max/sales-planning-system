@@ -44,17 +44,17 @@ assert.deepEqual(byCategory[0].products.map((row) => row.productId), ["b", "a"],
 assert.equal(byCategory[0].seasonAmount, 1500); assert.equal(byCategory[0].actual.amount, 1000);
 assert.equal(byCategory[0].pendingSales, 0); assert.equal(byCategory[0].remaining, -2);
 assert.deepEqual(sumColumns(byCategory), sumColumns(products), "category rows add up to the Product View totals");
-assert.equal(productColumnReview(byCategory[0], "periodSold"), "Mixed units", "kg and litres are never added as one quantity");
+assert.equal(productColumnReview(byCategory[0], "periodSold"), "-", "kg and litres are never added as one quantity");
 assert.equal(productColumnReview(byCategory[1], "periodSold"), undefined);
 assert.equal(categoryViewRows([{ ...products[0], nbvPending: true }], categories)[0].label, "Uncategorized");
 const singleUnitGroups = categoryViewRows([products[2], { ...products[1], nbvPercent: 0.99 }], categories);
 assert.equal(productColumnReview(singleUnitGroups[0], "periodSold"), undefined); assert.equal(productColumnReview(singleUnitGroups[1], "periodSold"), undefined);
-assert.equal(productColumnReview(viewTotal(singleUnitGroups), "periodSold"), "Mixed units", "the Total row never adds kg rows to litre rows");
+assert.equal(productColumnReview(viewTotal(singleUnitGroups), "periodSold"), "-", "the Total row never adds kg rows to litre rows");
 const singleUnitBook = buildGroupPlanWorkbook(XLSX, { group: "CG", season: "S", period: "S", officer: "All", plans: "Approved", category: "All", view: "product", showAmounts: false, baseline: "Approved",
   rows: singleUnitGroups.map((row) => ({ ...row, productName: row.label })), rowLabel: "Category", viewLabel: "Category View" }).workbook;
 const singleUnitSheet = XLSX.utils.sheet_to_json<(string | number)[]>(singleUnitBook.Sheets["Product Plan"], { header: 1 });
 const totalRow = singleUnitSheet.find((row) => row[0] === "Total")!, headerRow = singleUnitSheet.find((row) => row[0] === "Category" && row[1] === "Season Qty")!;
-assert.equal(totalRow[headerRow.indexOf("Period Sold")], "Mixed units"); assert.equal(totalRow[headerRow.indexOf("Act. Amt")], 900);
+assert.equal(totalRow[headerRow.indexOf("Period Sold")], "-"); assert.equal(totalRow[headerRow.indexOf("Act. Amt")], 900);
 console.log("Category View: NBV category rows, list order, Uncategorized, sums, mixed units and sales-ordered products: PASS");
 
 // Plan split: targeted dealer-products are Planned; Unplanned is the exact remainder of each product.
@@ -106,8 +106,8 @@ const drawerModule = testLoader({ "@/features/dealers/dealer-name-ui": { DealerN
 const { ProductGroupDrawer, DealerSalesTable } = drawerModule;
 const markup = renderToStaticMarkup(<ProductGroupDrawer group={byCategory[0]} columns={columns} rowHeading="Category View · Category" filterLabel="Kharif 2026" periodLabel="Kharif 2026 · Approved" onClose={() => {}} />);
 assert.ok(markup.indexOf(">B<") < markup.indexOf(">A<"), "sidebar renders the highest-sales product first");
-assert.ok(markup.includes("Mixed units") && markup.includes("O &amp; B") && markup.includes("2 products"));
-assert.ok(markup.includes("Sold in more than one unit: 3 kg + 7 l"), "a Mixed units cell explains its units on hover");
+assert.ok(markup.includes(">-</td>") && !markup.includes("Mixed units") && markup.includes("O &amp; B") && markup.includes("2 products"));
+assert.ok(markup.includes("Sold in more than one unit: 3 kg + 7 l"), "a mixed-unit dash explains its units on hover");
 const unplannedA = drill[1].products.find((row) => row.productId === "a")!;
 const table = renderToStaticMarkup(<DealerSalesTable product={unplannedA} periodLabel="Kharif 2026 · Approved" />);
 assert.ok(table.includes("Dealer Two") && table.includes("Yash") && table.includes("1 kg") && table.includes("Total · 1 dealer"));
@@ -144,7 +144,7 @@ assert.deepEqual(both[0].children?.[1].products[0].dealers?.map(row => row.deale
 assert.equal(planViewColumnReview(both[0].children![1], "planAmount"), "—");
 assert.equal(planViewColumnReview(both[0].children![0], "remaining"), undefined, "a fully allocated plan has a real zero");
 assert.equal(both[0].children![0].remaining, 0);
-assert.equal(planViewColumnReview(both[0], "periodSold"), "Mixed units");
+assert.equal(planViewColumnReview(both[0], "periodSold"), "-");
 assert.equal(groupedPlanViewRows([products[1]], approvedGroupingRows, "both")[0].actual.amount, 100,
   "Category hides a product's figures without changing its dealer's approved classification");
 const dealerOnly = groupedPlanViewRows(products, approvedGroupingRows, "dealers");

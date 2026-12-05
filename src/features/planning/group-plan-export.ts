@@ -58,7 +58,7 @@ export function getProductPlanColumns(showAmounts: boolean) {
 export function productColumnReview(row: Pick<ProductFigures, "nbvPending" | "seasonSalesUnits" | "periodSalesUnits">, key: string): string | undefined {
   if (key === "actualNbv" && row.nbvPending) return "Pending";
   const units = key === "periodSold" ? row.periodSalesUnits : ["seasonSales", "pendingSales"].includes(key) ? row.seasonSalesUnits : undefined;
-  if ((units?.length ?? 0) > 1) return "Mixed units";
+  if ((units?.length ?? 0) > 1) return "-";
 }
 
 export function planViewColumnReview(row: ProductFigures, key: string): string | undefined {
@@ -234,7 +234,8 @@ export function buildGroupPlanWorkbook(xlsx: typeof XLSX, options: PlanExport) {
   const numericTotals = productColumnTotals(options.rows, columns);
   // A grouped view (Category / Plan) also reviews its total against the units of all rows together.
   const reviewRows = options.rowLabel ? [...options.rows, combinedUnits(options.rows)] : options.rows;
-  const totals = numericTotals.map((value, index) => reviewRows.some(row => productColumnReview(row, columns[index].key)) ? columns[index].key === "actualNbv" ? "Pending" : "Mixed units" : value);
+  const totals = numericTotals.map((value, index) =>
+    reviewRows.map(row => productColumnReview(row, columns[index].key)).find(Boolean) ?? value);
   const summary = options.creditSummary;
   const financialRows = summary ? [
     { id: "credits", label: name("territory.row.creditNotes", "Credit Notes"), sales: summary.applied ? summary.creditAmount : null, nbv: summary.applied ? summary.nbvAdjustment : null },

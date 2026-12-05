@@ -14,7 +14,7 @@ import { unitBreakdown, type DealerSale, type ViewFigures, type ViewGroup, type 
 
 const qtyFmt = (n: number) => new Intl.NumberFormat("en-IN", { maximumFractionDigits: 6 }).format(n);
 
-/** Hover text for a "Mixed units" cell: the per-unit quantities that cannot be added together. */
+/** Hover text lists the quantities behind a mixed-unit dash. */
 export function mixedUnitsTitle(row: ViewFigures, key: string) {
   const units = key === "periodSold" ? row.periodSalesUnits : ["seasonSales", "pendingSales"].includes(key) ? row.seasonSalesUnits : undefined;
   return (units?.length ?? 0) > 1 ? `Sold in more than one unit: ${unitBreakdown(units)}` : undefined;

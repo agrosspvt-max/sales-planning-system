@@ -26,12 +26,18 @@ export const OPEN_PLANNING_PERIOD = {
   partyMonthlyPlan,
 };
 
-/** Intersect, never replace, the original owner/scope/status/OR filters. Unique keys remain at
- * the top level for Prisma findUnique. This adds no query or polling and also works in transactions.
+/** Intersect, never replace, the original owner/scope/status/OR filters. Compound unique keys must
+ * stay ONLY at the top level: Prisma's nested WhereInput does not accept unique-key aliases.
+ * Preserve an existing AND (object or array) when appending the open-period restriction.
+ * This adds no query or polling and also works in transactions.
  */
 export function inOpenPlanningPeriod<T extends object>(
   model: keyof typeof OPEN_PLANNING_PERIOD,
   where: T,
 ): T {
-  return { ...where, AND: [where, OPEN_PLANNING_PERIOD[model]] };
+  const and = "AND" in where ? where.AND : undefined;
+  return {
+    ...where,
+    AND: [...(and === undefined ? [] : Array.isArray(and) ? and : [and]), OPEN_PLANNING_PERIOD[model]],
+  };
 }

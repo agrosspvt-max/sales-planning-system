@@ -9,7 +9,7 @@ import { TallyChangeHistory } from "@/features/tally/change-history";
 
 import { DealerTableBody as TableBody } from "@/features/dealers/dealer-table-ui";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Role } from "@prisma/client";
 import { Ban, Save, Lock, Unlock, Info, RefreshCw } from "lucide-react";
@@ -241,6 +241,9 @@ function AgingCell({ value, prev, credit = false }: { value: number; prev: numbe
 export function RecoveryWorkspace({ id, role, userId }: { id: string; role: Role; userId: string }) {
   const [tab, setTab] = useState<Tab>("month");
   const [requestedAt, setRequestedAt] = useState<string | null>(null);
+  // The open Month/Week view hands its "start admin edit" here so Edit Plan sits in the header row.
+  const [startAdminEdit, setStartAdminEdit] = useState<(() => void) | null>(null);
+  const registerAdminEdit = useCallback<RegisterAdminEdit>((start) => setStartAdminEdit(() => start), []);
   const { data, isLoading, error: loadError, refetch } = useQuery<RecoveryDetail>({
     queryKey: ["recovery-plan", id],
     queryFn: () => api.get(`/api/recovery/plans/${id}`),
@@ -294,7 +297,8 @@ export function RecoveryWorkspace({ id, role, userId }: { id: string; role: Role
           backTo="/planning/recovery"
           title={`${data.officerName} · ${data.monthName}`}
           status={<StatusBadge status={data.status} />}
-          actions={
+          actions={<>
+            {gridTab && startAdminEdit && <EditPlanButton onClick={startAdminEdit} />}
             <RecoveryActions
               id={id}
               status={data.status}
@@ -305,7 +309,7 @@ export function RecoveryWorkspace({ id, role, userId }: { id: string; role: Role
               totalDealers={data.dealers.length}
               noPlanDealers={noPlanDealers.map((d) => ({ dealerId: d.dealerId, dealerName: d.dealerName, noPlanReason: d.noPlanReason, noPlanReasonDetail: d.noPlanReasonDetail }))}
             />
-          }
+          </>}
           infoTitle="Recovery plan details"
           details={[
             { label: "Sales officer", value: data.officerName },
@@ -345,8 +349,8 @@ export function RecoveryWorkspace({ id, role, userId }: { id: string; role: Role
         </div>
       </div>
 
-      {tab === "month" && <MonthView key={data.id + data.status} detail={data} role={role} userId={userId} />}
-      {tab === "week" && <WeekView key={data.id + data.status} detail={data} isAdmin={isAdministrativeRole(role)} />}
+      {tab === "month" && <MonthView key={data.id + data.status} detail={data} role={role} userId={userId} onAdminEditAvailable={registerAdminEdit} />}
+      {tab === "week" && <WeekView key={data.id + data.status} detail={data} isAdmin={isAdministrativeRole(role)} onAdminEditAvailable={registerAdminEdit} />}
       {tab === "history" && <RecoveryHistory id={id} role={role} />}
     </div>
   );
@@ -354,7 +358,20 @@ export function RecoveryWorkspace({ id, role, userId }: { id: string; role: Role
 
 /* ------------------------------- Month View ------------------------------- */
 
-function MonthView({ detail, role, userId }: { detail: RecoveryDetail; role: Role; userId: string }) {
+type RegisterAdminEdit = (start: (() => void) | null) => void;
+
+/** Offers this view's "start admin edit" to the header's Edit Plan button while editing is allowed and not already on. */
+function useHeaderEditPlan(available: boolean, enter: () => void, register: RegisterAdminEdit) {
+  const enterRef = useRef(enter);
+  useEffect(() => { enterRef.current = enter; });
+  useEffect(() => {
+    if (!available) return;
+    register(() => enterRef.current());
+    return () => register(null);
+  }, [available, register]);
+}
+
+function MonthView({ detail, role, userId, onAdminEditAvailable }: { detail: RecoveryDetail; role: Role; userId: string; onAdminEditAvailable: RegisterAdminEdit }) {
   const qc = useQueryClient();
   const editable = detail.monthEditable;
   const [cnRequestDealer, setCnRequestDealer] = useState<RecoveryDealer | null>(null);
@@ -425,6 +442,7 @@ function MonthView({ detail, role, userId }: { detail: RecoveryDetail; role: Rol
     update(dealerId, { ...cur, [field]: n });
   };
   const enterAdminMode = () => { setAdminEdits(initial); setAdminError(null); setAdminMode(true); };
+  useHeaderEditPlan(canAdminEdit && !adminMode, enterAdminMode, onAdminEditAvailable);
   const cancelAdminMode = () => { setAdminMode(false); setAdminEdits({}); setAdminError(null); };
   const adminChanges = () => {
     const out: { dealerName: string; fieldName: string; oldValue: number; newValue: number }[] = [];
@@ -485,9 +503,6 @@ function MonthView({ detail, role, userId }: { detail: RecoveryDetail; role: Rol
     // Normal flow inside the workspace's single scroll region: the grid scrolls WITH the page (the upper
     // section can leave the viewport), and the table's own sticky header/first column pin to that scroller.
     <div className="space-y-2">
-      {canAdminEdit && !adminMode && (
-        <div className="flex justify-end"><EditPlanButton onClick={enterAdminMode} /></div>
-      )}
       {adminMode && <AdminEditBar onDone={() => setReviewOpen(true)} onCancel={cancelAdminMode} disabled={adminSaving} />}
       <ChangeReviewDialog
         open={reviewOpen}
@@ -679,7 +694,7 @@ function MonthView({ detail, role, userId }: { detail: RecoveryDetail; role: Rol
 
 /* -------------------------------- Week View ------------------------------- */
 
-function WeekView({ detail, isAdmin }: { detail: RecoveryDetail; isAdmin: boolean }) {
+function WeekView({ detail, isAdmin, onAdminEditAvailable }: { detail: RecoveryDetail; isAdmin: boolean; onAdminEditAvailable: RegisterAdminEdit }) {
   const qc = useQueryClient();
   const editable = detail.weekEditable;
   // Open on the current (first editable) business week.
@@ -753,12 +768,12 @@ function WeekView({ detail, isAdmin }: { detail: RecoveryDetail; isAdmin: boolea
       ) : (
         selectedLock?.overridden && <p className="text-xs text-success">Week {weekNo} was manually unlocked by an Admin.</p>
       )}
-      <WeekGrid key={weekNo} detail={detail} weekNo={weekNo} editable={editable} onSaved={() => qc.invalidateQueries({ queryKey: ["recovery-plan", detail.id] })} />
+      <WeekGrid key={weekNo} detail={detail} weekNo={weekNo} editable={editable} onSaved={() => qc.invalidateQueries({ queryKey: ["recovery-plan", detail.id] })} onAdminEditAvailable={onAdminEditAvailable} />
     </div>
   );
 }
 
-function WeekGrid({ detail, weekNo, editable, onSaved }: { detail: RecoveryDetail; weekNo: number; editable: boolean; onSaved: () => void }) {
+function WeekGrid({ detail, weekNo, editable, onSaved, onAdminEditAvailable }: { detail: RecoveryDetail; weekNo: number; editable: boolean; onSaved: () => void; onAdminEditAvailable: RegisterAdminEdit }) {
   const initial = useMemo(() => {
     const m: Record<string, { plan: number; running: number }> = {};
     for (const d of detail.dealers) {
@@ -797,6 +812,7 @@ function WeekGrid({ detail, weekNo, editable, onSaved }: { detail: RecoveryDetai
     update(dealerId, { ...cur, [field]: n });
   };
   const enterAdminMode = () => { setAdminEdits(initial); setAdminError(null); setAdminMode(true); };
+  useHeaderEditPlan(canAdminEdit && !adminMode, enterAdminMode, onAdminEditAvailable);
   const cancelAdminMode = () => { setAdminMode(false); setAdminEdits({}); setAdminError(null); };
   const adminChanges = () => {
     const out: { dealerName: string; fieldName: string; oldValue: number; newValue: number }[] = [];
@@ -858,9 +874,6 @@ function WeekGrid({ detail, weekNo, editable, onSaved }: { detail: RecoveryDetai
 
   return (
     <div className="space-y-2">
-      {canAdminEdit && !adminMode && (
-        <div className="flex justify-end"><EditPlanButton onClick={enterAdminMode} /></div>
-      )}
       {adminMode && <AdminEditBar onDone={() => setReviewOpen(true)} onCancel={cancelAdminMode} disabled={adminSaving} />}
       <ChangeReviewDialog
         open={reviewOpen}

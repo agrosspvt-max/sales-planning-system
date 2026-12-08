@@ -41,8 +41,8 @@ export function WorkspaceHeader({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="-mx-4 -mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 border-b px-4 py-1.5 md:-mx-6 md:-mt-6 md:px-6">
-      <BackButton to={backTo} iconOnly className="shrink-0" />
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b pb-2">
+      <BackButton to={backTo} iconOnly className="ml-0 shrink-0" />
       <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
       {status}
       <div className="ml-auto flex flex-wrap items-center gap-2">

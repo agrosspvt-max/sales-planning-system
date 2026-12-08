@@ -3,7 +3,7 @@ import { useAdminPermission } from "@/features/accounts/permission-ui";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
 import { DealerTableBody as TableBody } from "@/features/dealers/dealer-table-ui";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, ChevronRight, Download } from "lucide-react";
 import { api } from "@/lib/api-client";
@@ -68,7 +68,7 @@ function formatCell(value: string | number, format: CellFormat): string {
   return String(value);
 }
 
-export function ReportsPage({ initialType = "product", lockType = false, title }: { initialType?: ReportType; lockType?: boolean; title?: string } = {}) {
+export function ReportsPage({ initialType = "product", lockType = false, title, navigation }: { initialType?: ReportType; lockType?: boolean; title?: string; navigation?: ReactNode } = {}) {
   const canExport = useAdminPermission("reports", "export");
   const [baseType, setBaseType] = useState<ReportType>(initialType);
   const [seasonId, setSeasonId] = useState("");
@@ -145,6 +145,7 @@ export function ReportsPage({ initialType = "product", lockType = false, title }
         }
       />
 
+      {navigation}
       <div className="flex flex-wrap items-end gap-3">
         {!lockType && (
           <div className="space-y-1.5">

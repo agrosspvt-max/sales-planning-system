@@ -9,14 +9,13 @@ import { cn, formatDate } from "@/lib/utils";
 import { Save, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { PageHeader } from "@/components/layout/page-header";
+import { WorkspaceHeader } from "@/components/layout/workspace-header";
 import { MonthlyEditProvider, useMonthlyEdit } from "./monthly-edit-context";
 import { MonthlyPlanner } from "./monthly-planner";
 import { MonthlyProductPlan } from "./monthly-product-plan";
 import { MonthlyDealerSummary } from "./monthly-dealer-summary";
 import { MonthlyPlanActions } from "./monthly-plan-actions";
 import { StatusBadge } from "./status-badge";
-import { MobileContextBar } from "@/components/layout/mobile-context-bar";
 import type { MonthlyData, PlanStatus, TimelineItem } from "./types";
 
 type Tab = "dealer" | "product" | "dealer-summary" | "history";
@@ -92,32 +91,24 @@ export function MonthlyPlanWorkspace({
       {/* Upper section — on the grid tabs it is `sticky left-0` ONLY, so it never drifts sideways with a wide
           table yet still scrolls completely off the top vertically. */}
       <div className={cn("space-y-4", tab !== "history" && "sticky left-0 z-10 bg-background")}>
-      {/* Mobile: slim context bar only (Back · Season · Month · Officer). Desktop/tablet: full header. */}
-      <MobileContextBar backTo="/planning/sales" items={[data.seasonName, data.monthName, data.officerName]} />
-      <div className="hidden sm:block">
-        <PageHeader
-          backTo="/planning/sales"
-          crumbs={[
-            { label: "Planning" },
-            { label: "Create New Plan", href: "/planning/sales" },
-            { label: data.seasonName },
-            { label: `Monthly · ${data.monthName}` },
-          ]}
-          title={`${data.seasonName} — ${data.monthName}`}
-          subtitle="Monthly Plan. Fill monthly plans and record actual sales; Product Plan and Dealer Summary update live."
-          actions={<StatusBadge status={data.status} />}
-          // In this flex-gap layout the container's gap is the sole spacer; drop the header's own bottom
-          // margin so it doesn't compound into a large desktop gap above the tabs.
-          className="!mb-0"
-        />
-      </div>
-
-      {/* Desktop keeps the inline actions row; mobile uses the sticky bottom bar below (req #2).
-          `empty:hidden` collapses this wrapper when MonthlyPlanActions renders nothing (e.g. an APPROVED
-          plan), so it no longer leaves an empty flex item with a gap on both sides. */}
-      <div className="hidden empty:hidden sm:block">
-        <MonthlyPlanActions {...actionProps} />
-      </div>
+      {/* One slim row: Back · Officer · Month · status · actions · ⓘ (season and other details).
+          Desktop keeps the actions here; mobile uses the sticky bottom bar below (req #2). `empty:hidden`
+          collapses the wrapper when MonthlyPlanActions renders nothing (e.g. an APPROVED plan). */}
+      <WorkspaceHeader
+        backTo="/planning/sales"
+        title={`${data.officerName} · ${data.monthName}`}
+        status={<StatusBadge status={data.status} />}
+        actions={<div className="hidden empty:hidden sm:block"><MonthlyPlanActions {...actionProps} /></div>}
+        infoTitle="Monthly plan details"
+        details={[
+          { label: "Sales officer", value: data.officerName },
+          { label: "Season", value: data.seasonName },
+          { label: "Month", value: data.monthName },
+          { label: "Status", value: <StatusBadge status={data.status} /> },
+        ]}
+      >
+        <p className="text-muted-foreground">Fill monthly plans and record actual sales; Product Plan and Dealer Summary update live.</p>
+      </WorkspaceHeader>
 
       <div className="flex gap-1 border-b">
         {tabs.map((t) => (

@@ -21,8 +21,7 @@ import { LastPaymentInfo, type PaymentHistory } from "./last-payment-info";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { PageHeader } from "@/components/layout/page-header";
-import { MobileContextBar } from "@/components/layout/mobile-context-bar";
+import { WorkspaceHeader } from "@/components/layout/workspace-header";
 import { Table, TableCell, TableHeader, TableRow } from "@/components/ui/table";
 import { SectionColgroup } from "@/components/ui/table-group";
 import { Th, LabelSectionHeaderRow, useLabel, type LabelSection } from "@/features/labels/label-ui";
@@ -239,48 +238,6 @@ function AgingCell({ value, prev, credit = false }: { value: number; prev: numbe
   );
 }
 
-/**
- * Planning Guidance — a small informational panel shown after a refresh. It summarises the business
- * change, the remaining monthly commitment, and which weeks are locked. GUIDANCE ONLY: it never
- * modifies any planning value.
- */
-function GuidancePanel({ data }: { data: RecoveryDetail }) {
-  const commitment = data.dealers.reduce((s, d) => s + d.monthRecoveryPlan, 0);
-  const recovered = data.dealers.reduce((s, d) => s + d.monthRunningRecovery, 0);
-  const remaining = Math.max(0, commitment - recovered);
-  const lr = data.lastRefresh;
-  const lockedWeeks = data.weekLocks.filter((w) => w.locked).map((w) => w.weekNo);
-  const editableWeeks = data.weekLocks.filter((w) => !w.locked).map((w) => w.weekNo);
-  if (!lr && lockedWeeks.length === 0) return null; // nothing to guide at month start, no refresh yet
-  const lockNote =
-    lockedWeeks.length > 0
-      ? `Locked week(s): ${lockedWeeks.join(", ")} · Editable: ${editableWeeks.length ? editableWeeks.join(", ") : "none"}`
-      : `All weeks (1–${data.weekCount}) editable`;
-  return (
-    <div className="rounded-lg border bg-muted/20 p-3 text-sm">
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
-        {lr && (
-          <span>
-            Business update:{" "}
-            {Math.round(lr.outstandingDelta) === 0 ? (
-              <span className="text-muted-foreground">no net Outstanding change</span>
-            ) : (
-              <span className={lr.outstandingDelta < 0 ? "text-success" : "text-destructive"}>
-                Outstanding {lr.outstandingDelta < 0 ? "decreased" : "increased"} by {money(Math.abs(lr.outstandingDelta))}
-              </span>
-            )}
-          </span>
-        )}
-        <span>
-          Remaining monthly commitment: <span className="font-medium tabular-nums">{money(remaining)}</span>
-        </span>
-        <span className="text-muted-foreground">{lockNote}</span>
-      </div>
-      <p className="mt-1 text-xs text-muted-foreground">Guidance only — planning values are never changed automatically.</p>
-    </div>
-  );
-}
-
 export function RecoveryWorkspace({ id, role, userId }: { id: string; role: Role; userId: string }) {
   const [tab, setTab] = useState<Tab>("month");
   const [requestedAt, setRequestedAt] = useState<string | null>(null);
@@ -326,44 +283,56 @@ export function RecoveryWorkspace({ id, role, userId }: { id: string; role: Role
     // own sticky header + sticky first column pin against this same scroller. History flows normally.
     <div className={cn(gridTab ? "h-[calc(100dvh-5.5rem)] space-y-4 overflow-auto md:h-[calc(100dvh-6.5rem)]" : "space-y-4")}>
       {/*
-        Upper section (breadcrumb/title/cutoff, Transfer, business update + guidance, progress, tabs). On the
+        Upper section (slim header, progress, tabs). On the
         grid tabs it is `sticky left-0` ONLY — so horizontal table scrolling never drags it sideways, while it
         still scrolls fully off the top vertically. Nothing here stays pinned to the top of the viewport.
       */}
       <div className={cn("space-y-4", gridTab && "sticky left-0 z-10 bg-background")}>
-        {/* Mobile: slim context bar only (Back · Season · Month · Officer). Desktop/tablet: full header. */}
-        <MobileContextBar backTo="/planning/recovery" items={[data.seasonName, data.monthName, data.officerName]} />
-        <div className="hidden sm:block">
-          <PageHeader
-            backTo="/planning/recovery"
-            crumbs={[{ label: "Planning" }, { label: "Recovery Planning", href: "/planning/recovery" }, { label: `${data.seasonName} · ${data.monthName}` }]}
-            title={`${data.seasonName} — ${data.monthName} Recovery`}
-            subtitle={`Cutoff ${formatDate(data.cutoffDate)} · ${data.officerName}`}
-            actions={<StatusBadge status={data.status} />}
-          />
-        </div>
-
-        <RecoveryActions
-          id={id}
-          status={data.status}
-          officerId={data.officerId}
-          role={role}
-          userId={userId}
-          remainingCount={remaining.length}
-          totalDealers={data.dealers.length}
-          noPlanDealers={noPlanDealers.map((d) => ({ dealerId: d.dealerId, dealerName: d.dealerName, noPlanReason: d.noPlanReason, noPlanReasonDetail: d.noPlanReasonDetail }))}
-        />
-
-        {data.tallySyncAvailable && <div className="flex flex-wrap items-center gap-3 text-sm">
-          <Button variant="outline" disabled={refresh.isPending} onClick={() => refresh.mutate()}><RefreshCw className="mr-2 h-4 w-4"/>Refresh from Tally</Button>
-          <TallyChangeHistory planId={id} />
-          {role === Role.SUPER_ADMIN && canRestartRefresh(data.tallySync?.job) &&
-            <Button variant="outline" disabled={restart.isPending} onClick={() => restart.mutate()}>Restart refresh</Button>}
-          <span className="text-muted-foreground">{data.tallyObservedAt ? `Tally data read ${new Date(data.tallyObservedAt).toLocaleString("en-IN", {timeZone:"Asia/Kolkata"})}` : "Waiting for the first verified Tally update"}</span>
-          <span role="status" aria-live="polite">{sync.message}</span>
-          {(refresh.error || restart.error) && <span role="alert">{(refresh.error || restart.error)?.message}</span>}
-        </div>}
-        <GuidancePanel data={data} />
+        {/* One slim row: Back · Officer · Month · status · actions · ⓘ. Season, cutoff and the Tally
+            refresh controls live in the info dialog so the grid gets the space. */}
+        <WorkspaceHeader
+          backTo="/planning/recovery"
+          title={`${data.officerName} · ${data.monthName}`}
+          status={<StatusBadge status={data.status} />}
+          actions={
+            <RecoveryActions
+              id={id}
+              status={data.status}
+              officerId={data.officerId}
+              role={role}
+              userId={userId}
+              remainingCount={remaining.length}
+              totalDealers={data.dealers.length}
+              noPlanDealers={noPlanDealers.map((d) => ({ dealerId: d.dealerId, dealerName: d.dealerName, noPlanReason: d.noPlanReason, noPlanReasonDetail: d.noPlanReasonDetail }))}
+            />
+          }
+          infoTitle="Recovery plan details"
+          details={[
+            { label: "Sales officer", value: data.officerName },
+            { label: "Season", value: data.seasonName },
+            { label: "Month", value: data.monthName },
+            { label: "Cutoff", value: formatDate(data.cutoffDate) },
+            { label: "Status", value: <StatusBadge status={data.status} /> },
+          ]}
+          indicator={data.tallySyncAvailable && sync.busy
+            ? <span role="status" title={sync.message} aria-label={sync.message}><RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" /></span>
+            : null}
+        >
+          {data.tallySyncAvailable && (
+            <div className="space-y-2">
+              <p className="font-medium">Tally</p>
+              <p className="text-muted-foreground">{data.tallyObservedAt ? `Tally data read ${new Date(data.tallyObservedAt).toLocaleString("en-IN", {timeZone:"Asia/Kolkata"})}` : "Waiting for the first verified Tally update"}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="outline" disabled={refresh.isPending} onClick={() => refresh.mutate()}><RefreshCw className="mr-2 h-4 w-4"/>Refresh from Tally</Button>
+                <TallyChangeHistory planId={id} />
+                {role === Role.SUPER_ADMIN && canRestartRefresh(data.tallySync?.job) &&
+                  <Button variant="outline" disabled={restart.isPending} onClick={() => restart.mutate()}>Restart refresh</Button>}
+              </div>
+              <p role="status" aria-live="polite">{sync.message}</p>
+              {(refresh.error || restart.error) && <p role="alert" className="text-destructive">{(refresh.error || restart.error)?.message}</p>}
+            </div>
+          )}
+        </WorkspaceHeader>
 
         <DealerProgressBar counts={counts} />
 

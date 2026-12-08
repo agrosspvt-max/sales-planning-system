@@ -18,10 +18,13 @@ export function BackButton({
   to,
   label = "Back",
   className,
+  iconOnly = false,
 }: {
   to?: string;
   label?: string;
   className?: string;
+  /** Arrow only (the label stays as the tooltip), for slim headers. */
+  iconOnly?: boolean;
 }) {
   const pathname = usePathname();
   const { previous, back } = useNavHistory();
@@ -39,9 +42,10 @@ export function BackButton({
       className={cn("-ml-2 h-8 gap-1 px-2 text-muted-foreground", className)}
       onClick={() => back(parent)}
       aria-label="Go back"
+      title={iconOnly ? displayLabel : undefined}
     >
       <ArrowLeft className="h-4 w-4" />
-      {displayLabel}
+      {!iconOnly && displayLabel}
     </Button>
   );
 }

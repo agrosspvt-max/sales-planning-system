@@ -11,7 +11,6 @@ import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { PLANNING_TYPE_LABELS } from "./types";
 import { StatusBadge } from "./status-badge";
 import { PlanActions } from "./plan-actions";
@@ -21,8 +20,7 @@ import { DealerSummaryView } from "./dealer-summary-view";
 import { PlanHistory } from "./plan-history";
 import { PlanEditProvider } from "./plan-edit-context";
 import { SelectMonthlyPlanDialog } from "./select-monthly-plan";
-import { PageHeader } from "@/components/layout/page-header";
-import { MobileContextBar } from "@/components/layout/mobile-context-bar";
+import { WorkspaceHeader } from "@/components/layout/workspace-header";
 import type { PlanDetail } from "./types";
 
 // Seasonal Draft workspace tabs (Section: no Monthly / Workbook here — Monthly Planning is a
@@ -97,28 +95,22 @@ export function PlanWorkspace({
       {/* Upper section — on the grid tab it is `sticky left-0` ONLY, so it never drifts sideways with the
           wide table yet still scrolls completely off the top vertically (nothing stays pinned to the top). */}
       <div className={cn("space-y-4", tab !== "history" && "sticky left-0 z-10 bg-background")}>
-      {/* Mobile: slim context bar only (Back · Season · Officer). Desktop/tablet: full header. */}
-      <MobileContextBar
+      {/* One slim row: Back · Officer · status · actions · ⓘ (season, plan type, version…). */}
+      <WorkspaceHeader
         backTo={detail.status === "APPROVED" ? "/planning/sales/plans" : "/planning/sales"}
-        items={[detail.seasonName, detail.officerName]}
+        title={detail.officerName}
+        status={<StatusBadge status={detail.status} />}
+        actions={<div className="hidden flex-wrap items-center gap-2 sm:flex">{workspaceActions}</div>}
+        infoTitle="Plan details"
+        details={[
+          { label: "Sales officer", value: detail.officerName },
+          { label: "Season", value: `${detail.seasonName}${detail.seasonOpen ? "" : " (closed)"}` },
+          { label: "Planning type", value: PLANNING_TYPE_LABELS[detail.planningType] },
+          { label: "Version", value: `v${detail.version}${detail.versionName ? ` · ${detail.versionName}` : ""}${detail.isActiveVersion ? " (active)" : ""}` },
+          { label: "Status", value: <StatusBadge status={detail.status} /> },
+          ...(detail.source === "IMPORT" ? [{ label: "Source", value: "Imported" }] : []),
+        ]}
       />
-      <div className="hidden sm:block">
-        <PageHeader
-          backTo={detail.status === "APPROVED" ? "/planning/sales/plans" : "/planning/sales"}
-          title={`${detail.seasonName} — ${detail.officerName}`}
-          subtitle={
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="secondary">{PLANNING_TYPE_LABELS[detail.planningType]}</Badge>
-              <Badge variant="secondary">v{detail.version}{detail.versionName ? ` · ${detail.versionName}` : ""}</Badge>
-              <StatusBadge status={detail.status} />
-              {detail.isActiveVersion && <Badge variant="success">Active</Badge>}
-              {detail.source === "IMPORT" && <Badge variant="muted">Imported</Badge>}
-              {!detail.seasonOpen && <Badge variant="muted">Season closed</Badge>}
-            </div>
-          }
-          actions={workspaceActions}
-        />
-      </div>
       {/* Mobile-only actions row (kept out of the slim context bar): Save / Submit / Monthly Planning. */}
       <div className="flex flex-wrap items-center gap-2 sm:hidden">{workspaceActions}</div>
 

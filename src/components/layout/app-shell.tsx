@@ -1,12 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Role } from "@prisma/client";
-import { Menu, ChevronDown } from "lucide-react";
+import { Menu, ChevronDown, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { LabelEditHeaderButton, useLabel } from "@/features/labels/label-ui";
 import type { LabelKey } from "@/features/labels/labels";
@@ -23,6 +23,8 @@ import { PermissionContext } from "@/features/accounts/permission-ui";
 import type { AdminPermissions } from "@/features/accounts/permissions";
 import { accountBadgeLabel } from "@/features/accounts/identity";
 
+const SIDEBAR_KEY = "sidebar-hidden";
+
 interface AppUser {
   name: string;
   username: string;
@@ -34,6 +36,13 @@ interface AppUser {
 
 export function AppShell({ user, children, calendarEnabled = true }: { user: AppUser; children: React.ReactNode; calendarEnabled?: boolean }) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  // Desktop sidebar hidden to give tables the full width; remembered per browser.
+  const [sidebarHidden, setSidebarHidden] = useState(false);
+  useEffect(() => { setSidebarHidden(localStorage.getItem(SIDEBAR_KEY) === "1"); }, []);
+  const toggleSidebar = () => setSidebarHidden((hidden) => {
+    localStorage.setItem(SIDEBAR_KEY, hidden ? "0" : "1");
+    return !hidden;
+  });
   // Groups the user has manually collapsed. The active section is always forced open
   // regardless of this set, so navigation never hides the current page.
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -182,7 +191,7 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
     // below owns its own scroll instead of the whole document body scrolling as one.
     <div className="flex h-screen overflow-hidden bg-muted/20">
       {/* Desktop sidebar — its own surface tokens + independent scroll (height: 100vh). */}
-      <aside className="hidden h-screen w-64 shrink-0 overflow-y-auto border-r border-sidebar-border bg-sidebar text-sidebar-foreground lg:block">
+      <aside className={cn("hidden h-screen w-64 shrink-0 overflow-y-auto border-r border-sidebar-border bg-sidebar text-sidebar-foreground", !sidebarHidden && "lg:block")}>
         {sidebar}
       </aside>
 
@@ -209,7 +218,17 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
             >
               <Menu className="h-5 w-5" />
             </Button>
-            <span className="text-sm font-semibold tracking-tight text-primary lg:hidden">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="hidden lg:inline-flex"
+              onClick={toggleSidebar}
+              aria-label={sidebarHidden ? "Show sidebar" : "Hide sidebar"}
+              title={sidebarHidden ? "Show sidebar" : "Hide sidebar"}
+            >
+              {sidebarHidden ? <PanelLeftOpen className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}
+            </Button>
+            <span className={cn("text-sm font-semibold tracking-tight text-primary", !sidebarHidden && "lg:hidden")}>
               Sales Planning
             </span>
           </div>

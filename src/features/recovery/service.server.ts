@@ -831,7 +831,8 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
         lastPaymentUnavailableReason,
         // DERIVED (Part 5): Actual Running Recovery = Live Recovery + SR/CR − (Due + Overdue). Computed
         // at read time so it auto-refreshes from EITHER a Daybook or an Aging change; never stored.
-        actualRunningRecovery: num(d.liveRecovery ?? 0) + num(d.srCr ?? 0) - (cur.due + cur.overdue),
+        // Recovery beyond Due + Overdue only; a shortfall shows as 0, never a negative amount.
+        actualRunningRecovery: Math.max(0, num(d.liveRecovery ?? 0) + num(d.srCr ?? 0) - (cur.due + cur.overdue)),
         monthRecoveryPlan,
         monthRunningRecovery,
         noPlan: d.noPlan && !completed,

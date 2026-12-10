@@ -75,6 +75,7 @@ export const DEFAULT_LABELS = {
   "recovery.section.recoveryProgress": "Recovery Progress",
   "recovery.section.daybook": "Daybook (SR/CR · Live · Actual Running)",
   "recovery.section.results": "Results",
+  "recovery.section.action": "Action",
   "recovery.section.reference": "Reference (Read-only)",
 
   // ---- Recovery: Month View columns ----

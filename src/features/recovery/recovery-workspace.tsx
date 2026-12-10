@@ -528,17 +528,19 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
   // Dealer(frozen) → Outstanding → Overdue → Due → Recovery Plan → Running O/S Bills →
   // Running Recovery Plan → Recovery % → Results.
   // "Total Recovery Plan" (Results, purple) now sits immediately AFTER "Recovery %" — i.e. right after the
-  // green Recovery Progress block — instead of at the far right. The trailing No-Plan action column (when
-  // editable) is intentionally left outside any coloured section band.
+  // green Recovery Progress block — instead of at the far right. CN Request and No Plan (when editable)
+  // close the table under one Action group.
   const monthSections: LabelSection[] = [
     // Dealer & Closing spans 3: Current Outstanding + Outstanding Till + Last Payment (informational).
     { labelKey: "recovery.section.dealerClosing", span: 3, tone: "blue" },
     // "Recovery Planning" now spans 4 (Overdue, Due, Due + Overdue, Recovery Plan) and uses the requested
     // header colour #FF3445.
     { labelKey: "recovery.section.recoveryPlanning", span: 4, tone: "amber", color: "#FF3445" },
-    { labelKey: "recovery.section.recoveryProgress", span: 4, tone: "green" },
+    { labelKey: "recovery.section.recoveryProgress", span: 3, tone: "green" },
     { labelKey: "recovery.section.results", span: 1, tone: "purple" },
     { labelKey: "recovery.section.daybook", span: 3, tone: "slate" },
+    // Action: CN Request, plus No Plan while the plan can be edited.
+    { labelKey: "recovery.section.action", span: editable ? 2 : 1, tone: "slate" },
   ];
 
   return (
@@ -580,7 +582,6 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
               <Th labelKey="recovery.dueOverdue" className="text-right" />
               <Th labelKey="recovery.recoveryPlan" className="text-center" />
               <Th labelKey="recovery.runningOsBills" className="text-right" />
-              <Th labelKey="recovery.runningOsTillDate" className="text-right text-muted-foreground" />
               <Th labelKey="recovery.runningRecoveryPlan" className="text-center" />
               <Th labelKey="recovery.recoveryPct" className="text-right" />
               {/* Total Recovery Plan — moved to sit beside Recovery % (purple Results). */}
@@ -627,9 +628,8 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
                   <TableCell className="p-1 text-center">
                     <Input type="number" min={0} className="h-8 w-24 text-right" value={v.plan === 0 ? "" : v.plan} placeholder="0" disabled={d.inactive || (!editable && !adminMode) || noPlan || rowLock.dueLocked} title={rowLock.dueLocked ? "Locked — clear Running Recovery Plan first" : undefined} onChange={(e) => set(d.dealerId, "plan", e.target.value)} />
                   </TableCell>
-                  {/* Section 3 — Recovery Progress. Running O/S Till Date is frozen after first import. */}
+                  {/* Section 3 — Recovery Progress. */}
                   <TableCell className="text-right tabular-nums">{money(d.running)}</TableCell>
-                  <TableCell className="text-right tabular-nums text-muted-foreground">{money(d.runningTillDate)}</TableCell>
                   <TableCell className="p-1 text-center">
                     <Input type="number" min={0} className="h-8 w-24 text-right" value={v.running === 0 ? "" : v.running} placeholder="0" disabled={d.inactive || (!editable && !adminMode) || noPlan || rowLock.runningDisabled} title={rowLock.runningDisabled ? "Enter a Due Recovery Plan ≥ Overdue + Due to enable" : undefined} onChange={(e) => set(d.dealerId, "running", e.target.value)} />
                     {rowLock.showWarning && <div className="mt-0.5 text-[10px] leading-tight text-destructive">Due Recovery Plan must be equal to or greater than Overdue + Due amount.</div>}
@@ -638,13 +638,13 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
                   {/* Total Recovery Plan (purple Results) — moved to sit beside Recovery %. */}
                   <TableCell className="text-right tabular-nums font-medium">{money(monthTotal)}</TableCell>
                   {/* Daybook-derived business values. Actual Running Recovery is DERIVED (Part 5):
-                      Live Recovery + SR/CR − (Due + Overdue). Its VALUE is unchanged; the badge shows ARR as
+                      Live Recovery + SR/CR − (Due + Overdue), never below zero; the badge shows ARR as
                       a percentage of the Running Recovery Plan (green if positive, red if negative). */}
                   <TableCell className="text-right tabular-nums text-muted-foreground">{money(d.srCr)}</TableCell>
                   <TableCell className="text-right tabular-nums text-muted-foreground">{money(d.liveRecovery)}</TableCell>
                   <TableCell className="text-right">
                     <div className="text-right tabular-nums">
-                      <div className={cn("font-medium", d.actualRunningRecovery < 0 && "text-warning")}>{money(d.actualRunningRecovery)}</div>
+                      <div className="font-medium">{money(d.actualRunningRecovery)}</div>
                       <PctDelta value={d.actualRunningRecovery} base={d.monthRunningRecovery} />
                     </div>
                   </TableCell>
@@ -691,7 +691,6 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
               <TableCell className="text-right tabular-nums">{money(totals.due + totals.overdue)}</TableCell>
               <TableCell className="text-right tabular-nums">{money(totals.recoveryPlan)}</TableCell>
               <TableCell className="text-right tabular-nums">{money(totals.runningOs)}</TableCell>
-              <TableCell className="text-right tabular-nums">{money(totals.runningOsTillDate)}</TableCell>
               <TableCell className="text-right tabular-nums">{money(totals.runningRecoveryPlan)}</TableCell>
               <TableCell className="text-right tabular-nums">{pct(totals.recoveryPct)}</TableCell>
               {/* Total Recovery Plan — moved beside Recovery %. */}

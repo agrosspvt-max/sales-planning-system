@@ -76,4 +76,5 @@ for (const view of ["month", "week"]) {
   for (const heading of ["currentOutstanding", "outstandingTillDate", "actualRunningRecovery"]) {
     assert.equal(markup.includes(`<th>recovery.${heading}</th>`), view === "month");
   }
+  assert.ok(!markup.includes("<th>recovery.runningOsTillDate</th>"), "Running O/S Till Date is not shown");
 }

@@ -136,6 +136,7 @@ export function RecoveryQualityPage({ navigation }: { navigation: ReactNode }) {
             <TableHead className="min-w-48">{header("dealer")}</TableHead>
             <TableHead className="text-right">{header("totalDue")}</TableHead>
             {data.months.map((month) => <TableHead key={month} className="whitespace-nowrap text-right">{header("monthlyRecovery", month)}</TableHead>)}
+            <TableHead className="text-right">{header("totalRecovery")}</TableHead>
             <TableHead className="text-right">{header("paymentDays")}</TableHead>
             <TableHead className="text-right">{header("paymentAmount")}</TableHead>
             <TableHead className="text-right">{header("billClearingDays")}</TableHead>
@@ -144,20 +145,18 @@ export function RecoveryQualityPage({ navigation }: { navigation: ReactNode }) {
           <TableBody>
             {data.rows.map((row) => <TableRow key={row.dealerId}>
               <TableCell className="font-medium">{row.name}</TableCell>
-              <TableCell className="whitespace-nowrap text-right tabular-nums">
-                {value(row, "totalDue", recoveryAmount(row.totalDue))}
-                <div className="text-xs text-muted-foreground">{value(row, "totalRecovery", `${recoveryAmount(row.totalRecovery)} recovered`)}</div>
-              </TableCell>
+              <TableCell className="whitespace-nowrap text-right tabular-nums">{value(row, "totalDue", recoveryAmount(row.totalDue))}</TableCell>
               {row.monthly.map((month, i) => <TableCell className="whitespace-nowrap text-right tabular-nums" key={data.months[i]}>
                 {value(row, "monthlyRecovery", recoveryAmount(month.recovery), data.months[i])}
                 {month.percent !== null && <div className="text-xs text-muted-foreground">{value(row, "monthlyPercent", recoveryPercent(month.percent), data.months[i])}</div>}
               </TableCell>)}
+              <TableCell className="whitespace-nowrap text-right tabular-nums">{value(row, "totalRecovery", recoveryAmount(row.totalRecovery))}</TableCell>
               <TableCell className="whitespace-nowrap text-right">{value(row, "paymentDays", recoveryDays(row.paymentDays))}</TableCell>
               <TableCell className="whitespace-nowrap text-right">{value(row, "paymentAmount", recoveryAmount(row.paymentAmount))}</TableCell>
               <TableCell className="whitespace-nowrap text-right">{value(row, "billClearingDays", recoveryDays(row.billClearingDays))}</TableCell>
               <TableCell />
             </TableRow>)}
-            {data.rows.length === 0 && <TableRow><TableCell colSpan={data.months.length + 6} className="py-8 text-center text-muted-foreground">No dealers match this filter.</TableCell></TableRow>}
+            {data.rows.length === 0 && <TableRow><TableCell colSpan={data.months.length + 7} className="py-8 text-center text-muted-foreground">No dealers match this filter.</TableCell></TableRow>}
           </TableBody>
         </Table>
       </div>

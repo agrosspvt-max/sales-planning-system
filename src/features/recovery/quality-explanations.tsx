@@ -29,11 +29,11 @@ const definitions = {
   totalDue: {
     label: "Total Due",
     description: "The amount due for the selected period, before deducting recoveries.",
-    formula: "Opening outstanding for the first selected month + actual sales for the selected months through the report date. The smaller line shows total recovery.",
+    formula: "Opening outstanding for the first selected month + actual sales for the selected months through the report date.",
   },
   totalRecovery: {
     label: "Total Recovery",
-    description: "The amount recovered across the selected period, shown beneath Total Due.",
+    description: "The amount recovered across the selected period.",
     formula: "Add the available monthly recovery amounts in the report.",
   },
   monthlyRecovery: {

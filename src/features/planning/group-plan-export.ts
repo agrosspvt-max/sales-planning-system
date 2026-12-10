@@ -95,7 +95,15 @@ export function getDealerSummaryColumns(layout: DealerSummaryLayout = "legacy", 
     } : layout === "season" && column.key === "salesAchievement"
       ? { value: (r: DealerFigures) => achievement(r.actualAmount, r.seasonPlanAmount ?? 0) }
       : {}),
-    ...(layout === "season" && column.key === "nbvAchievement" ? {value:(r:DealerFigures)=>achievement(r.actualNbv,r.seasonPlanNbv??0)} : {}),
+    ...(column.key === "nbvAchievement" && comparison === "planned" ? {
+      value: (r: DealerFigures) => achievement(
+        layout === "season" ? r.seasonPlanNbv ?? 0 : r.planNbv,
+        r.seasonPlanNbv ?? 0,
+      ),
+      available: undefined,
+    } : layout === "season" && column.key === "nbvAchievement"
+      ? { value: (r: DealerFigures) => achievement(r.actualNbv, r.seasonPlanNbv ?? 0) }
+      : {}),
   }));
   if (layout === "season") return [
     {key:"seasonPlanAmount",labelKey:"territory.summary.seasonSalesPlan",label:"Season Sales Plan",format:"currency",value:r=>r.seasonPlanAmount??0},
@@ -234,11 +242,14 @@ export function buildGroupPlanWorkbook(xlsx: typeof XLSX, options: PlanExport) {
 
   if (options.view === "dealer") {
     const totals = dealerFinancialTotals(options.rows);
-    const columns = getDealerSummaryColumns(options.layout, options.comparison).map((column) =>
-      options.comparison === "planned" && column.key === "salesAchievement"
-        ? { ...column, labelKey: "territory.summary.plannedSalesAchv" as const, label: "Planned Sales / Season Plan %" }
-        : column,
-    );
+    const columns = getDealerSummaryColumns(options.layout, options.comparison).map((column) => {
+      if (options.comparison !== "planned") return column;
+      if (column.key === "salesAchievement")
+        return { ...column, labelKey: "territory.summary.plannedSalesAchv" as const, label: "Planned Sales / Season Plan %" };
+      if (column.key === "nbvAchievement")
+        return { ...column, labelKey: "territory.summary.plannedNbvAchv" as const, label: "Planned NBV / Season Plan NBV %" };
+      return column;
+    });
     return writeWorkbook(columns,
       options.rows.map((row) => [row.name, ...columns.map((column) => column.available?.(row) === false ? row.nbvPending && ["actualNbv", "nbvAchievement"].includes(column.key) ? "Pending" : "—" : column.value(row))]),
       columns.map((column) => column.available?.(totals) === false ? totals.nbvPending && ["actualNbv", "nbvAchievement"].includes(column.key) ? "Pending" : "—" : column.value(totals)));

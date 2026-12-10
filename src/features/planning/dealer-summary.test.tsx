@@ -116,6 +116,9 @@ for (const [layout, row, expected] of [
   const column = getDealerSummaryColumns(layout, "planned").find(({ key }) => key === "salesAchievement")!;
   assert.equal(column.value({ ...row, actualAmount: 999, actualSalesAvailable: false }), expected);
   assert.notEqual(column.available?.({ ...row, actualSalesAvailable: false }), false);
+  const nbv = getDealerSummaryColumns(layout, "planned").find(({ key }) => key === "nbvAchievement")!;
+  assert.equal(nbv.value({ ...row, actualNbv: 999, actualNbvAvailable: false }), expected);
+  assert.notEqual(nbv.available?.({ ...row, actualNbvAvailable: false }), false);
 }
 
 const live = monthlyDealerSummaryRows(data, ["may"], () => ({ plan: 30 }))[0];
@@ -253,6 +256,18 @@ const tableLoad = testLoader({
 const { DealerFinancialSummaryTable } = tableLoad<
   typeof import("./dealer-financial-summary-table")
 >("src/features/planning/dealer-financial-summary-table.tsx");
+const plannedMarkup = renderToStaticMarkup(
+  <DealerFinancialSummaryTable
+    rows={rows}
+    layout="month"
+    comparison="planned"
+    onComparisonChange={() => {}}
+    sort={{ key: "salesAchievement", direction: "ascending" }}
+    onSort={() => {}}
+  />,
+);
+assert.match(plannedMarkup, /aria-sort="ascending"[^>]*>.*Sort by Sales Achv % descending/);
+assert.match(plannedMarkup, /<button[^>]*><span>NBV Achv %<span[^>]*>Planned NBV/);
 for (const layout of ["season", "month", "range"] as const) {
   const columns = getDealerSummaryColumns(layout);
   assert.equal(columns.length, layout === "range" ? 6 : 8);

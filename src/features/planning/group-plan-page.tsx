@@ -250,7 +250,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
     if ("tagsFirst" in dealerSort) {
       return dealerSort.tagsFirst ? orderDealers(alphabetic, (row) => row.dealerId) : alphabetic;
     }
-    const column = getDealerSummaryColumns(dealerLayout).find(({ key }) => key === dealerSort.key);
+    const column = getDealerSummaryColumns(dealerLayout, salesComparison).find(({ key }) => key === dealerSort.key);
     if (!column) return alphabetic;
     const sign = dealerSort.direction === "ascending" ? 1 : -1;
     return alphabetic.sort((a, b) => {
@@ -259,7 +259,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
       if (aMissing || bMissing) return Number(aMissing) - Number(bMissing);
       return sign * (column.value(a) - column.value(b));
     });
-  }, [dealers, dealerName, dealerSort, dealerLayout, orderDealers]);
+  }, [dealers, dealerName, dealerSort, dealerLayout, orderDealers, salesComparison]);
   const productCredits = !dealerView && data?.creditDealerProducts && data.dealerCredits
     ? productCreditSummary(visibleProducts.reduce((sum, row) => sum + row.actual.amount, 0),
         visibleProducts.reduce((sum, row) => sum + row.actual.nbv, 0),

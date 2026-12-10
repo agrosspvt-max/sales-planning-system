@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight } from "lucide-react";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
 import { DealerTableBody } from "@/features/dealers/dealer-table-ui";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -78,26 +78,32 @@ export function DealerFinancialSummaryTable({
             {columns.map((column) => {
               const direction = sort?.key === column.key && "direction" in sort ? sort.direction : undefined;
               const label = t(column.labelKey);
+              const SortIcon = direction === "ascending" ? ArrowUp : direction === "descending" ? ArrowDown : ArrowUpDown;
+              const sortLabel = `Sort by ${label} ${direction === "ascending" ? "descending" : "ascending"}`;
               return (
                 <TableHead key={column.key} aria-sort={direction} className="text-right">
                   {column.key === "salesAchievement" && onComparisonChange ? (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button type="button" className="inline-flex items-center gap-1 text-right hover:text-foreground">
-                          <span>{label}<span className="block text-xs normal-case">{comparison === "actual" ? "Actual Sales" : "Planned Sales"}</span></span>
-                          <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent>
-                        <DropdownMenuItem role="menuitemradio" aria-checked={comparison === "actual"} onSelect={() => onComparisonChange("actual")}>Actual Sales</DropdownMenuItem>
-                        <DropdownMenuItem role="menuitemradio" aria-checked={comparison === "planned"} onSelect={() => onComparisonChange("planned")}>Planned Sales</DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  ) : onSort && column.format === "currency" ? (
+                    <div className="inline-flex items-center gap-2">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button type="button" className="inline-flex items-center gap-1 text-right hover:text-foreground">
+                            <span>{label}<span className="block text-xs normal-case">{comparison === "actual" ? "Actual Sales" : "Planned Sales"}</span></span>
+                            <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent>
+                          <DropdownMenuItem role="menuitemradio" aria-checked={comparison === "actual"} onSelect={() => onComparisonChange("actual")}>Actual Sales</DropdownMenuItem>
+                          <DropdownMenuItem role="menuitemradio" aria-checked={comparison === "planned"} onSelect={() => onComparisonChange("planned")}>Planned Sales</DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                      {onSort && <button type="button" aria-label={sortLabel} title={sortLabel} className="rounded p-1 hover:bg-muted hover:text-foreground" onClick={() => onSort(column.key)}>
+                        <SortIcon aria-hidden="true" className="h-3.5 w-3.5" />
+                      </button>}
+                    </div>
+                  ) : onSort ? (
                     <button type="button" className="inline-flex items-center justify-end gap-1 text-right hover:text-foreground" onClick={() => onSort(column.key)}>
-                      {label}
-                      {direction === "ascending" && <ArrowUp aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
-                      {direction === "descending" && <ArrowDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
+                      <span>{label}{column.key === "nbvAchievement" && onComparisonChange && <span className="block text-xs normal-case">{comparison === "actual" ? "Actual NBV" : "Planned NBV"}</span>}</span>
+                      {(direction || column.key === "nbvAchievement") && <SortIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
                     </button>
                   ) : label}
                 </TableHead>

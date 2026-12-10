@@ -96,6 +96,7 @@ export function MonthlyPlanWorkspace({
           collapses the wrapper when MonthlyPlanActions renders nothing (e.g. an APPROVED plan). */}
       <WorkspaceHeader
         backTo="/planning/sales"
+        kind="Sales Planning"
         title={`${data.officerName} · ${data.monthName}`}
         status={<StatusBadge status={data.status} />}
         actions={<div className="hidden empty:hidden sm:block"><MonthlyPlanActions {...actionProps} /></div>}

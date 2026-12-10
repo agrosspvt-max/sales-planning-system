@@ -14,6 +14,7 @@ import { api } from "@/lib/api-client";
 import { cn, formatCurrency } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/page-header";
+import { ScrollSectionBar, useScrollUpReveal } from "@/components/layout/scroll-section-bar";
 import { NativeSelect } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -81,6 +82,9 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
   const officerId = lockedOfficer?.id ?? officerState;
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
   const t = useLabelResolver();
+  // The header scrolls away with the page; scrolling back up shows a slim "where am I" bar instead.
+  const headerRef = useRef<HTMLDivElement>(null);
+  const showSectionBar = useScrollUpReveal(headerRef);
   useEffect(() => { setStateIds([groupId]); setOfficerId(""); }, [groupId]);
   const { data: reportOptions, error: optionsError } = useQuery<{ states: { id: string; name: string }[]; seasons: ReportSeason[] }>({ queryKey: ["group-report-options", groupId], queryFn: () => api.get(`/api/planning/groups/${groupId}/report-options`) });
   const seasons = reportOptions?.seasons ?? [];
@@ -102,13 +106,22 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
   const selection = period ?? { kind: "season" as const, seasonId: seedSeason };
   const periodQuery = reportPeriodQuery(selection,seedSeason);
   const periodCaption = reportPeriodLabel(selection,seasons);
+  const tabs = [{ key: "territory", labelKey: "territory.tab.dealerSummary" }, { key: "product", labelKey: "territory.tab.productPlan" }, { key: "dealer-plan", labelKey: "territory.tab.dealerPlan" }, { key: "recovery", labelKey: "territory.tab.recovery" }] as { key: Tab; labelKey: LabelKey }[];
+  const activeTab = tabs.find(item => item.key === tab) ?? tabs[0];
   return <div className="space-y-4">
-    <PageHeader crumbs={access.isAdmin ? [{ label: "Masters" }, { label: "Users", href: "/masters/users" }, { label: groupName }, { label: "Territory Plan" }]
-      : [{ label: "Planning" }, { label: "Sales Planning", href: "/planning/sales" }, { label: groupName }, { label: "Territory Plan" }]}
-      title={`${selectedStateLabel} — Territory Plan`} subtitle="Read-only planning and sales across the selected team." />
+    <div ref={headerRef}>
+      <PageHeader pinned={false} crumbs={access.isAdmin ? [{ label: "Masters" }, { label: "Users", href: "/masters/users" }, { label: groupName }, { label: "Territory Plan" }]
+        : [{ label: "Planning" }, { label: "Sales Planning", href: "/planning/sales" }, { label: groupName }, { label: "Territory Plan" }]}
+        title={`${selectedStateLabel} — Territory Plan`} subtitle="Read-only planning and sales across the selected team." />
+    </div>
+    <ScrollSectionBar visible={showSectionBar}>
+      <span className="text-muted-foreground">{selectedStateLabel} · Territory Plan</span>
+      <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground" />
+      <span className="font-medium">{t(activeTab.labelKey)}</span>
+    </ScrollSectionBar>
     {optionsError && <p role="alert" className="text-sm text-destructive">Unable to load report filters. Refresh the page.</p>}
     <div className="flex flex-wrap gap-1 border-b">
-      {([{ key: "territory", labelKey: "territory.tab.dealerSummary" }, { key: "product", labelKey: "territory.tab.productPlan" }, { key: "dealer-plan", labelKey: "territory.tab.dealerPlan" }, { key: "recovery", labelKey: "territory.tab.recovery" }] as { key: Tab; labelKey: LabelKey }[]).map(item => <button key={item.key} id={`territory-tab-${item.key}`} type="button" aria-pressed={tab === item.key} onClick={() => setTab(item.key)} className={cn("border-b-2 px-3 py-2 text-sm font-medium transition-colors",tab === item.key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>{t(item.labelKey)}</button>)}
+      {tabs.map(item => <button key={item.key} id={`territory-tab-${item.key}`} type="button" aria-pressed={tab === item.key} onClick={() => setTab(item.key)} className={cn("border-b-2 px-3 py-2 text-sm font-medium transition-colors",tab === item.key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>{t(item.labelKey)}</button>)}
     </div>
     <section className="space-y-4" aria-labelledby={`territory-tab-${tab}`}>
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Report filters">

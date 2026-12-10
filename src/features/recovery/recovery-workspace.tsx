@@ -97,6 +97,11 @@ interface WeekLock {
 }
 interface RecoveryDetail {
   id: string;
+  seasonMonthId?: string;
+  /** Chronological sort key of this plan's month. */
+  monthSort?: number;
+  /** Every month of this plan's season (for the Month filter). */
+  seasonMonths?: { id: string; name: string; sort: number }[];
   status: PlanStatus;
   officerId: string;
   officerName: string;
@@ -242,7 +247,8 @@ function AgingCell({ value, prev, credit = false }: { value: number; prev: numbe
   );
 }
 
-type RecoveryMonthOption = Pick<RecoveryDetail, "id" | "officerId" | "monthName" | "seasonName">;
+type RecoveryMonthOption = Pick<RecoveryDetail, "id" | "officerId" | "monthName" | "seasonName" | "seasonMonthId" | "monthSort" | "status">;
+const statusText = (status: string) => status.charAt(0) + status.slice(1).toLowerCase();
 
 export function RecoveryWorkspace({ id, role, userId, initialView = "month", initialTag }: {
   id: string; role: Role; userId: string; initialView?: "month" | "week"; initialTag?: string;
@@ -282,7 +288,22 @@ export function RecoveryWorkspace({ id, role, userId, initialView = "month", ini
   const visibleDealers = dealerTag
     ? data.dealers.filter((dealer) => (dealerTag === "INACTIVE" || !dealer.inactive) && dealer.tags.includes(dealerTag))
     : activeDealers;
-  const monthOptions = (monthPlans.data ?? []).filter((plan) => plan.officerId === data.officerId && plan.id !== id);
+  // Month filter: every month of this officer's recovery plans plus this season's months without a plan
+  // (listed, not selectable), in calendar order.
+  const officerPlans = (monthPlans.data ?? []).filter((plan) => plan.officerId === data.officerId);
+  if (!officerPlans.some((plan) => plan.id === id)) officerPlans.push({ id, officerId: data.officerId, monthName: data.monthName, seasonName: data.seasonName, seasonMonthId: data.seasonMonthId, monthSort: data.monthSort, status: data.status });
+  const plansPerMonth = new Map<string, number>();
+  for (const plan of officerPlans) plansPerMonth.set(plan.seasonMonthId ?? plan.id, (plansPerMonth.get(plan.seasonMonthId ?? plan.id) ?? 0) + 1);
+  const monthChoices: { value: string; label: string; sort: number; disabled?: boolean }[] = [
+    ...officerPlans.map((plan) => ({
+      value: plan.id,
+      label: `${plan.monthName} · ${plan.seasonName}${(plansPerMonth.get(plan.seasonMonthId ?? plan.id) ?? 0) > 1 ? ` (${statusText(plan.status)})` : ""}`,
+      sort: plan.monthSort ?? 0,
+    })),
+    ...(data.seasonMonths ?? [])
+      .filter((month) => !officerPlans.some((plan) => plan.seasonMonthId === month.id))
+      .map((month) => ({ value: `month:${month.id}`, label: `${month.name} · ${data.seasonName} — no plan`, sort: month.sort, disabled: true })),
+  ].sort((a, b) => a.sort - b.sort || a.label.localeCompare(b.label));
   const remaining = activeDealers.filter((d) => !d.noPlan && !d.completed);
   const noPlanDealers = activeDealers.filter((d) => d.noPlan && !d.completed);
   const counts: StatusCounts = {
@@ -314,6 +335,7 @@ export function RecoveryWorkspace({ id, role, userId, initialView = "month", ini
             refresh controls live in the info dialog so the grid gets the space. */}
         <WorkspaceHeader
           backTo="/planning/recovery"
+          kind="Recovery Planning"
           title={`${data.officerName} · ${data.monthName}`}
           status={<StatusBadge status={data.status} />}
           actions={<>
@@ -366,31 +388,31 @@ export function RecoveryWorkspace({ id, role, userId, initialView = "month", ini
             </button>
           ))}
         </div>
+        {/* Month + Dealer Tag filters live in the left-pinned upper section, so a wide table never drags them sideways. */}
+        {tab !== "history" && (
+          <div className="flex flex-wrap gap-3">
+            <label className="flex flex-col gap-1 text-sm">Month
+              <select className="h-9 rounded-md border border-input bg-background px-2" value={id} onChange={(event) => {
+                const query = new URLSearchParams({ view: tab, tag: dealerTag });
+                router.push(`/planning/recovery/${encodeURIComponent(event.target.value)}?${query}`);
+              }}>
+                {monthChoices.map((choice) => <option key={choice.value} value={choice.value} disabled={choice.disabled}>{choice.label}</option>)}
+              </select>
+              {monthPlans.isError && <span role="status">Other months could not be loaded.</span>}
+            </label>
+            <label className="flex flex-col gap-1 text-sm">Dealer Tag
+              <select className="h-9 rounded-md border border-input bg-background px-2" value={dealerTag} onChange={(event) =>
+                setDealerTag(recoveryDealerFilters.find(({ value }) => value === event.target.value)?.value ?? "")
+              }>
+                <option value="">All dealers</option>
+                {recoveryDealerFilters.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+            {!visibleDealers.length && <p className="self-end text-sm text-muted-foreground">No dealers match this filter.</p>}
+          </div>
+        )}
       </div>
 
-      {tab !== "history" && (
-        <div className="flex flex-wrap gap-3">
-          <label className="flex flex-col gap-1 text-sm">Month
-            <select className="h-9 rounded-md border border-input bg-background px-2" value={id} onChange={(event) => {
-              const query = new URLSearchParams({ view: tab, tag: dealerTag });
-              router.push(`/planning/recovery/${encodeURIComponent(event.target.value)}?${query}`);
-            }}>
-              <option value={id}>{data.monthName} · {data.seasonName}</option>
-              {monthOptions.map((plan) => <option key={plan.id} value={plan.id}>{plan.monthName} · {plan.seasonName}</option>)}
-            </select>
-            {monthPlans.isError && <span role="status">Other months could not be loaded.</span>}
-          </label>
-          <label className="flex flex-col gap-1 text-sm">Dealer Tag
-            <select className="h-9 rounded-md border border-input bg-background px-2" value={dealerTag} onChange={(event) =>
-              setDealerTag(recoveryDealerFilters.find(({ value }) => value === event.target.value)?.value ?? "")
-            }>
-              <option value="">All dealers</option>
-              {recoveryDealerFilters.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </label>
-          {!visibleDealers.length && <p className="self-end text-sm text-muted-foreground">No dealers match this filter.</p>}
-        </div>
-      )}
       {tab === "month" && <MonthView visibleDealers={visibleDealers} key={data.id + data.status} detail={data} role={role} userId={userId} onAdminEditAvailable={registerAdminEdit} />}
       {tab === "week" && <WeekView visibleDealers={visibleDealers} key={data.id + data.status} detail={data} isAdmin={isAdministrativeRole(role)} onAdminEditAvailable={registerAdminEdit} />}
       {tab === "history" && <RecoveryHistory id={id} role={role} />}
@@ -560,7 +582,7 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
         onClose={() => setReviewOpen(false)}
       />
       {editable && (
-        <div className="flex items-center justify-end gap-3 text-sm text-muted-foreground">
+        <div className="sticky left-0 flex items-center justify-end gap-3 text-sm text-muted-foreground">
           <AutosaveStatus saving={saving} failed={saveFailed} error={saveError} pending={savePending} />
           <Button size="sm" variant="outline" onClick={() => void flush().catch(() => undefined)} disabled={saving}><Save className="h-4 w-4" /> Save</Button>
         </div>
@@ -769,7 +791,7 @@ function WeekView({ detail, visibleDealers, isAdmin, onAdminEditAvailable }: { d
     // Normal flow inside the workspace's single scroll region (see MonthView): the week selector + grid
     // scroll with the page; the table's own sticky header/first column pin to that scroller.
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="sticky left-0 flex flex-wrap items-center gap-1.5">
         <span className="mr-1 text-sm font-medium">Week:</span>
         {Array.from({ length: detail.weekCount }, (_, i) => i + 1).map((wk) => {
           const lock = lockByWeek.get(wk);
@@ -814,14 +836,14 @@ function WeekView({ detail, visibleDealers, isAdmin, onAdminEditAvailable }: { d
         })}
       </div>
       {!editable ? (
-        <p className="text-xs text-muted-foreground">Week View is locked in this state.</p>
+        <p className="sticky left-0 text-xs text-muted-foreground">Week View is locked in this state.</p>
       ) : selectedLocked ? (
-        <p className="text-xs text-warning">
+        <p className="sticky left-0 text-xs text-warning">
           Week {weekNo} is locked{selectedLock?.overridden ? " by an Admin override" : " — this week has ended"} — read-only. Values are preserved.
           {isAdmin ? " Click its lock icon to unlock." : ""}
         </p>
       ) : (
-        selectedLock?.overridden && <p className="text-xs text-success">Week {weekNo} was manually unlocked by an Admin.</p>
+        selectedLock?.overridden && <p className="sticky left-0 text-xs text-success">Week {weekNo} was manually unlocked by an Admin.</p>
       )}
       <WeekGrid visibleDealers={visibleDealers} key={weekNo} detail={detail} weekNo={weekNo} editable={editable} onSaved={() => qc.invalidateQueries({ queryKey: ["recovery-plan", detail.id] })} onAdminEditAvailable={onAdminEditAvailable} />
     </div>
@@ -936,7 +958,7 @@ function WeekGrid({ detail, visibleDealers, weekNo, editable, onSaved, onAdminEd
         onClose={() => setReviewOpen(false)}
       />
       {editable && (
-        <div className="flex items-center justify-end gap-3 text-sm text-muted-foreground">
+        <div className="sticky left-0 flex items-center justify-end gap-3 text-sm text-muted-foreground">
           <AutosaveStatus saving={saving} failed={saveFailed} error={saveError} pending={savePending} />
           <Button size="sm" variant="outline" onClick={() => void flush().catch(() => undefined)} disabled={saving}><Save className="h-4 w-4" /> Save</Button>
         </div>

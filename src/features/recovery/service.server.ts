@@ -611,6 +611,11 @@ export async function createRecoveryFromAging(ctx: AuthContext, buffer: Buffer, 
 
 /* -------------------------------- Lists ----------------------------------- */
 
+/** Chronological sort key for a season month: its calendar month when known, else season year + order. */
+export function recoveryMonthSortKey(month: { order: number; calendarMonth: number | null; calendarYear: number | null }, seasonYear: number) {
+  return month.calendarYear && month.calendarMonth ? month.calendarYear * 12 + month.calendarMonth : seasonYear * 12 + month.order;
+}
+
 export async function listRecoveryPlans(ctx: AuthContext, statuses?: PlanStatus[], mine = false) {
   const scope = await getOfficerScope(ctx);
   // "My Plans" narrows to the caller's own recovery plans (used by RMs).
@@ -626,7 +631,7 @@ export async function listRecoveryPlans(ctx: AuthContext, statuses?: PlanStatus[
         ? { OR: [{ seasonPlanId: null }, { lifecycleFromParent: false }, { seasonPlan: { lifecycleState: { not: "DEACTIVATED" } } }] }
         : {}),
     }),
-    include: { season: { select: { name: true, year: true } }, seasonMonth: { select: { name: true } }, officer: { select: { name: true, territory: true, group: { select: { name: true } } } } },
+    include: { season: { select: { name: true, year: true } }, seasonMonth: { select: { name: true, order: true, calendarMonth: true, calendarYear: true } }, officer: { select: { name: true, territory: true, group: { select: { name: true } } } } },
     orderBy: [{ updatedAt: "desc" }],
   });
   // TEMP DIAGNOSTIC (approval visibility, prod-only empty). Remove after diagnosis.
@@ -637,6 +642,8 @@ export async function listRecoveryPlans(ctx: AuthContext, statuses?: PlanStatus[
     id: r.id,
     seasonName: `${r.season.name} ${r.season.year}`,
     monthName: r.seasonMonth.name,
+    seasonMonthId: r.seasonMonthId,
+    monthSort: recoveryMonthSortKey(r.seasonMonth, r.season.year),
     officerId: r.officerId,
     officerName: r.officer.name,
     groupName: r.officer.group?.name ?? null,
@@ -655,7 +662,7 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
   const plan = await prisma.recoveryPlan.findUnique({
     where: inOpenPlanningPeriod("recoveryPlan", { id }),
     include: {
-      season: { select: { name: true, year: true, startMonth: true, startYear: true } },
+      season: { select: { name: true, year: true, startMonth: true, startYear: true, months: { select: { id: true, name: true, order: true, calendarMonth: true, calendarYear: true }, orderBy: { order: "asc" } } } },
       seasonMonth: { select: { name: true, order: true, calendarMonth: true, calendarYear: true } },
       officer: { select: { name: true } },
       seasonPlan: { select: { lifecycleState: true } },
@@ -669,6 +676,7 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
     },
   });
   if (!plan) throw new ApiError(404, "Recovery plan not found");
+  const seasonMonths = plan.season.months;
   // Hidden from the SO if the plan itself is deactivated, or it still FOLLOWS a deactivated parent
   // (a directly-restored historical/read-only child stays viewable).
   const parentLifecycle = (plan as { seasonPlan?: { lifecycleState: string } | null }).seasonPlan?.lifecycleState;
@@ -781,6 +789,10 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
     officerName: plan.officer.name,
     seasonName: `${plan.season.name} ${plan.season.year}`,
     monthName: plan.seasonMonth.name,
+    seasonMonthId: plan.seasonMonthId,
+    monthSort: recoveryMonthSortKey(plan.seasonMonth, plan.season.year),
+    // Every month of this plan's season, for the Month filter (months without a plan are listed too).
+    seasonMonths: seasonMonths.map((month) => ({ id: month.id, name: month.name, sort: recoveryMonthSortKey(month, plan.season.year) })),
     cutoffDate: plan.cutoffDate,
     weeklyEditEnabled: plan.weeklyEditEnabled,
     monthEditable,

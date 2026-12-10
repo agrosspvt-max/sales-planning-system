@@ -23,12 +23,13 @@ const detail = {
     dealer("empty", 0), dealer("skipped", 0, true),
   ],
 };
+let monthList: object[] = [];
 const nothing = () => null;
 const load = testLoader({
   react: { ...React, useState: (initial: unknown) => { const state = React.useState(initial); return stateCall++ === 0 ? [tab, () => {}] : state; } },
   "next/navigation": { useRouter: () => ({ push: nothing }) },
   "@tanstack/react-query": {
-    useQuery: ({ queryKey }: { queryKey: string[] }) => ({ data: queryKey[0] === "recovery-workspace-months" ? [] : detail, isLoading: false }),
+    useQuery: ({ queryKey }: { queryKey: string[] }) => ({ data: queryKey[0] === "recovery-workspace-months" ? monthList : detail, isLoading: false }),
     useQueryClient: () => ({ invalidateQueries: () => {}, setQueryData: () => {} }),
     useMutation: () => ({ isPending: false, mutate: () => {}, reset: () => {} }),
   },
@@ -77,6 +78,26 @@ tab = "month";
   assert.ok(noPlanDisabled(row(locked, "empty")), "No Plan is disabled on a locked plan");
   assert.ok(row(locked, "empty").includes("recovery.requestCn"), "Request CN sits in the same Action cell");
   Object.assign(detail, { monthEditable: true });
+}
+{
+  // Month filter: every month in calendar order; season months without a plan are listed but disabled.
+  monthList = [
+    { id: "p-oct", officerId: "so", monthName: "October", seasonName: "Rabi 2026", seasonMonthId: "m-oct", monthSort: 10, status: "APPROVED" },
+    { id: "p-other", officerId: "someone-else", monthName: "August", seasonName: "Rabi 2026", seasonMonthId: "m-aug", monthSort: 8, status: "APPROVED" },
+    { id: "p-sep", officerId: "so", monthName: "September", seasonName: "Rabi 2026", seasonMonthId: "m-sep", monthSort: 9, status: "APPROVED" },
+  ];
+  Object.assign(detail, { seasonMonthId: "m-nov", monthSort: 11, seasonMonths: [
+    { id: "m-dec", name: "December", sort: 12 }, { id: "m-sep", name: "September", sort: 9 },
+    { id: "m-nov", name: "November", sort: 11 }, { id: "m-oct", name: "October", sort: 10 },
+  ] });
+  const html = render();
+  const select = html.slice(html.indexOf("Month<select"), html.indexOf("</select>", html.indexOf("Month<select")));
+  const options = [...select.matchAll(/<option([^>]*)>([^<]*)<\/option>/g)].map(([, attrs, text]) => ({ text, disabled: attrs.includes("disabled") }));
+  assert.deepEqual(options.map(({ text }) => text), [
+    "September · Rabi 2026", "October · Rabi 2026", "November · Rabi 2026", "December · Rabi 2026 — no plan",
+  ], "months are listed in calendar order, other officers' plans excluded");
+  assert.deepEqual(options.map(({ disabled }) => disabled), [false, false, false, true], "a month without a plan cannot be chosen");
+  monthList = [];
 }
 console.log("recovery-no-plan-ui.test.tsx — all assertions passed");
 

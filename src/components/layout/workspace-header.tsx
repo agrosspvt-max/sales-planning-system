@@ -18,6 +18,7 @@ export interface WorkspaceDetail {
  */
 export function WorkspaceHeader({
   backTo,
+  kind,
   title,
   status,
   actions,
@@ -27,6 +28,8 @@ export function WorkspaceHeader({
   children,
 }: {
   backTo?: string;
+  /** Which planning area this is (e.g. "Sales Planning", "Recovery Planning"), shown before the title. */
+  kind?: string;
   title: React.ReactNode;
   status?: React.ReactNode;
   /** Buttons shown before the info button (Submit, Approve, Transfer…). */
@@ -43,6 +46,7 @@ export function WorkspaceHeader({
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b pb-2">
       <BackButton to={backTo} iconOnly className="ml-0 shrink-0" />
+      {kind && <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{kind}</span>}
       <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
       {status}
       <div className="ml-auto flex flex-wrap items-center gap-2">

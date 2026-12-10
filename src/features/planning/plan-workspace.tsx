@@ -98,6 +98,7 @@ export function PlanWorkspace({
       {/* One slim row: Back · Officer · status · actions · ⓘ (season, plan type, version…). */}
       <WorkspaceHeader
         backTo={detail.status === "APPROVED" ? "/planning/sales/plans" : "/planning/sales"}
+        kind="Sales Planning"
         title={detail.officerName}
         status={<StatusBadge status={detail.status} />}
         actions={<div className="hidden flex-wrap items-center gap-2 sm:flex">{workspaceActions}</div>}

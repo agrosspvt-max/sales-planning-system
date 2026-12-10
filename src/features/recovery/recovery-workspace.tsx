@@ -423,6 +423,7 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
     request: useLabel("recovery.requestCn"),
     lastCn: useLabel("recovery.cnStatus.lastCn"),
     requestRaised: useLabel("recovery.cnStatus.requestRaised"),
+    noPlan: useLabel("col.noPlan"),
     rejected: useLabel("recovery.cnStatus.rejected"),
     cnWorkingSent: useLabel("recovery.cnStatus.cnWorkingSent"),
     postedInLedger: useLabel("recovery.cnStatus.postedInLedger"),
@@ -528,8 +529,8 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
   // Dealer(frozen) → Outstanding → Overdue → Due → Recovery Plan → Running O/S Bills →
   // Running Recovery Plan → Recovery % → Results.
   // "Total Recovery Plan" (Results, purple) now sits immediately AFTER "Recovery %" — i.e. right after the
-  // green Recovery Progress block — instead of at the far right. CN Request and No Plan (when editable)
-  // close the table under one Action group.
+  // green Recovery Progress block — instead of at the far right. One Action column closes the table:
+  // Request CN and No Plan side by side, on every plan status.
   const monthSections: LabelSection[] = [
     // Dealer & Closing spans 3: Current Outstanding + Outstanding Till + Last Payment (informational).
     { labelKey: "recovery.section.dealerClosing", span: 3, tone: "blue" },
@@ -539,8 +540,8 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
     { labelKey: "recovery.section.recoveryProgress", span: 3, tone: "green" },
     { labelKey: "recovery.section.results", span: 1, tone: "purple" },
     { labelKey: "recovery.section.daybook", span: 3, tone: "slate" },
-    // Action: CN Request, plus No Plan while the plan can be edited.
-    { labelKey: "recovery.section.action", span: editable ? 2 : 1, tone: "slate" },
+    // Action: one column holding Request CN and No Plan.
+    { labelKey: "recovery.section.action", span: 1, tone: "slate" },
   ];
 
   return (
@@ -589,8 +590,7 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
               <Th labelKey="recovery.srCr" className="text-right text-muted-foreground" />
               <Th labelKey="recovery.liveRecovery" className="text-right text-muted-foreground" />
               <Th labelKey="recovery.actualRunningRecovery" className="text-right" />
-              <Th labelKey="recovery.cnRequest" className="text-center" />
-              {editable && <Th labelKey="col.noPlan" className="text-right" />}
+              <Th labelKey="recovery.actionColumn" className="text-center" />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -648,17 +648,41 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
                       <PctDelta value={d.actualRunningRecovery} base={d.monthRunningRecovery} />
                     </div>
                   </TableCell>
+                  {/* Action — Request CN and No Plan side by side, on every plan status. Disabled controls sit in a
+                      span carrying the tooltip, because a disabled button receives no hover. */}
                   <TableCell className="text-center">
-                    <div className="flex min-w-24 flex-col items-center">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={d.inactive || !canRequestCn}
-                        title={!canRequestCn ? "CN Requests can be raised by a Sales Officer or Regional Manager" : undefined}
-                        onClick={() => setCnRequestDealer(d)}
-                      >
-                        {cnLabels.request}
-                      </Button>
+                    <div className="flex min-w-36 flex-col items-center">
+                      <div className="flex items-center justify-center gap-1">
+                        <span title={!canRequestCn ? "CN Requests can be raised by a Sales Officer or Regional Manager" : undefined}>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={d.inactive || !canRequestCn}
+                            onClick={() => setCnRequestDealer(d)}
+                          >
+                            {cnLabels.request}
+                          </Button>
+                        </span>
+                        {d.inactive ? null : editable ? (
+                          noPlan ? (
+                            <Button size="sm" variant="ghost" onClick={() => noPlanMut.mutate({ dealerId: d.dealerId, noPlan: false })} disabled={noPlanMut.isPending}>Undo</Button>
+                          ) : (
+                            <Button size="sm" variant="ghost" className="text-noplan" aria-label="Mark No Plan" title={cnLabels.noPlan} disabled={completed || savePending > 0 || saving || noPlanMut.isPending} onClick={() => { noPlanMut.reset(); setNoPlanFor(d); }}><Ban className="h-4 w-4" /></Button>
+                          )
+                        ) : noPlan ? (
+                          <span
+                            data-no-plan-badge
+                            title={d.noPlanReason ? `Reason: ${d.noPlanReason}${d.noPlanReason === "Other" && d.noPlanReasonDetail ? ` — ${d.noPlanReasonDetail}` : ""}` : undefined}
+                            className="whitespace-nowrap rounded-full border border-noplan/40 px-2 py-0.5 text-[11px] font-medium text-noplan"
+                          >
+                            {cnLabels.noPlan}
+                          </span>
+                        ) : (
+                          <span title="No Plan can be marked only while the plan is Draft or Returned">
+                            <Button size="sm" variant="ghost" className="text-noplan" aria-label="Mark No Plan" disabled><Ban className="h-4 w-4" /></Button>
+                          </span>
+                        )}
+                      </div>
                       {cnStatus && (
                         <span className={cn("mt-1 text-[10px] font-medium leading-tight", cnStatus.color)}>
                           {cnLabels.lastCn} - {cnStatus.label}
@@ -666,15 +690,6 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
                       )}
                     </div>
                   </TableCell>
-                  {editable && (
-                    <TableCell className="text-right">
-                      {d.inactive ? null : noPlan ? (
-                        <Button size="sm" variant="ghost" onClick={() => noPlanMut.mutate({ dealerId: d.dealerId, noPlan: false })} disabled={noPlanMut.isPending}>Undo</Button>
-                      ) : (
-                        <Button size="sm" variant="ghost" className="text-noplan" aria-label="Mark No Plan" disabled={completed || savePending > 0 || saving || noPlanMut.isPending} onClick={() => { noPlanMut.reset(); setNoPlanFor(d); }}><Ban className="h-4 w-4" /></Button>
-                      )}
-                    </TableCell>
-                  )}
                 </TableRow>
               );
             })}
@@ -699,7 +714,6 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
               <TableCell className="text-right tabular-nums">{money(totals.liveRecovery)}</TableCell>
               <TableCell className="text-right tabular-nums">{money(totals.actualRunningRecovery)}</TableCell>
               <TableCell />
-              {editable && <TableCell />}
             </TableRow>
           </tfoot>
         </Table>

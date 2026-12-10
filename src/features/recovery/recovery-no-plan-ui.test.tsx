@@ -66,6 +66,18 @@ pending = 0;
 tab = "week";
 html = render();
 assert(!row(html, "monthly").includes("opacity-60") && !row(html, "weekly").includes("opacity-60"), "Week View also prioritizes existing plans");
+tab = "month";
+{
+  // Locked (submitted / approved) plan: the Action column stays, No Plan is read-only.
+  Object.assign(detail, { monthEditable: false });
+  const locked = render();
+  assert.equal(locked.match(/<th>recovery\.actionColumn<\/th>/g)?.length, 1, "one Action column header");
+  assert.ok(row(locked, "skipped").includes("data-no-plan-badge") && row(locked, "skipped").includes("col.noPlan"), "a No Plan dealer shows a read-only No Plan badge");
+  assert.ok(!row(locked, "skipped").includes("Undo"), "No Plan cannot be undone on a locked plan");
+  assert.ok(noPlanDisabled(row(locked, "empty")), "No Plan is disabled on a locked plan");
+  assert.ok(row(locked, "empty").includes("recovery.requestCn"), "Request CN sits in the same Action cell");
+  Object.assign(detail, { monthEditable: true });
+}
 console.log("recovery-no-plan-ui.test.tsx — all assertions passed");
 
 for (const view of ["month", "week"]) {

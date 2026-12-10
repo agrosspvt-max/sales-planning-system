@@ -127,6 +127,7 @@ export const DEFAULT_LABELS = {
   "recovery.actualRunningRecovery": "Actual Running Recovery",
   "recovery.monthTotal": "Month Total",
   "recovery.cnRequest": "CN Request",
+  "recovery.actionColumn": "CN Request · No Plan",
   "recovery.requestCn": "Request CN",
   "recovery.cnStatus.lastCn": "Last CN",
   "recovery.cnStatus.requestRaised": "CN Submitted",

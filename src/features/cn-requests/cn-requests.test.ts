@@ -655,9 +655,12 @@ async function main() {
   assert.ok(createPageSource.includes('useState(initialDealerId ?? "")'), "the clicked Dealer.id pre-fills the shared dialog");
   assert.ok(createPageSource.includes('useState<CnType | "">("")'), "CN Type remains empty in the pre-filled dialog");
   assert.ok(createPageSource.includes('const [details, setDetails] = useState("")'), "Details remains empty in the pre-filled dialog");
-  const cnColumn = recoveryWorkspaceSource.indexOf('labelKey="recovery.cnRequest"');
-  const noPlanColumn = recoveryWorkspaceSource.indexOf('labelKey="col.noPlan"');
-  assert.ok(cnColumn >= 0 && noPlanColumn > cnColumn, "Recovery Month View renders CN Request immediately before No Plan");
+  const monthView = recoveryWorkspaceSource.slice(recoveryWorkspaceSource.indexOf("function MonthView"), recoveryWorkspaceSource.indexOf("function WeekView"));
+  assert.equal(monthView.match(/labelKey="recovery\.actionColumn"/g)?.length, 1, "Recovery Month View has one Action column");
+  assert.ok(!monthView.includes('labelKey="recovery.cnRequest"') && !monthView.includes('labelKey="col.noPlan"'), "CN Request and No Plan no longer have separate columns");
+  const requestButton = monthView.indexOf("{cnLabels.request}");
+  const noPlanButton = monthView.indexOf('aria-label="Mark No Plan"', requestButton);
+  assert.ok(requestButton >= 0 && noPlanButton > requestButton, "the Action column shows Request CN before No Plan");
   assert.ok(recoveryWorkspaceSource.includes("<CreateRequestDialog"), "Request CN opens the shared existing modal");
   assert.ok(recoveryWorkspaceSource.includes("initialDealerId={cnRequestDealer.dealerId}"), "the row passes Dealer.id, not its display name");
   assert.ok(recoveryWorkspaceSource.includes("{cnLabels.request}"), "every Month View row renders the Request CN control");
@@ -668,7 +671,7 @@ async function main() {
   assert.ok(recoveryWorkspaceSource.includes('label: cnLabels.returnedFromLedger, color: "text-destructive"'), "Returned from Ledger is red");
   assert.equal(DEFAULT_LABELS["recovery.cnStatus.lastCn"], "Last CN");
   assert.equal(DEFAULT_LABELS["recovery.cnStatus.returnedFromLedger"], "Rejected");
-  assert.ok(!recoveryWorkspaceSource.slice(recoveryWorkspaceSource.indexOf("function WeekView")).includes('labelKey="recovery.cnRequest"'), "Week View is unchanged");
+  assert.ok(!recoveryWorkspaceSource.slice(recoveryWorkspaceSource.indexOf("function WeekView")).includes('labelKey="recovery.actionColumn"'), "Week View is unchanged");
   assert.ok(recoveryServiceSource.includes("latestCnRequestStatusByDealer(recoveryDealerIds)"), "Recovery loads current CN status in one batched dealer query");
   assert.ok(recoveryServiceSource.includes("recoveryAliasNames.get(d.dealerId) ?? d.dealer.name"), "dealer alias remains display-only while Dealer.id remains identity");
 

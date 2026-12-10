@@ -23,6 +23,8 @@ export interface RecoveryCalcDealer {
   actualRunningRecovery: number;
   monthRecoveryPlan: number;
   monthRunningRecovery: number;
+  /** Receipts actually collected per business week of the plan month (excludes SR/CR). */
+  receiptsByWeek?: Record<number, number>;
   weeks: Record<number, { weekRecoveryPlan: number; weekRunningRecovery: number }>;
   dueByWeek: Record<number, number>;
 }
@@ -121,15 +123,26 @@ export interface RecoveryWeekTotals {
   weeklyPlanTillDate: number;
   runningPlanThisWeek: number;
   weekTotal: number;
+  /** Month plan not yet spread across the weeks (Territory Recovery "Diff"). */
   diff: number;
+  /** Receipts collected in the selected week. */
+  weekRecovery: number;
+  /** Sum of each dealer's pending: this week's plan − this week's recovery, never below 0. */
+  pending: number;
+}
+
+/** Week View Pending Recovery for one dealer: this week's total plan minus what was collected that week, never below 0. */
+export function weekPendingRecovery(weekPlan: number, weekRecovery: number) {
+  return Math.max(0, weekPlan - weekRecovery);
 }
 
 /** Week View totals — identical to the original workspace reduce. */
 export function recoveryWeekTotals<D extends RecoveryCalcDealer>(dealers: D[], resolve: (d: D, w: number) => RecoveryValue, weekNo: number, weekCount: number): RecoveryWeekTotals {
-  const t: RecoveryWeekTotals = { outstanding: 0, overdue: 0, due: 0, recoveryPlan: 0, runningMonthPlan: 0, weeklyPlanTillDate: 0, runningPlanThisWeek: 0, weekTotal: 0, diff: 0 };
+  const t: RecoveryWeekTotals = { outstanding: 0, overdue: 0, due: 0, recoveryPlan: 0, runningMonthPlan: 0, weeklyPlanTillDate: 0, runningPlanThisWeek: 0, weekTotal: 0, diff: 0, weekRecovery: 0, pending: 0 };
   for (const d of dealers) {
     const v = resolve(d, weekNo);
     const monthTotal = d.monthRecoveryPlan + d.monthRunningRecovery;
+    const weekRecovery = d.receiptsByWeek?.[weekNo] ?? 0;
     t.outstanding += d.outstanding;
     t.overdue += d.overdue;
     t.due += d.dueByWeek?.[weekNo] ?? 0;
@@ -139,6 +152,8 @@ export function recoveryWeekTotals<D extends RecoveryCalcDealer>(dealers: D[], r
     t.runningPlanThisWeek += v.running;
     t.weekTotal += v.plan + v.running;
     t.diff += monthTotal - weekAll(d, weekCount, resolve);
+    t.weekRecovery += weekRecovery;
+    t.pending += weekPendingRecovery(v.plan + v.running, weekRecovery);
   }
   return t;
 }

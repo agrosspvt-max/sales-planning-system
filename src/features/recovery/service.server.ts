@@ -27,6 +27,7 @@ import { parseAgingReport, aggregateDealer, type ParsedAgingReport } from "./par
 import { parseDaybook, isSrCrVoucher, isReceiptVoucher } from "./daybook-parser";
 import { aggregateDaybookByDealer, type ClassifiedDaybookRow } from "@/lib/daybook-aggregate";
 import { recoveryPaymentDetailsByDealer } from "@/lib/last-payment.server";
+import { recoveryReceiptsByWeek } from "@/lib/weekly-receipts.server";
 import { lastPaymentMonthEnd } from "@/lib/last-payment";
 import { preserveBeforeDaybookCommit, processLastPaymentJob, processPendingLastPaymentJobs, type LastPaymentJobPayload, type PaymentReceiptInput, type RegularReceipt } from "@/features/historical-daybook/service.server";
 import { reconcileBillingExceptionsSafely } from "@/features/reports/billing-exception.server";
@@ -773,6 +774,8 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
     ((plan as { weekLocks?: { weekNo: number; locked: boolean }[] }).weekLocks ?? []).map((w) => [w.weekNo, w.locked]),
   );
   const weekLocks = computeWeekLocks(cal, overrides, new Date());
+  // Week View "This Week's Recovery": receipts actually collected in each business week of this month.
+  const receiptsByWeek = await recoveryReceiptsByWeek(recoveryDealerIds, cal.year, cal.month0);
   // First EDITABLE week (for the default selected week + guidance); if all locked, the last week.
   const currentWeek = (weekLocks.find((w) => !w.locked)?.weekNo ?? BUSINESS_WEEK_COUNT);
   // Global "Enable Due Recovery Validation" setting → drives the Due↔Running row lock in the UI.
@@ -839,6 +842,8 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
         lastPaymentDate: lastPaymentByDealer.get(d.dealerId)?.latest?.date ?? null,
         lastPaymentAmount: lastPaymentByDealer.get(d.dealerId)?.latest?.amount ?? null,
         recentPayments: lastPaymentByDealer.get(d.dealerId)?.payments ?? [],
+        // Receipts collected per business week of this month (Week View "This Week's Recovery"; excludes SR/CR).
+        receiptsByWeek: receiptsByWeek.get(d.dealerId) ?? {},
         paymentHistoryThroughDate: lastPaymentEnd?.toISOString().slice(0, 10) ?? null,
         lastPaymentUnavailableReason,
         // DERIVED (Part 5): Actual Running Recovery = Live Recovery + SR/CR − (Due + Overdue). Computed

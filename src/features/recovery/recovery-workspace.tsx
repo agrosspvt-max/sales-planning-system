@@ -32,7 +32,7 @@ import { StatusBadge } from "@/features/planning/status-badge";
 import { DealerProgressBar, NoPlanDialog, type StatusCounts } from "@/features/planning/dealer-completion";
 import { DealerPlanningStatus } from "@/features/planning/dealer-status";
 import { useAutosaveMap } from "@/features/planning/use-autosave-map";
-import { recoveryMonthTotals, recoveryWeekTotals, weekTillDate, weekAll, storedWeek, weekRangeLabel, type RecoveryValue } from "./recovery-calc";
+import { recoveryMonthTotals, recoveryWeekTotals, weekTillDate, weekPendingRecovery, storedWeek, weekRangeLabel, type RecoveryValue } from "./recovery-calc";
 import { AdminEditBar, EditPlanButton, ChangeReviewDialog } from "@/features/planning/admin-edit-ui";
 import { RecoveryActions } from "./recovery-actions";
 import { RecoveryHistory } from "./recovery-history";
@@ -60,6 +60,8 @@ interface RecoveryDealer {
   lastPaymentAmount: number | null;
   lastPaymentUnavailableReason?: string | null;
   recentPayments?: ReceiptPoint[];
+  /** Receipts collected per business week of this month (excludes SR/CR). */
+  receiptsByWeek?: Record<number, number>;
   paymentHistoryThroughDate?: string | null;
   // DERIVED: Live Recovery + SR/CR − (Due + Overdue). Auto-refreshes from Daybook or Aging changes.
   actualRunningRecovery: number;
@@ -930,7 +932,6 @@ function WeekGrid({ detail, visibleDealers, weekNo, editable, onSaved, onAdminEd
   // Live-edit resolver: the SELECTED week uses the (admin overlay or officer) edit map; other weeks use
   // the stored values. The cumulative helpers come from the shared recovery-calc module.
   const resolveWeek = (d: RecoveryDealer, w: number): RecoveryValue => (w === weekNo ? valFor(d.dealerId) : storedWeek(d, w));
-  const allWeeksTotal = (d: RecoveryDealer) => weekAll(d, detail.weekCount, resolveWeek);
   const tillDateTotal = (d: RecoveryDealer) => weekTillDate(d, weekNo, resolveWeek);
 
   // Week locking is date-based with admin override (server-computed in `weekLocks`): a locked week is
@@ -953,7 +954,7 @@ function WeekGrid({ detail, visibleDealers, weekNo, editable, onSaved, onAdminEd
     { labelKey: "recovery.section.dealerClosing", span: 1, tone: "blue" },
     { labelKey: "recovery.section.weeklyPlanning", span: 3, tone: "amber" },
     { labelKey: "recovery.section.recoveryProgress", span: 3, tone: "green" },
-    { labelKey: "recovery.section.results", span: 2, tone: "purple" },
+    { labelKey: "recovery.section.results", span: 3, tone: "purple" },
   ];
   return (
     <div className="space-y-2">
@@ -990,7 +991,8 @@ function WeekGrid({ detail, visibleDealers, weekNo, editable, onSaved, onAdminEd
               <Th labelKey="recovery.weeklyPlanTillDate" className="text-right" />
               <Th labelKey="recovery.runningPlanThisWeek" className="text-center" />
               <Th labelKey="recovery.thisWeekTotal" className="text-right" />
-              <Th labelKey="recovery.diff" className="text-right" />
+              <Th labelKey="recovery.thisWeekRecovery" className="text-right" />
+              <Th labelKey="recovery.weekPending" className="text-right" />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -999,8 +1001,9 @@ function WeekGrid({ detail, visibleDealers, weekNo, editable, onSaved, onAdminEd
               const weekTotal = v.plan + v.running;
               const completed = recoveryDealerCompleted(d.monthRecoveryPlan, d.monthRunningRecovery, { ...d.weeks, [weekNo]: { weekRecoveryPlan: v.plan, weekRunningRecovery: v.running } });
               const noPlan = d.noPlan && !completed;
-              const monthTotal = d.monthRecoveryPlan + d.monthRunningRecovery;
-              const diff = monthTotal - allWeeksTotal(d);
+              // Results: what was actually collected this week (receipts only, no SR/CR) and what is still pending.
+              const weekRecovery = d.receiptsByWeek?.[weekNo] ?? 0;
+              const pending = weekPendingRecovery(weekTotal, weekRecovery);
               const tillDate = tillDateTotal(d);
               // Row-level Due↔Running lock — threshold = Overdue + THIS WEEK'S Due (same figures shown here).
               const rowLock = rowLockState(v.plan, v.running, d.overdue + (d.dueByWeek?.[weekNo] ?? 0), adminMode, detail.dueValidation);
@@ -1026,7 +1029,8 @@ function WeekGrid({ detail, visibleDealers, weekNo, editable, onSaved, onAdminEd
                   </TableCell>
                   {/* Section 4 — Results */}
                   <TableCell className="text-right tabular-nums font-medium">{money(weekTotal)}</TableCell>
-                  <TableCell className={cn("text-right tabular-nums", diff !== 0 && "text-warning")}>{money(diff)}</TableCell>
+                  <TableCell className="text-right tabular-nums text-success">{money(weekRecovery)}</TableCell>
+                  <TableCell className={cn("text-right tabular-nums", pending > 0 && "text-warning")}>{money(pending)}</TableCell>
                 </TableRow>
               );
             })}
@@ -1042,7 +1046,8 @@ function WeekGrid({ detail, visibleDealers, weekNo, editable, onSaved, onAdminEd
               <TableCell className="text-right tabular-nums">{money(totals.weeklyPlanTillDate)}</TableCell>
               <TableCell className="text-right tabular-nums">{money(totals.runningPlanThisWeek)}</TableCell>
               <TableCell className="text-right tabular-nums">{money(totals.weekTotal)}</TableCell>
-              <TableCell className={cn("text-right tabular-nums", totals.diff !== 0 && "text-warning")}>{money(totals.diff)}</TableCell>
+              <TableCell className="text-right tabular-nums text-success">{money(totals.weekRecovery)}</TableCell>
+              <TableCell className={cn("text-right tabular-nums", totals.pending > 0 && "text-warning")}>{money(totals.pending)}</TableCell>
             </TableRow>
           </tfoot>
         </Table>

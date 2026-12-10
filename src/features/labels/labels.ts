@@ -143,7 +143,8 @@ export const DEFAULT_LABELS = {
   "recovery.weeklyPlanTillDate": "Weekly Plan Till Date",
   "recovery.runningPlanThisWeek": "Running Plan This Week",
   "recovery.thisWeekTotal": "This Week Total",
-  "recovery.diff": "Diff",
+  "recovery.thisWeekRecovery": "This Week's Recovery",
+  "recovery.weekPending": "Pending Recovery",
   "recovery.runningRecoveryMonth": "Running Recovery (Month)",
 
   // ---- Dealer Summary / Product Plan (month-filter view) ----

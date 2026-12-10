@@ -99,6 +99,29 @@ tab = "month";
   assert.deepEqual(options.map(({ disabled }) => disabled), [false, false, false, true], "a month without a plan cannot be chosen");
   monthList = [];
 }
+{
+  // Week View Results: This Week's Recovery (receipts in the selected week) sits right before Pending Recovery,
+  // and Pending = this week's plan − this week's recovery, never below 0.
+  const saved = detail.dealers;
+  Object.assign(detail, { currentWeek: 2, dealers: [
+    { ...dealer("short", 0, false, { 2: { weekRecoveryPlan: 100, weekRunningRecovery: 20 } }), receiptsByWeek: { 1: 500, 2: 70 } },
+    { ...dealer("over", 0, false, { 2: { weekRecoveryPlan: 40, weekRunningRecovery: 0 } }), receiptsByWeek: { 2: 90 } },
+    dealer("none", 0, false, { 2: { weekRecoveryPlan: 30, weekRunningRecovery: 0 } }),
+  ] });
+  tab = "week";
+  const week = render();
+  const heads = [...week.matchAll(/<th>(recovery\.[A-Za-z]+)<\/th>/g)].map(([, key]) => key);
+  assert.deepEqual(heads.slice(-3), ["recovery.thisWeekTotal", "recovery.thisWeekRecovery", "recovery.weekPending"], "This Week's Recovery comes right before Pending Recovery");
+  assert.ok(!heads.includes("recovery.diff"), "the old month-balance Diff column is gone from Week View");
+  const lastCells = (html: string, count: number) => [...html.matchAll(/<td[^>]*>([^<]*)<\/td>/g)].map(([, text]) => text).slice(-count);
+  assert.deepEqual(lastCells(row(week, "short"), 3), ["120", "70", "50"], "only Week 2 receipts count; pending = 120 − 70");
+  assert.deepEqual(lastCells(row(week, "over"), 3), ["40", "90", "0"], "collecting more than planned never shows a negative pending");
+  assert.deepEqual(lastCells(row(week, "none"), 3), ["30", "0", "30"], "no receipts → the whole week's plan is pending");
+  const foot = week.slice(week.indexOf("<tfoot"));
+  assert.deepEqual(lastCells(foot, 3), ["190", "160", "80"], "totals add each dealer's pending, not plan − recovery overall");
+  Object.assign(detail, { dealers: saved });
+  tab = "month";
+}
 console.log("recovery-no-plan-ui.test.tsx — all assertions passed");
 
 for (const view of ["month", "week"]) {

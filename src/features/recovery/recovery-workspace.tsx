@@ -10,6 +10,7 @@ import { TallyChangeHistory } from "@/features/tally/change-history";
 import { DealerTableBody as TableBody } from "@/features/dealers/dealer-table-ui";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
 import { useRouter } from "next/navigation";
+import { createPortal } from "react-dom";
 import { recoveryDealerFilters } from "./quality";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -263,6 +264,8 @@ export function RecoveryWorkspace({ id, role, userId, initialView = "month", ini
   const [requestedAt, setRequestedAt] = useState<string | null>(null);
   // The open Month/Week view hands its "start admin edit" here so Edit Plan sits in the header row.
   const [startAdminEdit, setStartAdminEdit] = useState<(() => void) | null>(null);
+  // Week View renders its week selector here, in the same row as the Month / Dealer Tag filters.
+  const [weekTarget, setWeekTarget] = useState<HTMLDivElement | null>(null);
   const registerAdminEdit = useCallback<RegisterAdminEdit>((start) => setStartAdminEdit(() => start), []);
   const { data, isLoading, error: loadError, refetch } = useQuery<RecoveryDetail>({
     queryKey: ["recovery-plan", id],
@@ -390,7 +393,7 @@ export function RecoveryWorkspace({ id, role, userId, initialView = "month", ini
         </div>
         {/* Month + Dealer Tag filters live in the left-pinned upper section, so a wide table never drags them sideways. */}
         {tab !== "history" && (
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap items-end gap-3">
             <label className="flex flex-col gap-1 text-sm">Month
               <select className="h-9 rounded-md border border-input bg-background px-2" value={id} onChange={(event) => {
                 const query = new URLSearchParams({ view: tab, tag: dealerTag });
@@ -408,13 +411,14 @@ export function RecoveryWorkspace({ id, role, userId, initialView = "month", ini
                 {recoveryDealerFilters.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>
+            {tab === "week" && <div ref={setWeekTarget} className="contents" />}
             {!visibleDealers.length && <p className="self-end text-sm text-muted-foreground">No dealers match this filter.</p>}
           </div>
         )}
       </div>
 
       {tab === "month" && <MonthView visibleDealers={visibleDealers} key={data.id + data.status} detail={data} role={role} userId={userId} onAdminEditAvailable={registerAdminEdit} />}
-      {tab === "week" && <WeekView visibleDealers={visibleDealers} key={data.id + data.status} detail={data} isAdmin={isAdministrativeRole(role)} onAdminEditAvailable={registerAdminEdit} />}
+      {tab === "week" && <WeekView visibleDealers={visibleDealers} key={data.id + data.status} detail={data} isAdmin={isAdministrativeRole(role)} onAdminEditAvailable={registerAdminEdit} weekTarget={weekTarget} />}
       {tab === "history" && <RecoveryHistory id={id} role={role} />}
     </div>
   );
@@ -771,7 +775,7 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
 
 /* -------------------------------- Week View ------------------------------- */
 
-function WeekView({ detail, visibleDealers, isAdmin, onAdminEditAvailable }: { detail: RecoveryDetail; visibleDealers: RecoveryDealer[]; isAdmin: boolean; onAdminEditAvailable: RegisterAdminEdit }) {
+function WeekView({ detail, visibleDealers, isAdmin, onAdminEditAvailable, weekTarget = null }: { detail: RecoveryDetail; visibleDealers: RecoveryDealer[]; isAdmin: boolean; onAdminEditAvailable: RegisterAdminEdit; weekTarget?: HTMLElement | null }) {
   const qc = useQueryClient();
   const editable = detail.weekEditable;
   // Open on the current (first editable) business week.
@@ -787,12 +791,11 @@ function WeekView({ detail, visibleDealers, isAdmin, onAdminEditAvailable }: { d
   const selectedLock = lockByWeek.get(weekNo);
   const selectedLocked = selectedLock?.locked ?? false;
 
-  return (
-    // Normal flow inside the workspace's single scroll region (see MonthView): the week selector + grid
-    // scroll with the page; the table's own sticky header/first column pin to that scroller.
-    <div className="space-y-2">
-      <div className="sticky left-0 flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-sm font-medium">Week:</span>
+  // Week selector: portaled into the filter row (beside Month / Dealer Tag) so it never scrolls sideways.
+  const weekBar = (
+    <div className="flex flex-col gap-1 text-sm">
+      <span>Week</span>
+      <div className="flex flex-wrap items-center gap-1.5">
         {Array.from({ length: detail.weekCount }, (_, i) => i + 1).map((wk) => {
           const lock = lockByWeek.get(wk);
           const locked = lock?.locked ?? false;
@@ -835,6 +838,14 @@ function WeekView({ detail, visibleDealers, isAdmin, onAdminEditAvailable }: { d
           );
         })}
       </div>
+    </div>
+  );
+
+  return (
+    // Normal flow inside the workspace's single scroll region (see MonthView): the week selector + grid
+    // scroll with the page; the table's own sticky header/first column pin to that scroller.
+    <div className="space-y-2">
+      {weekTarget ? createPortal(weekBar, weekTarget) : weekBar}
       {!editable ? (
         <p className="sticky left-0 text-xs text-muted-foreground">Week View is locked in this state.</p>
       ) : selectedLocked ? (

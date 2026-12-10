@@ -60,20 +60,38 @@ export function dealerSummaryRows(
           : {}),
       });
     }
-  return rows.map((row) => ({
-    ...row,
-    seasonPlanAmount: row.products.reduce((sum, product) => sum + (product.seasonAmount ?? 0), 0),
-    seasonPlanNbv: row.products.reduce((sum, product) => sum + (product.seasonNbv ?? 0), 0),
-    allMonthsPlanAmount: row.products.reduce(
-      (sum, product) => sum + (product.plannedAllMonthsAmount ?? 0),
-      0,
-    ),
-    allMonthsPlanNbv: row.products.reduce(
-      (sum, product) => sum + (product.plannedAllMonthsNbv ?? 0),
-      0,
-    ),
-    openingBalance: opening.find((balance) => balance.dealerId === row.dealerId),
-    openingSalesAvailable: openingAvailable,
-    openingNbvAvailable: openingAvailable,
-  }));
+  // Planned Sales comparison: only sales of products that were planned count (before dealer credit notes,
+  // which are not recorded per product). Season → the season plan's products; Month/Range → products with
+  // a monthly plan in the selected months.
+  const plannedSales = (products: TerritoryDealerSummary["products"], planned: (product: TerritoryDealerSummary["products"][number]) => number) =>
+    products.reduce(
+      (sum, product) => planned(product) > 0
+        ? { amount: sum.amount + product.actualAmount, nbv: sum.nbv + product.actualNbv }
+        : sum,
+      { amount: 0, nbv: 0 },
+    );
+  return rows.map((row) => {
+    const season = plannedSales(row.products, (product) => product.seasonAmount ?? 0);
+    const period = plannedSales(row.products, (product) => product.planAmount);
+    return {
+      ...row,
+      seasonPlannedSalesAmount: season.amount,
+      seasonPlannedSalesNbv: season.nbv,
+      periodPlannedSalesAmount: period.amount,
+      periodPlannedSalesNbv: period.nbv,
+      seasonPlanAmount: row.products.reduce((sum, product) => sum + (product.seasonAmount ?? 0), 0),
+      seasonPlanNbv: row.products.reduce((sum, product) => sum + (product.seasonNbv ?? 0), 0),
+      allMonthsPlanAmount: row.products.reduce(
+        (sum, product) => sum + (product.plannedAllMonthsAmount ?? 0),
+        0,
+      ),
+      allMonthsPlanNbv: row.products.reduce(
+        (sum, product) => sum + (product.plannedAllMonthsNbv ?? 0),
+        0,
+      ),
+      openingBalance: opening.find((balance) => balance.dealerId === row.dealerId),
+      openingSalesAvailable: openingAvailable,
+      openingNbvAvailable: openingAvailable,
+    };
+  });
 }

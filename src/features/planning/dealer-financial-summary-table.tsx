@@ -23,6 +23,12 @@ export interface DealerFinancialRow {
   seasonPlanNbv?: number;
   allMonthsPlanAmount?: number;
   allMonthsPlanNbv?: number;
+  /** Actual sales / NBV of only the products in the dealer's season plan (Planned Sales comparison, Season filter). */
+  seasonPlannedSalesAmount?: number;
+  seasonPlannedSalesNbv?: number;
+  /** Actual sales / NBV of only the products with a monthly plan in the selected months (Month / Range filter). */
+  periodPlannedSalesAmount?: number;
+  periodPlannedSalesNbv?: number;
   openingBalance?: DealerFinancialRow & {salesBeforeCredits?:number;nbvBeforeCredits?:number;creditAdjustment?:import("./dealer-credit-adjustments").DealerCreditAdjustment};
   openingSalesAvailable?: boolean;
   openingNbvAvailable?: boolean;

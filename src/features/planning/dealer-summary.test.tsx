@@ -108,17 +108,37 @@ const range = monthlyDealerSummaryRows(data, ["may", "june"], cell)[0];
 assert.equal(range.planAmount, 45);
 assert.equal(range.actualAmount, 30);
 assert.equal(col("range", "salesAchievement").value(range), 30 / 45);
-for (const [layout, row, expected] of [
-  ["season", season, 1],
-  ["month", may, 0.15],
-  ["range", range, 0.45],
-] as const) {
-  const column = getDealerSummaryColumns(layout, "planned").find(({ key }) => key === "salesAchievement")!;
-  assert.equal(column.value({ ...row, actualAmount: 999, actualSalesAvailable: false }), expected);
-  assert.notEqual(column.available?.({ ...row, actualSalesAvailable: false }), false);
-  const nbv = getDealerSummaryColumns(layout, "planned").find(({ key }) => key === "nbvAchievement")!;
-  assert.equal(nbv.value({ ...row, actualNbv: 999, actualNbvAvailable: false }), expected);
-  assert.notEqual(nbv.available?.({ ...row, actualNbvAvailable: false }), false);
+{
+  // Planned Sales: only the sales of planned products count, against those products' plan.
+  const productRow = (dealerId: string, productId: string, figures: Partial<DealerProductFinancialRow>): DealerProductFinancialRow => ({
+    dealerId, name: dealerId, productId, productName: productId, nbvPercent: 50,
+    planAmount: 0, planNbv: 0, actualAmount: 0, actualNbv: 0, actualQty: 0, seasonAmount: 0, seasonNbv: 0, ...figures,
+  });
+  const [planned, unsold] = dealerSummaryRows([
+    productRow("planned", "A", { seasonAmount: 100, seasonNbv: 50, planAmount: 60, planNbv: 30, actualAmount: 80, actualNbv: 40 }),
+    productRow("planned", "B", { seasonAmount: 50, seasonNbv: 25, actualAmount: 40, actualNbv: 20 }),
+    productRow("planned", "C (unplanned)", { actualAmount: 60, actualNbv: 30 }),
+    productRow("unsold", "A", { seasonAmount: 100, seasonNbv: 50, planAmount: 40, planNbv: 20 }),
+  ], "", []).sort((a, b) => a.name.localeCompare(b.name));
+  const plannedColumn = (layout: "season" | "month" | "range", key: "salesAchievement" | "nbvAchievement") =>
+    getDealerSummaryColumns(layout, "planned").find((column) => column.key === key)!;
+  // Season: A + B sold 120 of their 150 season plan; C's 60 is left out.
+  assert.equal(plannedColumn("season", "salesAchievement").value(planned), 120 / 150);
+  assert.equal(plannedColumn("season", "nbvAchievement").value(planned), 60 / 75);
+  // Month / Range: only A has a monthly plan in the period: 80 sold against 60 planned (may pass 100%).
+  for (const layout of ["month", "range"] as const) {
+    assert.equal(plannedColumn(layout, "salesAchievement").value(planned), 80 / 60);
+    assert.equal(plannedColumn(layout, "nbvAchievement").value(planned), 40 / 30);
+  }
+  // No sales of planned products → 0%, never 100%.
+  assert.equal(plannedColumn("season", "salesAchievement").value(unsold), 0);
+  assert.equal(plannedColumn("season", "nbvAchievement").value(unsold), 0);
+  // Totals add the planned-product sales and plans across dealers.
+  const plannedTotals = dealerFinancialTotals([planned, unsold]);
+  assert.equal(plannedColumn("season", "salesAchievement").value(plannedTotals), 120 / 250);
+  assert.equal(plannedColumn("month", "salesAchievement").value(plannedTotals), 80 / 100);
+  // Missing actuals are shown as unavailable, not as a percentage.
+  assert.equal(plannedColumn("season", "salesAchievement").available?.({ ...planned, actualSalesAvailable: false }), false);
 }
 
 const live = monthlyDealerSummaryRows(data, ["may"], () => ({ plan: 30 }))[0];

@@ -86,21 +86,19 @@ export type DealerSalesComparison = "actual" | "planned";
 export function getDealerSummaryColumns(layout: DealerSummaryLayout = "legacy", comparison: DealerSalesComparison = "actual"): typeof dealerPlanColumns {
   if (layout === "legacy") return dealerPlanColumns;
   const common = dealerPlanColumns.slice(2).map(column=>({...column,
+    // Planned Sales: sales of only the planned products ÷ their plan (season plan for Season, the
+    // selected months' monthly plan for Month / Range).
     ...(column.key === "salesAchievement" && comparison === "planned" ? {
-      value: (r: DealerFigures) => achievement(
-        layout === "season" ? r.seasonPlanAmount ?? 0 : r.planAmount,
-        r.seasonPlanAmount ?? 0,
-      ),
-      available: undefined,
+      value: (r: DealerFigures) => layout === "season"
+        ? achievement(r.seasonPlannedSalesAmount ?? 0, r.seasonPlanAmount ?? 0)
+        : achievement(r.periodPlannedSalesAmount ?? 0, r.planAmount),
     } : layout === "season" && column.key === "salesAchievement"
       ? { value: (r: DealerFigures) => achievement(r.actualAmount, r.seasonPlanAmount ?? 0) }
       : {}),
     ...(column.key === "nbvAchievement" && comparison === "planned" ? {
-      value: (r: DealerFigures) => achievement(
-        layout === "season" ? r.seasonPlanNbv ?? 0 : r.planNbv,
-        r.seasonPlanNbv ?? 0,
-      ),
-      available: undefined,
+      value: (r: DealerFigures) => layout === "season"
+        ? achievement(r.seasonPlannedSalesNbv ?? 0, r.seasonPlanNbv ?? 0)
+        : achievement(r.periodPlannedSalesNbv ?? 0, r.planNbv),
     } : layout === "season" && column.key === "nbvAchievement"
       ? { value: (r: DealerFigures) => achievement(r.actualNbv, r.seasonPlanNbv ?? 0) }
       : {}),
@@ -158,7 +156,7 @@ export function dealerFinancialTotals(rows: readonly DealerTotalRow[]): DealerFi
     if (adjustment.netSales !== null) totals.actualAmount = adjustment.netSales;
     if (adjustment.netNbv !== null) totals.actualNbv = adjustment.netNbv;
   }
-  for (const field of ["seasonPlanAmount","seasonPlanNbv","allMonthsPlanAmount","allMonthsPlanNbv"] as const)
+  for (const field of ["seasonPlanAmount","seasonPlanNbv","allMonthsPlanAmount","allMonthsPlanNbv","seasonPlannedSalesAmount","seasonPlannedSalesNbv","periodPlannedSalesAmount","periodPlannedSalesNbv"] as const)
     if (rows.some(row=>row[field]!==undefined)) totals[field]=rows.reduce((sum,row)=>sum+(row[field]??0),0);
   if (rows.some(row=>row.openingBalance)) {
     const opening=dealerFinancialTotals(rows.flatMap(row=>row.openingBalance?[row.openingBalance]:[]));
@@ -245,9 +243,9 @@ export function buildGroupPlanWorkbook(xlsx: typeof XLSX, options: PlanExport) {
     const columns = getDealerSummaryColumns(options.layout, options.comparison).map((column) => {
       if (options.comparison !== "planned") return column;
       if (column.key === "salesAchievement")
-        return { ...column, labelKey: "territory.summary.plannedSalesAchv" as const, label: "Planned Sales / Season Plan %" };
+        return { ...column, labelKey: "territory.summary.plannedSalesAchv" as const, label: "Planned Products Sales Achv %" };
       if (column.key === "nbvAchievement")
-        return { ...column, labelKey: "territory.summary.plannedNbvAchv" as const, label: "Planned NBV / Season Plan NBV %" };
+        return { ...column, labelKey: "territory.summary.plannedNbvAchv" as const, label: "Planned Products NBV Achv %" };
       return column;
     });
     return writeWorkbook(columns,

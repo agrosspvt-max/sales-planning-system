@@ -1,3 +1,4 @@
+import { recoveryDealerSelection, recoveryDealerTags } from "./quality";
 import { inOpenPlanningPeriod } from "@/lib/open-planning-period";
 import { indiaDay } from "@/features/tally/billwise";
 import { syncProgress } from "@/features/tally/service.server";
@@ -660,9 +661,9 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
       seasonPlan: { select: { lifecycleState: true } },
       weekLocks: { select: { weekNo: true, locked: true } },
       dealers: {
-        // Only ACTIVE dealers appear in Recovery (deactivated/deleted are hidden; history kept).
-        where: { dealer: { isActive: true } },
-        include: { dealer: { select: { name: true } }, weekPlans: true },
+        // Retain inactive plan rows for the read-only Dealer Tag filter.
+        where: { dealer: { deletedAt: null } },
+        include: { dealer: { select: recoveryDealerSelection }, weekPlans: true },
         orderBy: { dealer: { name: "asc" } },
       },
     },
@@ -806,6 +807,8 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
       return {
         dealerId: d.dealerId,
         dealerName: recoveryAliasNames.get(d.dealerId) ?? d.dealer.name,
+        inactive: !d.dealer.isActive,
+        tags: recoveryDealerTags(d.dealer, d.noPlan ? d.noPlanReason : null),
         cnRequestStatus: latestCnStatusByDealer.get(d.dealerId) ?? null,
         outstanding: cur.outstanding,
         overdue: cur.overdue,

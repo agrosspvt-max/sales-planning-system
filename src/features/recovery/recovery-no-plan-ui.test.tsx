@@ -8,7 +8,7 @@ let tab = "month", stateCall = 0;
 let staged: Record<string, { plan: number; running: number }> = {};
 let pending = 0;
 const dealer = (dealerId: string, plan: number, noPlan = false, weeks = {}) => ({
-  dealerId, dealerName: dealerId, monthRecoveryPlan: plan, monthRunningRecovery: 0,
+  dealerId, dealerName: dealerId, inactive: false, tags: ["ACTIVE"], monthRecoveryPlan: plan, monthRunningRecovery: 0,
   noPlan, completed: plan > 0 || Object.keys(weeks).length > 0, weeks, noPlanReason: "CN not updated", noPlanReasonDetail: null,
   outstanding: 1000, overdue: 1000, due: 0, running: 0, outstandingTillDate: 1000, runningTillDate: 0,
   srCr: 0, liveRecovery: 0, actualRunningRecovery: 0, dueByWeek: {}, prevAging: null,
@@ -26,14 +26,15 @@ const detail = {
 const nothing = () => null;
 const load = testLoader({
   react: { ...React, useState: (initial: unknown) => { const state = React.useState(initial); return stateCall++ === 0 ? [tab, () => {}] : state; } },
+  "next/navigation": { useRouter: () => ({ push: nothing }) },
   "@tanstack/react-query": {
-    useQuery: () => ({ data: detail, isLoading: false }),
+    useQuery: ({ queryKey }: { queryKey: string[] }) => ({ data: queryKey[0] === "recovery-workspace-months" ? [] : detail, isLoading: false }),
     useQueryClient: () => ({ invalidateQueries: () => {}, setQueryData: () => {} }),
     useMutation: () => ({ isPending: false, mutate: () => {}, reset: () => {} }),
   },
   "@/lib/api-client": { api: {} },
   "@/features/planning/use-autosave-map": { useAutosaveMap: (seed: object) => ({ values: { ...seed, ...staged }, saving: false, pending, update: () => {}, flush: async () => {} }) },
-  "@/features/labels/label-ui": { useLabel: (k: string) => k, Th: () => <th />, LabelSectionHeaderRow: nothing },
+  "@/features/labels/label-ui": { useLabel: (k: string) => k, Th: ({ labelKey }: { labelKey: string }) => <th>{labelKey}</th>, LabelSectionHeaderRow: nothing },
   "@/features/dealers/dealer-name-ui": { DealerName: ({ name }: { name: string }) => <>{name}</> },
   "@/features/dealers/dealer-table-ui": { DealerTableBody: ({ children }: { children: React.ReactNode }) => <tbody>{children}</tbody> },
   "@/components/layout/workspace-header": { WorkspaceHeader: nothing },
@@ -66,3 +67,13 @@ tab = "week";
 html = render();
 assert(!row(html, "monthly").includes("opacity-60") && !row(html, "weekly").includes("opacity-60"), "Week View also prioritizes existing plans");
 console.log("recovery-no-plan-ui.test.tsx — all assertions passed");
+
+for (const view of ["month", "week"]) {
+  tab = view;
+  const markup = render();
+  assert.ok(markup.includes("Dealer Tag") && markup.includes("Defaulter"));
+  assert.ok(markup.includes("Month<select"));
+  for (const heading of ["currentOutstanding", "outstandingTillDate", "actualRunningRecovery"]) {
+    assert.equal(markup.includes(`<th>recovery.${heading}</th>`), view === "month");
+  }
+}

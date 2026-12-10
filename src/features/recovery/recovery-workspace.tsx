@@ -9,6 +9,8 @@ import { TallyChangeHistory } from "@/features/tally/change-history";
 
 import { DealerTableBody as TableBody } from "@/features/dealers/dealer-table-ui";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
+import { useRouter } from "next/navigation";
+import { recoveryDealerFilters } from "./quality";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Role } from "@prisma/client";
@@ -40,6 +42,8 @@ import { CreateRequestDialog } from "@/features/cn-requests/cn-requests-page";
 interface RecoveryDealer {
   dealerId: string;
   dealerName: string;
+  inactive: boolean;
+  tags: string[];
   cnRequestStatus: CnRequestCurrentDisplayStatus | null;
   outstanding: number;
   overdue: number;
@@ -238,8 +242,18 @@ function AgingCell({ value, prev, credit = false }: { value: number; prev: numbe
   );
 }
 
-export function RecoveryWorkspace({ id, role, userId }: { id: string; role: Role; userId: string }) {
-  const [tab, setTab] = useState<Tab>("month");
+type RecoveryMonthOption = Pick<RecoveryDetail, "id" | "officerId" | "monthName" | "seasonName">;
+
+export function RecoveryWorkspace({ id, role, userId, initialView = "month", initialTag }: {
+  id: string; role: Role; userId: string; initialView?: "month" | "week"; initialTag?: string;
+}) {
+  const router = useRouter();
+  const [tab, setTab] = useState<Tab>(initialView);
+  const [dealerTag, setDealerTag] = useState(recoveryDealerFilters.find(({ value }) => value === initialTag)?.value ?? "");
+  const monthPlans = useQuery({
+    queryKey: ["recovery-workspace-months"],
+    queryFn: () => api.get<RecoveryMonthOption[]>("/api/recovery/plans"),
+  });
   const [requestedAt, setRequestedAt] = useState<string | null>(null);
   // The open Month/Week view hands its "start admin edit" here so Edit Plan sits in the header row.
   const [startAdminEdit, setStartAdminEdit] = useState<(() => void) | null>(null);
@@ -264,13 +278,18 @@ export function RecoveryWorkspace({ id, role, userId }: { id: string; role: Role
   if (isLoading || !data) return <Skeleton className="h-64 w-full" />;
   const sync = refreshProgress(data.tallySync, requestedAt);
 
-  const remaining = data.dealers.filter((d) => !d.noPlan && !d.completed);
-  const noPlanDealers = data.dealers.filter((d) => d.noPlan && !d.completed);
+  const activeDealers = data.dealers.filter((dealer) => !dealer.inactive);
+  const visibleDealers = dealerTag
+    ? data.dealers.filter((dealer) => (dealerTag === "INACTIVE" || !dealer.inactive) && dealer.tags.includes(dealerTag))
+    : activeDealers;
+  const monthOptions = (monthPlans.data ?? []).filter((plan) => plan.officerId === data.officerId && plan.id !== id);
+  const remaining = activeDealers.filter((d) => !d.noPlan && !d.completed);
+  const noPlanDealers = activeDealers.filter((d) => d.noPlan && !d.completed);
   const counts: StatusCounts = {
-    completed: data.dealers.filter((d) => d.completed).length,
+    completed: activeDealers.filter((d) => d.completed).length,
     noPlan: noPlanDealers.length,
     remaining: remaining.length,
-    total: data.dealers.length,
+    total: activeDealers.length,
   };
 
   const tabs: { key: Tab; label: string }[] = [
@@ -349,8 +368,31 @@ export function RecoveryWorkspace({ id, role, userId }: { id: string; role: Role
         </div>
       </div>
 
-      {tab === "month" && <MonthView key={data.id + data.status} detail={data} role={role} userId={userId} onAdminEditAvailable={registerAdminEdit} />}
-      {tab === "week" && <WeekView key={data.id + data.status} detail={data} isAdmin={isAdministrativeRole(role)} onAdminEditAvailable={registerAdminEdit} />}
+      {tab !== "history" && (
+        <div className="flex flex-wrap gap-3">
+          <label className="flex flex-col gap-1 text-sm">Month
+            <select className="h-9 rounded-md border border-input bg-background px-2" value={id} onChange={(event) => {
+              const query = new URLSearchParams({ view: tab, tag: dealerTag });
+              router.push(`/planning/recovery/${encodeURIComponent(event.target.value)}?${query}`);
+            }}>
+              <option value={id}>{data.monthName} · {data.seasonName}</option>
+              {monthOptions.map((plan) => <option key={plan.id} value={plan.id}>{plan.monthName} · {plan.seasonName}</option>)}
+            </select>
+            {monthPlans.isError && <span role="status">Other months could not be loaded.</span>}
+          </label>
+          <label className="flex flex-col gap-1 text-sm">Dealer Tag
+            <select className="h-9 rounded-md border border-input bg-background px-2" value={dealerTag} onChange={(event) =>
+              setDealerTag(recoveryDealerFilters.find(({ value }) => value === event.target.value)?.value ?? "")
+            }>
+              <option value="">All dealers</option>
+              {recoveryDealerFilters.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          {!visibleDealers.length && <p className="self-end text-sm text-muted-foreground">No dealers match this filter.</p>}
+        </div>
+      )}
+      {tab === "month" && <MonthView visibleDealers={visibleDealers} key={data.id + data.status} detail={data} role={role} userId={userId} onAdminEditAvailable={registerAdminEdit} />}
+      {tab === "week" && <WeekView visibleDealers={visibleDealers} key={data.id + data.status} detail={data} isAdmin={isAdministrativeRole(role)} onAdminEditAvailable={registerAdminEdit} />}
       {tab === "history" && <RecoveryHistory id={id} role={role} />}
     </div>
   );
@@ -371,7 +413,7 @@ function useHeaderEditPlan(available: boolean, enter: () => void, register: Regi
   }, [available, register]);
 }
 
-function MonthView({ detail, role, userId, onAdminEditAvailable }: { detail: RecoveryDetail; role: Role; userId: string; onAdminEditAvailable: RegisterAdminEdit }) {
+function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable }: { detail: RecoveryDetail; visibleDealers: RecoveryDealer[]; role: Role; userId: string; onAdminEditAvailable: RegisterAdminEdit }) {
   const qc = useQueryClient();
   const editable = detail.monthEditable;
   const [cnRequestDealer, setCnRequestDealer] = useState<RecoveryDealer | null>(null);
@@ -477,9 +519,9 @@ function MonthView({ detail, role, userId, onAdminEditAvailable }: { detail: Rec
   const totals = useMemo(
     // Total Running Recovery % = Σ Running Recovery Plan ÷ Σ Running O/S Bills × 100 (NOT the sum of
     // per-dealer percentages, which over-counts, e.g. 338%). Row-level % is unchanged.
-    () => recoveryMonthTotals(detail.dealers, (d) => valFor(d.dealerId), "ratioOfSums"),
+    () => recoveryMonthTotals(visibleDealers, (d) => valFor(d.dealerId), "ratioOfSums"),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [detail.dealers, values, adminMode, adminEdits],
+    [visibleDealers, values, adminMode, adminEdits],
   );
 
   // Excel-style column sections — follows the handwritten business workflow EXACTLY (visual only).
@@ -551,7 +593,7 @@ function MonthView({ detail, role, userId, onAdminEditAvailable }: { detail: Rec
             </TableRow>
           </TableHeader>
           <TableBody>
-            {detail.dealers.map((d) => {
+            {visibleDealers.map((d) => {
               const v = valFor(d.dealerId);
               const cnStatus = cnStatusPresentation(d.cnRequestStatus);
               const monthTotal = v.plan + v.running;
@@ -583,13 +625,13 @@ function MonthView({ detail, role, userId, onAdminEditAvailable }: { detail: Rec
                   {/* Due + Overdue — display-only combined pending amount. */}
                   <TableCell className="text-right tabular-nums font-medium">{money(d.due + d.overdue)}</TableCell>
                   <TableCell className="p-1 text-center">
-                    <Input type="number" min={0} className="h-8 w-24 text-right" value={v.plan === 0 ? "" : v.plan} placeholder="0" disabled={(!editable && !adminMode) || noPlan || rowLock.dueLocked} title={rowLock.dueLocked ? "Locked — clear Running Recovery Plan first" : undefined} onChange={(e) => set(d.dealerId, "plan", e.target.value)} />
+                    <Input type="number" min={0} className="h-8 w-24 text-right" value={v.plan === 0 ? "" : v.plan} placeholder="0" disabled={d.inactive || (!editable && !adminMode) || noPlan || rowLock.dueLocked} title={rowLock.dueLocked ? "Locked — clear Running Recovery Plan first" : undefined} onChange={(e) => set(d.dealerId, "plan", e.target.value)} />
                   </TableCell>
                   {/* Section 3 — Recovery Progress. Running O/S Till Date is frozen after first import. */}
                   <TableCell className="text-right tabular-nums">{money(d.running)}</TableCell>
                   <TableCell className="text-right tabular-nums text-muted-foreground">{money(d.runningTillDate)}</TableCell>
                   <TableCell className="p-1 text-center">
-                    <Input type="number" min={0} className="h-8 w-24 text-right" value={v.running === 0 ? "" : v.running} placeholder="0" disabled={(!editable && !adminMode) || noPlan || rowLock.runningDisabled} title={rowLock.runningDisabled ? "Enter a Due Recovery Plan ≥ Overdue + Due to enable" : undefined} onChange={(e) => set(d.dealerId, "running", e.target.value)} />
+                    <Input type="number" min={0} className="h-8 w-24 text-right" value={v.running === 0 ? "" : v.running} placeholder="0" disabled={d.inactive || (!editable && !adminMode) || noPlan || rowLock.runningDisabled} title={rowLock.runningDisabled ? "Enter a Due Recovery Plan ≥ Overdue + Due to enable" : undefined} onChange={(e) => set(d.dealerId, "running", e.target.value)} />
                     {rowLock.showWarning && <div className="mt-0.5 text-[10px] leading-tight text-destructive">Due Recovery Plan must be equal to or greater than Overdue + Due amount.</div>}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{pct(recPct)}</TableCell>
@@ -611,7 +653,7 @@ function MonthView({ detail, role, userId, onAdminEditAvailable }: { detail: Rec
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={!canRequestCn}
+                        disabled={d.inactive || !canRequestCn}
                         title={!canRequestCn ? "CN Requests can be raised by a Sales Officer or Regional Manager" : undefined}
                         onClick={() => setCnRequestDealer(d)}
                       >
@@ -626,7 +668,7 @@ function MonthView({ detail, role, userId, onAdminEditAvailable }: { detail: Rec
                   </TableCell>
                   {editable && (
                     <TableCell className="text-right">
-                      {noPlan ? (
+                      {d.inactive ? null : noPlan ? (
                         <Button size="sm" variant="ghost" onClick={() => noPlanMut.mutate({ dealerId: d.dealerId, noPlan: false })} disabled={noPlanMut.isPending}>Undo</Button>
                       ) : (
                         <Button size="sm" variant="ghost" className="text-noplan" aria-label="Mark No Plan" disabled={completed || savePending > 0 || saving || noPlanMut.isPending} onClick={() => { noPlanMut.reset(); setNoPlanFor(d); }}><Ban className="h-4 w-4" /></Button>
@@ -694,7 +736,7 @@ function MonthView({ detail, role, userId, onAdminEditAvailable }: { detail: Rec
 
 /* -------------------------------- Week View ------------------------------- */
 
-function WeekView({ detail, isAdmin, onAdminEditAvailable }: { detail: RecoveryDetail; isAdmin: boolean; onAdminEditAvailable: RegisterAdminEdit }) {
+function WeekView({ detail, visibleDealers, isAdmin, onAdminEditAvailable }: { detail: RecoveryDetail; visibleDealers: RecoveryDealer[]; isAdmin: boolean; onAdminEditAvailable: RegisterAdminEdit }) {
   const qc = useQueryClient();
   const editable = detail.weekEditable;
   // Open on the current (first editable) business week.
@@ -768,12 +810,12 @@ function WeekView({ detail, isAdmin, onAdminEditAvailable }: { detail: RecoveryD
       ) : (
         selectedLock?.overridden && <p className="text-xs text-success">Week {weekNo} was manually unlocked by an Admin.</p>
       )}
-      <WeekGrid key={weekNo} detail={detail} weekNo={weekNo} editable={editable} onSaved={() => qc.invalidateQueries({ queryKey: ["recovery-plan", detail.id] })} onAdminEditAvailable={onAdminEditAvailable} />
+      <WeekGrid visibleDealers={visibleDealers} key={weekNo} detail={detail} weekNo={weekNo} editable={editable} onSaved={() => qc.invalidateQueries({ queryKey: ["recovery-plan", detail.id] })} onAdminEditAvailable={onAdminEditAvailable} />
     </div>
   );
 }
 
-function WeekGrid({ detail, weekNo, editable, onSaved, onAdminEditAvailable }: { detail: RecoveryDetail; weekNo: number; editable: boolean; onSaved: () => void; onAdminEditAvailable: RegisterAdminEdit }) {
+function WeekGrid({ detail, visibleDealers, weekNo, editable, onSaved, onAdminEditAvailable }: { detail: RecoveryDetail; visibleDealers: RecoveryDealer[]; weekNo: number; editable: boolean; onSaved: () => void; onAdminEditAvailable: RegisterAdminEdit }) {
   const initial = useMemo(() => {
     const m: Record<string, { plan: number; running: number }> = {};
     for (const d of detail.dealers) {
@@ -853,25 +895,20 @@ function WeekGrid({ detail, weekNo, editable, onSaved, onAdminEditAvailable }: {
   // This footer follows the same live values as the inputs. It is a view calculation only and
   // therefore never becomes part of a save request.
   const totals = useMemo(
-    () => recoveryWeekTotals(detail.dealers, resolveWeek, weekNo, detail.weekCount),
+    () => recoveryWeekTotals(visibleDealers, resolveWeek, weekNo, detail.weekCount),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [detail.dealers, values, weekNo, adminMode, adminEdits],
+    [visibleDealers, values, weekNo, adminMode, adminEdits],
   );
 
   // Excel-style column sections — follows the handwritten business workflow EXACTLY (visual only).
   // The Reference section keeps informational balances out of the primary planning flow.
-  // Dealer & Closing spans 3: Current Outstanding + Outstanding Till Date + dealer-level Last Payment.
+  // Dealer & Closing contains the dealer-level Last Payment.
   const weekSections: LabelSection[] = [
-    { labelKey: "recovery.section.dealerClosing", span: 3, tone: "blue" },
+    { labelKey: "recovery.section.dealerClosing", span: 1, tone: "blue" },
     { labelKey: "recovery.section.weeklyPlanning", span: 3, tone: "amber" },
     { labelKey: "recovery.section.recoveryProgress", span: 3, tone: "green" },
     { labelKey: "recovery.section.results", span: 2, tone: "purple" },
   ];
-  // Dynamic column dates (same derivation as Month View).
-  const cutoffDdMm = ddmm(detail.agingAsOf ?? detail.cutoffDate);
-  const tillDdMm = previousMonthEndDdMm(detail.cutoffDate);
-  const totalOutstandingTillDate = detail.dealers.reduce((s, d) => s + d.outstandingTillDate, 0);
-
   return (
     <div className="space-y-2">
       {adminMode && <AdminEditBar onDone={() => setReviewOpen(true)} onCancel={cancelAdminMode} disabled={adminSaving} />}
@@ -899,8 +936,6 @@ function WeekGrid({ detail, weekNo, editable, onSaved, onAdminEditAvailable }: {
             <LabelSectionHeaderRow leading={1} sections={weekSections} />
             <TableRow>
               <Th labelKey="col.dealer" className="min-w-[160px]" />
-              <Th labelKey="recovery.currentOutstanding" className="text-right" suffix={<DateSuffix date={cutoffDdMm} />} />
-              <Th labelKey="recovery.outstandingTillDate" className="text-right text-muted-foreground" suffix={<DateSuffix date={tillDdMm} />} />
               <Th labelKey="recovery.lastPayment" className="text-right text-muted-foreground" />
               <Th labelKey="recovery.overdue" className="text-right" />
               <Th labelKey="recovery.thisWeeksDue" className="text-right" />
@@ -913,7 +948,7 @@ function WeekGrid({ detail, weekNo, editable, onSaved, onAdminEditAvailable }: {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {detail.dealers.map((d) => {
+            {visibleDealers.map((d) => {
               const v = valFor(d.dealerId);
               const weekTotal = v.plan + v.running;
               const completed = recoveryDealerCompleted(d.monthRecoveryPlan, d.monthRunningRecovery, { ...d.weeks, [weekNo]: { weekRecoveryPlan: v.plan, weekRunningRecovery: v.running } });
@@ -926,17 +961,13 @@ function WeekGrid({ detail, weekNo, editable, onSaved, onAdminEditAvailable }: {
               return (
                 <TableRow data-dealer-id={d.dealerId} key={d.dealerId} className={cn(noPlan && "opacity-60", d.changed && "bg-amber-100/40 dark:bg-amber-900/15")}>
                   <TableCell className="font-medium"><DealerName id={d.dealerId} name={d.dealerName} />{noPlan && <NoPlanInfo reason={d.noPlanReason} detail={d.noPlanReasonDetail} />}</TableCell>
-                  {/* Section 1 — Dealer & Closing Balance. Current Outstanding keeps its delta; Outstanding
-                      Till Date (same calc as Month View) added beside it. */}
-                  <TableCell className="text-right"><AgingCell credit value={d.outstanding} prev={d.prevAging?.outstanding} /></TableCell>
-                  <TableCell className="text-right tabular-nums text-muted-foreground">{money(d.outstandingTillDate)}</TableCell>
                   <LastPaymentCell date={d.lastPaymentDate} amount={d.lastPaymentAmount} outstanding={d.outstanding} unavailableReason={d.lastPaymentUnavailableReason} history={{ dealerName: d.dealerName, payments: d.recentPayments ?? [], throughDate: d.paymentHistoryThroughDate ?? null }} />
                   {/* Section 2 — Weekly Planning. "This Week's Due" = only invoices due in the
                       SELECTED business week (not the whole month's Due). Delta removed from Overdue. */}
                   <TableCell className="text-right tabular-nums">{money(d.overdue)}</TableCell>
                   <TableCell className="text-right tabular-nums">{money(d.dueByWeek?.[weekNo] ?? 0)}</TableCell>
                   <TableCell className="p-1 text-center">
-                    <Input type="number" min={0} className="h-8 w-24 text-right" value={v.plan === 0 ? "" : v.plan} placeholder="0" disabled={(!canEditWeek && !adminMode) || noPlan || rowLock.dueLocked} title={rowLock.dueLocked ? "Locked — clear Running Recovery Plan first" : undefined} onChange={(e) => set(d.dealerId, "plan", e.target.value)} />
+                    <Input type="number" min={0} className="h-8 w-24 text-right" value={v.plan === 0 ? "" : v.plan} placeholder="0" disabled={d.inactive || (!canEditWeek && !adminMode) || noPlan || rowLock.dueLocked} title={rowLock.dueLocked ? "Locked — clear Running Recovery Plan first" : undefined} onChange={(e) => set(d.dealerId, "plan", e.target.value)} />
                   </TableCell>
                   {/* Section 3 — Recovery Progress */}
                   {/* "Running Plan Month" is the Month View's Running Recovery Plan. Labels are
@@ -944,7 +975,7 @@ function WeekGrid({ detail, weekNo, editable, onSaved, onAdminEditAvailable }: {
                   <TableCell className="text-right tabular-nums text-muted-foreground">{money(d.monthRunningRecovery)}</TableCell>
                   <TableCell className="text-right tabular-nums font-medium">{money(tillDate)}</TableCell>
                   <TableCell className="p-1 text-center">
-                    <Input type="number" min={0} className="h-8 w-24 text-right" value={v.running === 0 ? "" : v.running} placeholder="0" disabled={(!canEditWeek && !adminMode) || noPlan || rowLock.runningDisabled} title={rowLock.runningDisabled ? "Enter a Due Recovery Plan ≥ Overdue + This Week's Due to enable" : undefined} onChange={(e) => set(d.dealerId, "running", e.target.value)} />
+                    <Input type="number" min={0} className="h-8 w-24 text-right" value={v.running === 0 ? "" : v.running} placeholder="0" disabled={d.inactive || (!canEditWeek && !adminMode) || noPlan || rowLock.runningDisabled} title={rowLock.runningDisabled ? "Enter a Due Recovery Plan ≥ Overdue + This Week's Due to enable" : undefined} onChange={(e) => set(d.dealerId, "running", e.target.value)} />
                     {rowLock.showWarning && <div className="mt-0.5 text-[10px] leading-tight text-destructive">Due Recovery Plan must be equal to or greater than Overdue + Due amount.</div>}
                   </TableCell>
                   {/* Section 4 — Results */}
@@ -957,8 +988,6 @@ function WeekGrid({ detail, weekNo, editable, onSaved, onAdminEditAvailable }: {
           <tfoot className="sticky bottom-0 z-[1] bg-muted/40 shadow-[0_-1px_0_hsl(var(--border))]">
             <TableRow className="bg-muted/40 font-semibold hover:bg-muted/40">
               <TableCell>Total</TableCell>
-              <TableCell className="text-right tabular-nums">{money(totals.outstanding)}</TableCell>
-              <TableCell className="text-right tabular-nums">{money(totalOutstandingTillDate)}</TableCell>
               <TableCell />
               <TableCell className="text-right tabular-nums">{money(totals.overdue)}</TableCell>
               <TableCell className="text-right tabular-nums">{money(totals.due)}</TableCell>

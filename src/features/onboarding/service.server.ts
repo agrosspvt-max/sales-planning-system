@@ -156,7 +156,9 @@ async function upsertDealers(names: string[]) {
   const createdKeys = new Set<string>();
   const createdNames: string[] = [];
   let matched = 0;
-  for (const name of names) {
+  for (const raw of names) {
+    const name = raw.trim();
+    if (!name) continue;
     const key = tightKey(name);
     if (resolver.resolveWithReason(name) || createdKeys.has(key)) {
       matched++;

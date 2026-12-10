@@ -245,7 +245,8 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
   const dealerLayout = data?.dealerSummaryLayout;
   const sortedDealers = useMemo(() => {
     const byName = (a: typeof dealers[number], b: typeof dealers[number]) =>
-      dealerName(a.dealerId, a.name).localeCompare(dealerName(b.dealerId, b.name), "en-IN", { sensitivity: "base" });
+      // Trim so a stray leading space (or non-breaking space) in a stored name can't jump it to the top.
+      dealerName(a.dealerId, a.name).trim().localeCompare(dealerName(b.dealerId, b.name).trim(), "en-IN", { sensitivity: "base" });
     const alphabetic = [...dealers].sort(byName);
     if ("tagsFirst" in dealerSort) {
       return dealerSort.tagsFirst ? orderDealers(alphabetic, (row) => row.dealerId) : alphabetic;

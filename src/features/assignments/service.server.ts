@@ -39,7 +39,7 @@ export async function createAndAssignDealer(
   args: { id: string; name: string; officerId: string; createdByUserId: string; effectiveFrom: Date; createdFrom?: string },
 ): Promise<void> {
   await tx.dealer.create({
-    data: { id: args.id, name: args.name, status: "ACTIVE", isActive: true, createdByUserId: args.createdByUserId, createdFrom: args.createdFrom ?? "SEASONAL_IMPORT" },
+    data: { id: args.id, name: args.name.trim(), status: "ACTIVE", isActive: true, createdByUserId: args.createdByUserId, createdFrom: args.createdFrom ?? "SEASONAL_IMPORT" },
   });
   await applyDealerAssignment(tx, args.id, args.officerId, args.effectiveFrom);
 }

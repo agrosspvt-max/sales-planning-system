@@ -255,6 +255,7 @@ export const DEFAULT_LABELS = {
   "territory.summary.plannedNbv": "Planned NBV",
   "territory.summary.actualSales": "Actual Sales",
   "territory.summary.actualNbv": "Actual NBV",
+  "territory.summary.plannedSalesAchv": "Planned Sales / Season Plan %",
   "territory.summary.salesAchv": "Sales Achv %",
   "territory.summary.nbvAchv": "NBV Achv %",
   "territory.summary.seasonSalesPlan": "Season Sales Plan",

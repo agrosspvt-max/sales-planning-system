@@ -27,9 +27,9 @@ import { GroupDealerPlan } from "./group-dealer-plan";
 import { type ReportSeason } from "./group-report-period";
 import { GroupRecovery } from "./group-recovery-page";
 import { isNegativeTerritoryPlanMetric } from "./group-plan-metrics";
-import { downloadGroupPlan, getProductPlanColumns, planViewColumnReview, productColumnTotals, productColumnReview } from "./group-plan-export";
+import { downloadGroupPlan, getDealerSummaryColumns, type DealerSalesComparison, getProductPlanColumns, planViewColumnReview, productColumnTotals, productColumnReview } from "./group-plan-export";
 import { DealerSalesDrawer } from "./dealer-sales-drawer";
-import { DealerFinancialSummaryTable } from "./dealer-financial-summary-table";
+import { DealerFinancialSummaryTable, type DealerSummarySort } from "./dealer-financial-summary-table";
 import { productCreditSummary } from "./product-credit-summary";
 import { ProductCreditFooter } from "./product-credit-footer";
 import { ProductCreditDrawer } from "./product-credit-drawer";
@@ -147,6 +147,14 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
   const dealerName = useDealerNameResolver();
   const t = useLabelResolver();
   const orderDealers = useTaggedDealersFirst();
+  const [dealerSort, setDealerSort] = useState<DealerSummarySort>({ key: "dealer", tagsFirst: true });
+  const [salesComparison, setSalesComparison] = useState<DealerSalesComparison>("actual");
+  function sortDealersBy(key: string) {
+    setDealerSort((previous) => key === "dealer"
+      ? { key, tagsFirst: "tagsFirst" in previous && !previous.tagsFirst }
+      : { key, direction: previous.key === key && "direction" in previous && previous.direction === "ascending"
+        ? "descending" : "ascending" });
+  }
   const [includeUnplanned, setIncludeUnplanned] = useState(false);
   const { view, financialYear } = periodQuery;
   const [buckets, setBuckets] = useState<StatusBucket[]>(["approved"]);
@@ -234,6 +242,24 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
   const rowHeading = t(activeView === "category" ? "territory.col.category" : activeView === "plan" ? "territory.col.plan" : "territory.col.product");
   const dealers = useMemo(() => dealerView ? dealerSummaryRows(data?.dealerProducts ?? [], categoryFilter, categories, data?.dealerCredits, data?.openingDealerCredits,data?.openingBalanceAvailable) : [],
     [dealerView, data?.dealerProducts, data?.dealerCredits, data?.openingDealerCredits,data?.openingBalanceAvailable,categoryFilter, categories]);
+  const dealerLayout = data?.dealerSummaryLayout;
+  const sortedDealers = useMemo(() => {
+    const byName = (a: typeof dealers[number], b: typeof dealers[number]) =>
+      dealerName(a.dealerId, a.name).localeCompare(dealerName(b.dealerId, b.name), "en-IN", { sensitivity: "base" });
+    const alphabetic = [...dealers].sort(byName);
+    if ("tagsFirst" in dealerSort) {
+      return dealerSort.tagsFirst ? orderDealers(alphabetic, (row) => row.dealerId) : alphabetic;
+    }
+    const column = getDealerSummaryColumns(dealerLayout).find(({ key }) => key === dealerSort.key);
+    if (!column) return alphabetic;
+    const sign = dealerSort.direction === "ascending" ? 1 : -1;
+    return alphabetic.sort((a, b) => {
+      const aMissing = column.available?.(a) === false;
+      const bMissing = column.available?.(b) === false;
+      if (aMissing || bMissing) return Number(aMissing) - Number(bMissing);
+      return sign * (column.value(a) - column.value(b));
+    });
+  }, [dealers, dealerName, dealerSort, dealerLayout, orderDealers]);
   const productCredits = !dealerView && data?.creditDealerProducts && data.dealerCredits
     ? productCreditSummary(visibleProducts.reduce((sum, row) => sum + row.actual.amount, 0),
         visibleProducts.reduce((sum, row) => sum + row.actual.nbv, 0),
@@ -294,9 +320,8 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
         const sheet = xlsx.utils.aoa_to_sheet([[data.groupName, data.seasonName, selectedPeriodLabel, officerLabel, plansLabel, category], [t("territory.summary.dealer"), t("territory.col.product"), ...durationColumns.map((column) => t(column.labelKey))], ...rows.map(row => [dealerName(row.dealerId,row.name), row.productName, ...durationValues(row).map((value,index) => durationReview(row,index) ?? value)])]);
         const book = xlsx.utils.book_new(); xlsx.utils.book_append_sheet(book,sheet,"Dealer Plan"); xlsx.writeFile(book,"Dealer Plan.xlsx");
       } else if (dealerView) {
-        const rows = orderDealers(dealers, (row) => row.dealerId)
-          .map((row) => ({ ...row, name: dealerName(row.dealerId, row.name) }));
-        await downloadGroupPlan({ ...context, label: t, view: "dealer", rows,layout:data.dealerSummaryLayout });
+        const rows = sortedDealers.map((row) => ({ ...row, name: dealerName(row.dealerId, row.name) }));
+        await downloadGroupPlan({ ...context, label: t, view: "dealer", rows,layout:data.dealerSummaryLayout,comparison:salesComparison });
       } else {
         await downloadGroupPlan({ ...context, label: t, view: "product", showAmounts, baseline: baselineLabel, creditSummary: productCredits,
           ...(viewRows ? {
@@ -386,7 +411,11 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
         <GroupDealerPlan options={data.dealerOptions ?? []} dealerId={planDealerId} onDealerChange={setPlanDealerId} rows={(data.dealerProducts ?? []).filter(row => !(row.nbvPending && categoryFilter) && matchesCategoryFilter(row.nbvPercent, categoryFilter, categories))} periodLabel={`${selectedPeriodLabel} · ${data.seasonName}`} />
       ) : dealerView ? (
         <DealerFinancialSummaryTable
-          rows={dealers}
+          rows={sortedDealers}
+          sort={dealerSort}
+          onSort={sortDealersBy}
+          comparison={salesComparison}
+          onComparisonChange={setSalesComparison}
           scrollBox
           layout={data.dealerSummaryLayout}
           emptyMessage="No sales or plan data for this selection."

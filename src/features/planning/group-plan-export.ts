@@ -81,10 +81,20 @@ export const dealerPlanColumns: (PlanColumn<DealerFigures> & { available?: (row:
   { key: "nbvAchievement", labelKey: "territory.summary.nbvAchv", label: "NBV Achv %", format: "percent", value: (r) => achievement(r.actualNbv, r.planNbv), available: (r) => r.actualNbvAvailable !== false },
 ];
 
-export function getDealerSummaryColumns(layout: DealerSummaryLayout = "legacy"): typeof dealerPlanColumns {
+export type DealerSalesComparison = "actual" | "planned";
+
+export function getDealerSummaryColumns(layout: DealerSummaryLayout = "legacy", comparison: DealerSalesComparison = "actual"): typeof dealerPlanColumns {
   if (layout === "legacy") return dealerPlanColumns;
   const common = dealerPlanColumns.slice(2).map(column=>({...column,
-    ...(layout === "season" && column.key === "salesAchievement" ? {value:(r:DealerFigures)=>achievement(r.actualAmount,r.seasonPlanAmount??0)} : {}),
+    ...(column.key === "salesAchievement" && comparison === "planned" ? {
+      value: (r: DealerFigures) => achievement(
+        layout === "season" ? r.seasonPlanAmount ?? 0 : r.planAmount,
+        r.seasonPlanAmount ?? 0,
+      ),
+      available: undefined,
+    } : layout === "season" && column.key === "salesAchievement"
+      ? { value: (r: DealerFigures) => achievement(r.actualAmount, r.seasonPlanAmount ?? 0) }
+      : {}),
     ...(layout === "season" && column.key === "nbvAchievement" ? {value:(r:DealerFigures)=>achievement(r.actualNbv,r.seasonPlanNbv??0)} : {}),
   }));
   if (layout === "season") return [
@@ -169,7 +179,7 @@ interface ExportContext {
 type ExportProductRow = ProductFigures & { productName: string };
 
 type PlanExport = ExportContext & { /** Current Labels wording; defaults are used when omitted. */ label?: (key: LabelKey) => string } & (
-  | { view: "dealer"; rows: DealerFinancialRow[]; layout?: DealerSummaryLayout }
+  | { view: "dealer"; rows: DealerFinancialRow[]; layout?: DealerSummaryLayout; comparison?: DealerSalesComparison }
   | { view: "product"; rows: (ExportProductRow & { children?: (ProductFigures & { label: string })[] })[]; showAmounts: boolean; baseline: string; creditSummary?: ProductCreditSummary;
       /** Product Plan View Type: first-column heading and the sheet's "View" line (Product View when omitted). */
       rowLabel?: string; viewLabel?: string }
@@ -224,7 +234,11 @@ export function buildGroupPlanWorkbook(xlsx: typeof XLSX, options: PlanExport) {
 
   if (options.view === "dealer") {
     const totals = dealerFinancialTotals(options.rows);
-    const columns = getDealerSummaryColumns(options.layout);
+    const columns = getDealerSummaryColumns(options.layout, options.comparison).map((column) =>
+      options.comparison === "planned" && column.key === "salesAchievement"
+        ? { ...column, labelKey: "territory.summary.plannedSalesAchv" as const, label: "Planned Sales / Season Plan %" }
+        : column,
+    );
     return writeWorkbook(columns,
       options.rows.map((row) => [row.name, ...columns.map((column) => column.available?.(row) === false ? row.nbvPending && ["actualNbv", "nbvAchievement"].includes(column.key) ? "Pending" : "—" : column.value(row))]),
       columns.map((column) => column.available?.(totals) === false ? totals.nbvPending && ["actualNbv", "nbvAchievement"].includes(column.key) ? "Pending" : "—" : column.value(totals)));

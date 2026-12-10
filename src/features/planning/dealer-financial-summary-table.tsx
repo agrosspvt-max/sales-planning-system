@@ -1,10 +1,11 @@
 "use client";
 
-import { ChevronRight } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from "lucide-react";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
 import { DealerTableBody } from "@/features/dealers/dealer-table-ui";
-import { Table, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { dealerFinancialTotals, getDealerSummaryColumns, type DealerSummaryLayout } from "./group-plan-export";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { dealerFinancialTotals, getDealerSummaryColumns, type DealerSalesComparison, type DealerSummaryLayout } from "./group-plan-export";
 import { cn, formatCurrency, formatPercent } from "@/lib/utils";
 import { useLabelResolver } from "@/features/labels/label-ui";
 
@@ -27,6 +28,8 @@ export interface DealerFinancialRow {
   openingNbvAvailable?: boolean;
 }
 
+export type DealerSummarySort = { key: "dealer"; tagsFirst: boolean } | { key: string; direction: "ascending" | "descending" };
+
 export function DealerFinancialSummaryTable({
   rows,
   externalScroll = false,
@@ -34,9 +37,17 @@ export function DealerFinancialSummaryTable({
   emptyMessage = "No dealers.",
   onDealerSelect,
   layout = "legacy",
+  sort,
+  onSort,
+  comparison = "actual",
+  onComparisonChange,
 }: {
   rows: DealerFinancialRow[];
   layout?: DealerSummaryLayout;
+  sort?: DealerSummarySort;
+  onSort?: (key: string) => void;
+  comparison?: DealerSalesComparison;
+  onComparisonChange?: (value: DealerSalesComparison) => void;
   externalScroll?: boolean;
   /** Scroll inside its own box (both directions) with the column names and Total row pinned. */
   scrollBox?: boolean;
@@ -44,8 +55,9 @@ export function DealerFinancialSummaryTable({
   onDealerSelect?: (dealerId: string, trigger: HTMLButtonElement) => void;
 }) {
   const totals = dealerFinancialTotals(rows);
-  const columns = getDealerSummaryColumns(layout);
+  const columns = getDealerSummaryColumns(layout, comparison);
   const t = useLabelResolver();
+  const Body = onSort ? TableBody : DealerTableBody;
 
   return (
     <div className={cn("rounded-lg border bg-background", externalScroll && !scrollBox && "w-max min-w-full",
@@ -53,13 +65,47 @@ export function DealerFinancialSummaryTable({
       <Table stickyFirstColumn stickyHeader={externalScroll || scrollBox} stickyFooter={externalScroll || scrollBox} externalScroll={externalScroll || scrollBox}>
         <TableHeader>
           <TableRow>
-            <TableHead>{t("territory.summary.dealer")}</TableHead>
-            {columns.map((column) => (
-              <TableHead key={column.key} className="text-right">{t(column.labelKey)}</TableHead>
-            ))}
+            <TableHead aria-sort={sort?.key === "dealer" && "tagsFirst" in sort ? sort.tagsFirst ? "other" : "ascending" : undefined}>
+              {onSort ? (
+                <button type="button" className="inline-flex items-center gap-1 text-left hover:text-foreground" onClick={() => onSort("dealer")}>
+                  {t("territory.summary.dealer")}
+                  {sort?.key === "dealer" && "tagsFirst" in sort && (
+                    <span className="text-xs normal-case">{sort.tagsFirst ? "Tags first" : "A–Z"}</span>
+                  )}
+                </button>
+              ) : t("territory.summary.dealer")}
+            </TableHead>
+            {columns.map((column) => {
+              const direction = sort?.key === column.key && "direction" in sort ? sort.direction : undefined;
+              const label = t(column.labelKey);
+              return (
+                <TableHead key={column.key} aria-sort={direction} className="text-right">
+                  {column.key === "salesAchievement" && onComparisonChange ? (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button type="button" className="inline-flex items-center gap-1 text-right hover:text-foreground">
+                          <span>{label}<span className="block text-xs normal-case">{comparison === "actual" ? "Actual Sales" : "Planned Sales"}</span></span>
+                          <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent>
+                        <DropdownMenuItem role="menuitemradio" aria-checked={comparison === "actual"} onSelect={() => onComparisonChange("actual")}>Actual Sales</DropdownMenuItem>
+                        <DropdownMenuItem role="menuitemradio" aria-checked={comparison === "planned"} onSelect={() => onComparisonChange("planned")}>Planned Sales</DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  ) : onSort && column.format === "currency" ? (
+                    <button type="button" className="inline-flex items-center justify-end gap-1 text-right hover:text-foreground" onClick={() => onSort(column.key)}>
+                      {label}
+                      {direction === "ascending" && <ArrowUp aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
+                      {direction === "descending" && <ArrowDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
+                    </button>
+                  ) : label}
+                </TableHead>
+              );
+            })}
           </TableRow>
         </TableHeader>
-        <DealerTableBody>
+        <Body>
           {rows.length === 0 ? (
             <TableRow><TableCell colSpan={columns.length+1} className="py-8 text-center text-muted-foreground">{emptyMessage}</TableCell></TableRow>
           ) : (
@@ -89,7 +135,7 @@ export function DealerFinancialSummaryTable({
               </TableRow>
             ))
           )}
-        </DealerTableBody>
+        </Body>
         <tfoot>
           <TableRow className="bg-muted/40 font-semibold">
             <TableCell>{t("territory.row.total")}</TableCell>

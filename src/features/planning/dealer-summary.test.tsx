@@ -108,6 +108,16 @@ const range = monthlyDealerSummaryRows(data, ["may", "june"], cell)[0];
 assert.equal(range.planAmount, 45);
 assert.equal(range.actualAmount, 30);
 assert.equal(col("range", "salesAchievement").value(range), 30 / 45);
+for (const [layout, row, expected] of [
+  ["season", season, 1],
+  ["month", may, 0.15],
+  ["range", range, 0.45],
+] as const) {
+  const column = getDealerSummaryColumns(layout, "planned").find(({ key }) => key === "salesAchievement")!;
+  assert.equal(column.value({ ...row, actualAmount: 999, actualSalesAvailable: false }), expected);
+  assert.notEqual(column.available?.({ ...row, actualSalesAvailable: false }), false);
+}
+
 const live = monthlyDealerSummaryRows(data, ["may"], () => ({ plan: 30 }))[0];
 assert.equal(live.planAmount, 30);
 assert.equal(live.allMonthsPlanAmount, 95);

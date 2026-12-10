@@ -62,6 +62,9 @@ export function RecoveryDiagnosticBody({ data }: { data: RecoveryDiagnostic }) {
             Saved Daybook movement, excluding opening balance
           </dt>
           <dd className="font-medium">{money(data.daybook.movement)}</dd>
+          <dd className="text-xs text-muted-foreground">
+            Includes saved receipts under ledger names linked to this dealer.
+          </dd>
         </div>
         <div>
           <dt className="text-muted-foreground">Net On Account movement</dt>
@@ -90,7 +93,7 @@ export function RecoveryDiagnosticBody({ data }: { data: RecoveryDiagnostic }) {
       <section className="space-y-2" aria-label="Daybook evidence for Recovery">
         <h3 className="font-semibold">Vouchers and their bill adjustments</h3>
         {!data.daybook.vouchers.length && (
-          <p>No saved Daybook vouchers were found for this ledger.</p>
+          <p>No saved Daybook vouchers were found for this check.</p>
         )}
         {data.daybook.vouchers.map((voucher) => (
           <details
@@ -104,6 +107,7 @@ export function RecoveryDiagnosticBody({ data }: { data: RecoveryDiagnostic }) {
             <summary className="cursor-pointer p-3">
               <span className="font-medium">{voucher.number || "Unnumbered voucher"}</span> ·{" "}
               {voucher.date} · {voucher.type} · {money(voucher.movement)}
+              <span className="block text-xs text-muted-foreground">{voucher.ledgerName}</span>
               {voucher.excluded && (
                 <span className="ml-2 text-muted-foreground">Excluded: cancelled or optional</span>
               )}
@@ -161,9 +165,10 @@ export function RecoveryDiagnosticBody({ data }: { data: RecoveryDiagnostic }) {
               </thead>
               <tbody>
                 {data.daybook.references.map((row) => (
-                  <tr key={row.reference} className="border-t">
+                  <tr key={JSON.stringify([row.ledgerName, row.reference])} className="border-t">
                     <td className="p-2">
                       {row.reference}
+                      <p className="text-muted-foreground">{row.ledgerName}</p>
                       {row.openingReference && (
                         <p className="text-muted-foreground">
                           Original bill / opening reference not captured

@@ -57,6 +57,7 @@ export async function getRecoveryDiagnostic(
     throw new ApiError(409, "This Recovery read has no usable review details. Refresh Recovery.");
   const alias = scope.data.aliases.find((alias) => tight(alias.name) === tight(params.ledgerName));
   if (!alias) throw new ApiError(404, "This ledger was not included in that Recovery read.");
+  const ledgerKey = tight(alias.name);
   const dealer = await prisma.dealer.findUnique({
     where: { id: alias.dealerId },
     select: { name: true },
@@ -105,6 +106,7 @@ export async function getRecoveryDiagnostic(
   });
   // Extract only this party's vouchers from large company captures. No full
   // company JSON, credentials or other dealers' entries are returned to the UI.
+  // Saved credit rows use dealer IDs when linked and ledger-prefixed keys when unresolved.
   const rows = latest.length
     ? await prisma.$queryRaw<
         {
@@ -113,25 +115,29 @@ export async function getRecoveryDiagnostic(
           completedAt: Date;
           kind: RecoveryDaybookSource["kind"];
           voucher: Prisma.JsonValue;
+          linkedLedgerName: string | null;
         }[]
       >(Prisma.sql`
-    SELECT j.id AS "jobId",j."monthKey",j."completedAt",s.kind,s.voucher
+    SELECT j.id AS "jobId",j."monthKey",j."completedAt",s.kind,s.voucher,s."linkedLedgerName"
     FROM "TallyDaybookJob" j
     CROSS JOIN LATERAL (
-      SELECT 'product' AS kind,v AS voucher
+      SELECT 'product' AS kind,v AS voucher,NULL::text AS "linkedLedgerName"
       FROM jsonb_array_elements(COALESCE(j.summary->'_daybookProducts'->'capture'->'vouchers','[]'::jsonb)) v
-      WHERE lower(regexp_replace(v->>'partyName','[^a-zA-Z0-9]','','g'))=${tight(alias.name)}
+      WHERE lower(regexp_replace(v->>'partyName','[^a-zA-Z0-9]','','g'))=${ledgerKey}
         OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(v->'ledgerEntries','[]'::jsonb)) e
-          WHERE lower(regexp_replace(e->>'name','[^a-zA-Z0-9]','','g'))=${tight(alias.name)})
+          WHERE lower(regexp_replace(e->>'name','[^a-zA-Z0-9]','','g'))=${ledgerKey})
       UNION ALL
-      SELECT 'credit',v FROM jsonb_array_elements(COALESCE(j.summary->'dealerRows','[]'::jsonb)) d
+      SELECT 'credit',v,CASE WHEN d->>'key'=${alias.dealerId} THEN v->>'ledgerName' END
+      FROM jsonb_array_elements(COALESCE(j.summary->'dealerRows','[]'::jsonb)) d
       CROSS JOIN LATERAL jsonb_array_elements(COALESCE(d->'creditVouchers','[]'::jsonb)) v
-      WHERE lower(regexp_replace(v->>'ledgerName','[^a-zA-Z0-9]','','g'))=${tight(alias.name)}
+      WHERE d->>'key'=${alias.dealerId}
+        OR ((d->>'key' IS NULL OR d->>'key' LIKE 'ledger:%')
+          AND lower(regexp_replace(v->>'ledgerName','[^a-zA-Z0-9]','','g'))=${ledgerKey})
       UNION ALL
-      SELECT 'other',v FROM jsonb_array_elements(COALESCE(j.summary->'excludedVouchers','[]'::jsonb)) v
-      WHERE lower(regexp_replace(v->>'ledgerName','[^a-zA-Z0-9]','','g'))=${tight(alias.name)}
+      SELECT 'other',v,NULL::text FROM jsonb_array_elements(COALESCE(j.summary->'excludedVouchers','[]'::jsonb)) v
+      WHERE lower(regexp_replace(v->>'ledgerName','[^a-zA-Z0-9]','','g'))=${ledgerKey}
         OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(v->'details'->'voucher'->'ledgerEntries','[]'::jsonb)) e
-          WHERE lower(regexp_replace(e->>'ledgerName','[^a-zA-Z0-9]','','g'))=${tight(alias.name)})
+          WHERE lower(regexp_replace(e->>'ledgerName','[^a-zA-Z0-9]','','g'))=${ledgerKey})
     ) s
     WHERE j.id IN (${Prisma.join(latest.map((row) => row.id))})
     ORDER BY j."completedAt" DESC,j.id DESC LIMIT 10001`)

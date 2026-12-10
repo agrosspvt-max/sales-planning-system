@@ -49,6 +49,7 @@ export type RecoveryDaybookSource = {
   capturedAt: string;
   kind: "product" | "credit" | "other";
   voucher: unknown;
+  linkedLedgerName?: string | null;
 };
 export type RecoveryDiagnosticVoucher = {
   guid: string;
@@ -59,7 +60,13 @@ export type RecoveryDiagnosticVoucher = {
   capturedAt: string;
   movement: string | null;
   excluded: boolean;
-  allocations: { reference: string | null; type: string; movement: string | null }[];
+  ledgerName: string;
+  allocations: {
+    ledgerName: string;
+    reference: string | null;
+    type: string;
+    movement: string | null;
+  }[];
   issues: string[];
 };
 export type RecoveryDiagnostic = {
@@ -84,6 +91,7 @@ export type RecoveryDiagnostic = {
     allocationComplete: boolean;
     vouchers: RecoveryDiagnosticVoucher[];
     references: {
+      ledgerName: string;
       reference: string;
       movement: string;
       openingReference: boolean;
@@ -99,7 +107,6 @@ export function recoveryDaybookVouchers(
   ledgerName: string,
   asOf: string,
 ) {
-  const key = tight(ledgerName);
   const groups = new Map<string, RecoveryDaybookSource[]>();
   let invalid = 0;
   for (const source of [...sources].sort(
@@ -127,6 +134,9 @@ export function recoveryDaybookVouchers(
     );
     const rows = copies.map((source) => ({ source, row: rawVoucher.parse(source.voucher) }));
     const first = rows[0].row;
+    // Each captured credit voucher selects one ledger, even when the dealer has several.
+    const linkedLedgerName = copies.find((source) => source.linkedLedgerName)?.linkedLedgerName;
+    const ledgerKey = tight(linkedLedgerName ?? ledgerName);
     const date = first.billDate ?? first.date ?? "";
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       invalid++;
@@ -144,9 +154,9 @@ export function recoveryDaybookVouchers(
     );
     const amounts: bigint[] = [];
     for (const { source, row } of rows) {
-      const ledgers = row.ledgerEntries?.filter((e) => tight(e.name) === key);
+      const ledgers = row.ledgerEntries?.filter((e) => tight(e.name) === ledgerKey);
       const original = row.details?.voucher?.ledgerEntries?.filter(
-        (e) => e.ledgerName && tight(e.ledgerName) === key,
+        (e) => e.ledgerName && tight(e.ledgerName) === ledgerKey,
       );
       if (ledgers?.length) amounts.push(-ledgers.reduce((sum, e) => sum + cents(e.amount), 0n));
       else if (source.kind === "credit" && row.creditAmount) amounts.push(-cents(row.creditAmount));
@@ -155,7 +165,7 @@ export function recoveryDaybookVouchers(
       else if (
         row.amount &&
         row.ledgerName &&
-        tight(row.ledgerName) === key &&
+        tight(row.ledgerName) === ledgerKey &&
         ["credit", "debit", "zero"].includes(row.direction ?? "")
       )
         amounts.push(
@@ -174,8 +184,9 @@ export function recoveryDaybookVouchers(
     if (captured && captured.entryCount !== captured.entries.length)
       issues.push("Some bill allocations were omitted from this capture.");
     const allocations = (captured?.entries ?? [])
-      .filter((e) => e.ledgerName && tight(e.ledgerName) === key)
+      .filter((e) => e.ledgerName && tight(e.ledgerName) === ledgerKey)
       .map((e) => ({
+        ledgerName: e.ledgerName!,
         reference: e.billReference?.trim() || null,
         type: e.referenceType?.trim() || "Not recorded",
         movement: e.amount == null ? null : decimal(-cents(e.amount)),
@@ -200,6 +211,7 @@ export function recoveryDaybookVouchers(
       capturedAt: copies[0].capturedAt,
       movement,
       excluded,
+      ledgerName: linkedLedgerName ?? first.ledgerName ?? ledgerName,
       allocations,
       issues,
     });
@@ -226,19 +238,32 @@ export function explainRecovery(
       ? decimal(active.reduce((sum, v) => sum + cents(v.movement!), 0n))
       : null;
   let onAccount = 0n;
-  const refs = new Map<string, { movement: bigint; hasNew: boolean }>();
+  let recoveryLedgerOnAccount = 0n;
+  const recoveryLedgerKey = tight(base.ledgerName);
+  const refs = new Map<
+    string,
+    { ledgerName: string; reference: string; movement: bigint; hasNew: boolean }
+  >();
   for (const v of active)
     for (const entry of v.allocations) {
       if (entry.movement === null) continue;
+      const ledgerKey = tight(entry.ledgerName);
       if (/^on\s*account$/i.test(entry.type)) {
         onAccount += cents(entry.movement);
+        if (ledgerKey === recoveryLedgerKey) recoveryLedgerOnAccount += cents(entry.movement);
         continue;
       }
       if (!entry.reference) continue;
-      const row = refs.get(entry.reference) ?? { movement: 0n, hasNew: false };
+      const key = JSON.stringify([ledgerKey, entry.reference]);
+      const row = refs.get(key) ?? {
+        ledgerName: entry.ledgerName,
+        reference: entry.reference,
+        movement: 0n,
+        hasNew: false,
+      };
       row.movement += cents(entry.movement);
       row.hasNew ||= /^new\s*ref$/i.test(entry.type);
-      refs.set(entry.reference, row);
+      refs.set(key, row);
     }
   const pending = new Map<string, bigint>();
   for (const bill of base.evidence?.bills ?? [])
@@ -270,10 +295,10 @@ export function explainRecovery(
     allocationComplete &&
     base.evidence?.difference &&
     cents(base.evidence.difference) !== 0n &&
-    cents(base.evidence.difference) === onAccount
+    cents(base.evidence.difference) === recoveryLedgerOnAccount
   )
     messages.push(
-      "The Recovery difference exactly matches the net On Account entries below. This is matching evidence to review in Tally; the captured opening balance and every outstanding reference are still needed to prove the full reconciliation.",
+      "The Recovery difference exactly matches the net On Account movement for the selected ledger. Review the opening balance and outstanding references in Tally to complete the reconciliation.",
     );
   messages.push(
     "Daybook movement starts on 1 April 2026 and excludes any opening balance. References without a captured New Ref may belong to earlier bills; a missing original bill is not proof of an error.",
@@ -287,16 +312,23 @@ export function explainRecovery(
       onAccount: decimal(onAccount),
       allocationComplete,
       vouchers,
-      references: [...refs].map(([reference, row]) => ({
-        reference,
-        movement: decimal(row.movement),
-        openingReference: !row.hasNew,
-        recoveryPending: base.evidence ? decimal(pending.get(reference) ?? 0n) : null,
-        difference:
-          base.evidence && row.hasNew && allocationComplete
-            ? decimal((pending.get(reference) ?? 0n) - row.movement)
-            : null,
-      })),
+      references: [...refs.values()].map((row) => {
+        const recoveryPending =
+          base.evidence && tight(row.ledgerName) === recoveryLedgerKey
+            ? pending.get(row.reference) ?? 0n
+            : null;
+        return {
+          ledgerName: row.ledgerName,
+          reference: row.reference,
+          movement: decimal(row.movement),
+          openingReference: !row.hasNew,
+          recoveryPending: recoveryPending === null ? null : decimal(recoveryPending),
+          difference:
+            recoveryPending !== null && row.hasNew && allocationComplete
+              ? decimal(recoveryPending - row.movement)
+              : null,
+        };
+      }),
     },
   };
 }

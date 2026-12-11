@@ -831,7 +831,7 @@ async function run() {
     const next = newRows.find((r) => r.id === row.id)!;
     for (const field of Object.keys(row))
       if (
-        !["updatedAt", "srCr", "liveRecovery", "lastReceiptDate", "lastReceiptAmount"].includes(
+        !["updatedAt", "srCr", "srCrDays", "liveRecovery", "lastReceiptDate", "lastReceiptAmount"].includes(
           field,
         )
       )

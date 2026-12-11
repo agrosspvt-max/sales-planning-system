@@ -41,7 +41,7 @@ export async function resolveDaybookCapture(
         season: { select: { name: true, year: true } },
         dealers: {
           where: { dealer: { isActive: true, deletedAt: null } },
-          select: { dealerId: true, liveRecovery: true, srCr: true },
+          select: { dealerId: true, liveRecovery: true, srCr: true, srCrDays: true },
         },
       },
     }),

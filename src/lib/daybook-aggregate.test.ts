@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { aggregateDaybookByDealer, type ClassifiedDaybookRow } from "./daybook-aggregate";
+import { aggregateDaybookByDealer, srCrDaysByDealer, type ClassifiedDaybookRow } from "./daybook-aggregate";
 
 let passed = 0;
 function test(name: string, fn: () => void) { fn(); passed += 1; console.log(`  ok  ${name}`); }
@@ -124,18 +124,29 @@ test("9) Month View header order: Last Payment immediately after Outstanding Til
   assert.ok(till < last && last < overdue, "order is Outstanding Till → Last Payment → Overdue");
 });
 
-test("10) Week View reuses the same dealer-level Last Payment immediately after Outstanding Till", () => {
+test("10) Week View shows the same dealer-level Last Payment first in Dealer Data, then This Week's Due", () => {
   const src = readFileSync(resolve("src/features/recovery/recovery-workspace.tsx"), "utf8");
   const weekView = src.slice(src.indexOf("function WeekView"));
-  const till = weekView.indexOf('labelKey="recovery.outstandingTillDate"');
+  const dealer = weekView.indexOf('labelKey="col.dealer"');
   const last = weekView.indexOf('labelKey="recovery.lastPayment"');
-  const overdue = weekView.indexOf('labelKey="recovery.overdue"');
-  assert.ok(till >= 0 && last >= 0 && overdue >= 0, "all three Week View headers are present");
-  assert.ok(till < last && last < overdue, "Week View order is Outstanding Till → Last Payment → Overdue");
+  const due = weekView.indexOf('labelKey="recovery.thisWeeksDue"');
+  assert.ok(dealer >= 0 && last >= 0 && due >= 0, "Dealer, Last Payment and This Week's Due headers are present");
+  assert.ok(dealer < last && last < due, "Week View order is Dealer → Last Payment → This Week's Due");
+  for (const removed of ["recovery.overdue", "recovery.currentOutstanding", "recovery.outstandingTillDate", "recovery.actualRunningRecovery"])
+    assert.ok(!weekView.includes(`labelKey="${removed}"`), `${removed} is not part of Week View`);
   assert.equal((src.match(/<LastPaymentCell date=\{d\.lastPaymentDate\} amount=\{d\.lastPaymentAmount\} outstanding=\{d\.outstanding\} unavailableReason=\{d\.lastPaymentUnavailableReason\} history=/g) ?? []).length, 2,
     "Month and Week View render the exact same dealer-level Last Payment fields through one shared cell");
   assert.ok(!weekView.slice(weekView.indexOf("<LastPaymentCell"), weekView.indexOf("<LastPaymentCell") + 100).includes("weekNo"),
     "Last Payment is independent of the selected week");
+});
+
+test("SR/CR credit notes are kept per day for the Week View (receipts and undated rows are not)", () => {
+  const days = srCrDaysByDealer([
+    srcr("d1", "2026-12-03", 100.1), srcr("d1", "2026-12-03", 0.2), srcr("d1", "2026-12-09", 50),
+    receipt("d1", "2026-12-03", 999), other("d1", "2026-12-04", 7), srcr("d2", "2026-12-24", 10),
+    { dealerId: "d1", isReceipt: false, isSrCr: true, date: null, creditAmount: 40 },
+  ]);
+  assert.deepEqual(Object.fromEntries(days), { d1: { "2026-12-03": 100.3, "2026-12-09": 50 }, d2: { "2026-12-24": 10 } });
 });
 
 // 8) Last Payment is informational: the aggregate exposes it as a SEPARATE field and never feeds receipt/srCr

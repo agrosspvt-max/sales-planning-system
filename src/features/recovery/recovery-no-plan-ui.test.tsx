@@ -100,26 +100,35 @@ tab = "month";
   monthList = [];
 }
 {
-  // Week View Results: This Week's Recovery (receipts in the selected week) sits right before Pending Recovery,
-  // and Pending = this week's plan − this week's recovery, never below 0.
+  // Week View (business sketch): Dealer Data · Month Recovery Status · Week Recovery Performance, ONE plan box.
   const saved = detail.dealers;
   Object.assign(detail, { currentWeek: 2, dealers: [
-    { ...dealer("short", 0, false, { 2: { weekRecoveryPlan: 100, weekRunningRecovery: 20 } }), receiptsByWeek: { 1: 500, 2: 70 } },
-    { ...dealer("over", 0, false, { 2: { weekRecoveryPlan: 40, weekRunningRecovery: 0 } }), receiptsByWeek: { 2: 90 } },
-    dealer("none", 0, false, { 2: { weekRecoveryPlan: 30, weekRunningRecovery: 0 } }),
+    { ...dealer("a", 1000, false, { 2: { weekRecoveryPlan: 100, weekRunningRecovery: 20 } }), monthRunningRecovery: 200, liveRecovery: 500, srCr: 100, dueByWeek: { 2: 300 }, receiptsByWeek: { 1: 500, 2: 70 }, srCrByWeek: { 2: 20 } },
+    { ...dealer("b", 100, false, { 2: { weekRecoveryPlan: 40, weekRunningRecovery: 0 } }), liveRecovery: 150, receiptsByWeek: { 2: 90 } },
+    dealer("c", 0),
   ] });
   tab = "week";
   const week = render();
   const heads = [...week.matchAll(/<th>(recovery\.[A-Za-z]+)<\/th>/g)].map(([, key]) => key);
-  assert.deepEqual(heads.slice(-3), ["recovery.thisWeekTotal", "recovery.thisWeekRecovery", "recovery.weekPending"], "This Week's Recovery comes right before Pending Recovery");
-  assert.ok(!heads.includes("recovery.diff"), "the old month-balance Diff column is gone from Week View");
-  const lastCells = (html: string, count: number) => [...html.matchAll(/<td[^>]*>([^<]*)<\/td>/g)].map(([, text]) => text).slice(-count);
-  assert.deepEqual(lastCells(row(week, "short"), 3), ["120", "70", "50"], "only Week 2 receipts count; pending = 120 − 70");
-  assert.deepEqual(lastCells(row(week, "over"), 3), ["40", "90", "0"], "collecting more than planned never shows a negative pending");
-  assert.deepEqual(lastCells(row(week, "none"), 3), ["30", "0", "30"], "no receipts → the whole week's plan is pending");
+  assert.deepEqual(heads, ["recovery.lastPayment", "recovery.thisWeeksDue", "recovery.monthRecPlan", "recovery.monthActualRec", "recovery.monthPendency",
+    "recovery.thisWeekRecPlan", "recovery.weekActualRec", "recovery.weekSrCn", "recovery.weekRecPercent"], "Week View columns follow the sketch; nothing else");
+  const textCells = (html: string, count: number) => [...html.matchAll(/<td[^>]*>([^<]*)<\/td>/g)].map(([, text]) => text).slice(-count);
+  assert.deepEqual(textCells(row(week, "a"), 7), ["300", "1,200", "600", "600", "70", "20", "75%"], "month actual = receipts + SR/CN; pendency = plan − actual; % = (70 + 20) ÷ 120");
+  assert.deepEqual(textCells(row(week, "b"), 7), ["0", "100", "150", "0", "90", "0", "225%"], "pendency stops at 0; % may exceed 100");
+  assert.deepEqual(textCells(row(week, "c"), 7), ["0", "0", "0", "0", "0", "0", "–"], "no week plan → % shows –");
+  assert.equal((row(week, "a").match(/<input/g) ?? []).length, 1, "one plan box per dealer");
+  assert.ok(/<input[^>]*value="120"/.test(row(week, "a")), "the box shows the stored Due + Running as one amount");
   const foot = week.slice(week.indexOf("<tfoot"));
-  assert.deepEqual(lastCells(foot, 3), ["190", "160", "80"], "totals add each dealer's pending, not plan − recovery overall");
-  Object.assign(detail, { dealers: saved });
+  assert.deepEqual(textCells(foot, 8), ["300", "1,300", "750", "600", "160", "160", "20", "113%"], "totals; pendency summed per dealer");
+  // Submit: blocked while a dealer is still remaining; a submitted week shows the tick and no button.
+  assert.ok(/<button[^>]*disabled[^>]*>.*Submit Week 2/.test(week) && week.includes("1 remaining"), "Submit waits for every dealer to have a plan or No Plan");
+  assert.ok(!week.includes("data-week-tick"), "no tick before Submit");
+  Object.assign(detail, { weekSubmissions: [{ weekNo: 2, submittedAt: "2026-12-09T10:00:00.000Z", submittedBy: "SO" }] });
+  const submitted = render();
+  assert.equal((submitted.match(/data-week-tick/g) ?? []).length, 1, "the submitted week gets a tick on its week button");
+  assert.ok(submitted.includes("data-week-submitted") && !submitted.includes("Submit Week 2"), "a submitted week shows Submitted instead of the button");
+  assert.ok(/<input[^>]*value="120"/.test(row(submitted, "a")) && !/<input[^>]*value="120"[^>]*disabled/.test(row(submitted, "a")), "the week stays editable after Submit");
+  Object.assign(detail, { dealers: saved, weekSubmissions: [] });
   tab = "month";
 }
 console.log("recovery-no-plan-ui.test.tsx — all assertions passed");

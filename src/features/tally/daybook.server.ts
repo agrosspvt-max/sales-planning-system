@@ -238,6 +238,26 @@ export function dailyReceipts(credits: readonly DaybookCredit[]) {
   );
 }
 
+/** SR/CR credit notes per calendar day, like dailyReceipts (Recovery Week View's weekly SR/CN). */
+export function dailySrCr(credits: readonly DaybookCredit[]) {
+  const days = new Map<string, bigint>();
+  for (const row of credits) {
+    if (row.category === "srCr")
+      days.set(row.date, (days.get(row.date) ?? 0n) + cents(row.creditAmount));
+  }
+  return Object.fromEntries(
+    [...days].sort(([a], [b]) => a.localeCompare(b)).map(([day, amount]) => [day, decimal(amount)]),
+  );
+}
+
+/** Same SR/CR days? (stored JSON vs. the new capture; null = stored before dates were kept). */
+function sameSrCrDays(saved: unknown, next: Record<string, string>) {
+  if (saved == null || typeof saved !== "object") return false;
+  const a = Object.entries(saved as Record<string, unknown>).map(([d, v]) => [d, Number(v).toFixed(2)]).sort(([x], [y]) => String(x).localeCompare(String(y)));
+  const b = Object.entries(next).map(([d, v]) => [d, Number(v).toFixed(2)]).sort(([x], [y]) => x.localeCompare(y));
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 export async function publishDaybook(db: Tx, capture: Capture) {
   await lockMonth(db, capture.month);
   const scope = await resolveDaybookCapture(db, capture);
@@ -271,6 +291,7 @@ export async function publishDaybook(db: Tx, capture: Capture) {
     const credits = match?.credits ?? [];
     const totals = creditTotals(credits);
     const days = dailyReceipts(credits);
+    const srCrDays = dailySrCr(credits);
     const { plan, saved, issue } = scope.recoveryFor(dealerId);
     const recoveryPlanId = plan?.id ?? previous?.recoveryPlanId ?? null;
     coverageRows.push(Prisma.sql`(${capture.month}, ${dealerId}, ${capture.throughDate},
@@ -285,12 +306,13 @@ export async function publishDaybook(db: Tx, capture: Capture) {
     if (
       saved &&
       saved.liveRecovery.toFixed(2) === totals.liveRecovery &&
-      saved.srCr.toFixed(2) === totals.srCr
+      saved.srCr.toFixed(2) === totals.srCr &&
+      sameSrCrDays(saved.srCrDays, srCrDays)
     )
       continue;
     if (!saved && !credits.length) continue;
     recoveryRows.push(Prisma.sql`(${randomUUID()}, ${plan.id}, ${dealerId},
-      ${totals.liveRecovery}::decimal, ${totals.srCr}::decimal)`);
+      ${totals.liveRecovery}::decimal, ${totals.srCr}::decimal, ${JSON.stringify(srCrDays)}::jsonb)`);
   }
   for (let i = 0; i < coverageRows.length; i += 250) {
     await db.$executeRaw`
@@ -308,12 +330,12 @@ export async function publishDaybook(db: Tx, capture: Capture) {
   }
   for (let i = 0; i < recoveryRows.length; i += 250) {
     changedRows += await db.$executeRaw`
-      INSERT INTO "RecoveryPlanDealer" ("id", "recoveryPlanId", "dealerId", "liveRecovery", "srCr")
+      INSERT INTO "RecoveryPlanDealer" ("id", "recoveryPlanId", "dealerId", "liveRecovery", "srCr", "srCrDays")
       VALUES ${Prisma.join(recoveryRows.slice(i, i + 250))}
       ON CONFLICT ("recoveryPlanId", "dealerId") DO UPDATE
-      SET "liveRecovery" = EXCLUDED."liveRecovery", "srCr" = EXCLUDED."srCr"
-      WHERE ("RecoveryPlanDealer"."liveRecovery", "RecoveryPlanDealer"."srCr")
-        IS DISTINCT FROM (EXCLUDED."liveRecovery", EXCLUDED."srCr")`;
+      SET "liveRecovery" = EXCLUDED."liveRecovery", "srCr" = EXCLUDED."srCr", "srCrDays" = EXCLUDED."srCrDays"
+      WHERE ("RecoveryPlanDealer"."liveRecovery", "RecoveryPlanDealer"."srCr", "RecoveryPlanDealer"."srCrDays")
+        IS DISTINCT FROM (EXCLUDED."liveRecovery", EXCLUDED."srCr", EXCLUDED."srCrDays")`;
   }
   return {
     ...creditTotals(capture.credits),

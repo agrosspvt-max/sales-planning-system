@@ -25,9 +25,10 @@ import { latestCnRequestStatusByDealer } from "@/features/cn-requests/service.se
 import { assertLifecycleEditable, officerVisibilityWhere, isHiddenFromOfficer, isHiddenByArchivedParent } from "@/features/planning/lifecycle.server";
 import { parseAgingReport, aggregateDealer, type ParsedAgingReport } from "./parser";
 import { parseDaybook, isSrCrVoucher, isReceiptVoucher } from "./daybook-parser";
-import { aggregateDaybookByDealer, type ClassifiedDaybookRow } from "@/lib/daybook-aggregate";
+import { aggregateDaybookByDealer, srCrDaysByDealer, type ClassifiedDaybookRow } from "@/lib/daybook-aggregate";
 import { recoveryPaymentDetailsByDealer } from "@/lib/last-payment.server";
 import { recoveryReceiptsByWeek } from "@/lib/weekly-receipts.server";
+import { srCrByBusinessWeek } from "@/lib/weekly-receipts";
 import { lastPaymentMonthEnd } from "@/lib/last-payment";
 import { preserveBeforeDaybookCommit, processLastPaymentJob, processPendingLastPaymentJobs, type LastPaymentJobPayload, type PaymentReceiptInput, type RegularReceipt } from "@/features/historical-daybook/service.server";
 import { reconcileBillingExceptionsSafely } from "@/features/reports/billing-exception.server";
@@ -124,17 +125,27 @@ export function businessWeekDayRange(weekNo: number, year: number, month0: numbe
   return { startDay: WEEK_START_DAY[weekNo] ?? 1, endDay: weekEndDay(weekNo, year, month0) };
 }
 
-/** A week is AUTO-locked once it has COMPLETELY ended (today is past its last day). Current + future weeks stay editable. */
-function weekAutoLocked(weekNo: number, year: number, month0: number, now: Date): boolean {
+/** A week that has not started yet (today is before its first day). */
+function weekNotStarted(weekNo: number, year: number, month0: number, now: Date): boolean {
+  return now.getTime() < new Date(year, month0, WEEK_START_DAY[weekNo] ?? 1).getTime();
+}
+
+/**
+ * A week is AUTO-locked unless it is the CURRENT week: an ended week is locked, and a future week stays locked
+ * until it starts. Only the current week is editable by date; an admin override can unlock any week.
+ */
+export function weekAutoLocked(weekNo: number, year: number, month0: number, now: Date): boolean {
   const end = new Date(year, month0, weekEndDay(weekNo, year, month0), 23, 59, 59, 999);
-  return now.getTime() > end.getTime();
+  return now.getTime() > end.getTime() || weekNotStarted(weekNo, year, month0, now);
 }
 
 export interface WeekLockInfo {
   weekNo: number;
   startDay: number;
   endDay: number;
-  auto: boolean; // date-based lock (week ended)
+  auto: boolean; // date-based lock (week ended, or not started yet)
+  /** The week has not started yet (a future week); false for ended and current weeks. */
+  notStarted: boolean;
   overridden: boolean; // admin has set a manual override
   locked: boolean; // EFFECTIVE state: override wins over auto
 }
@@ -143,7 +154,7 @@ export interface WeekLockInfo {
  * Effective lock state for all four business weeks. Priority: an admin manual override (if present) wins
  * over the automatic date-based lock; otherwise the date-based rule applies.
  */
-function computeWeekLocks(
+export function computeWeekLocks(
   cal: { year: number; month0: number },
   overrides: Map<number, boolean>,
   now: Date,
@@ -157,6 +168,7 @@ function computeWeekLocks(
       startDay: WEEK_START_DAY[w],
       endDay: weekEndDay(w, cal.year, cal.month0),
       auto,
+      notStarted: weekNotStarted(w, cal.year, cal.month0, now),
       overridden,
       locked: overridden ? (overrides.get(w) as boolean) : auto,
     });
@@ -668,6 +680,7 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
       officer: { select: { name: true } },
       seasonPlan: { select: { lifecycleState: true } },
       weekLocks: { select: { weekNo: true, locked: true } },
+      weekSubmissions: { select: { weekNo: true, submittedAt: true, submittedById: true } },
       dealers: {
         // Retain inactive plan rows for the read-only Dealer Tag filter.
         where: { dealer: { deletedAt: null } },
@@ -776,8 +789,15 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
   const weekLocks = computeWeekLocks(cal, overrides, new Date());
   // Week View "This Week's Recovery": receipts actually collected in each business week of this month.
   const receiptsByWeek = await recoveryReceiptsByWeek(recoveryDealerIds, cal.year, cal.month0);
-  // First EDITABLE week (for the default selected week + guidance); if all locked, the last week.
-  const currentWeek = (weekLocks.find((w) => !w.locked)?.weekNo ?? BUSINESS_WEEK_COUNT);
+  // Week Submit ticks (no approval) with who submitted, for the week buttons.
+  const submissions = (plan as { weekSubmissions?: { weekNo: number; submittedAt: Date; submittedById: string }[] }).weekSubmissions ?? [];
+  const submitterNames = submissions.length
+    ? new Map(((await prisma.user.findMany({ where: { id: { in: [...new Set(submissions.map((w) => w.submittedById))] } }, select: { id: true, name: true } })) as { id: string; name: string }[]).map((u) => [u.id, u.name]))
+    : new Map<string, string>();
+  const weekSubmissions = submissions.map((w) => ({ weekNo: w.weekNo, submittedAt: w.submittedAt, submittedBy: submitterNames.get(w.submittedById) ?? null }));
+  // First EDITABLE week (for the default selected week + guidance); if all are locked, the first week that has not
+  // started (a future month opens on Week 1), else the last week.
+  const currentWeek = weekLocks.find((w) => !w.locked)?.weekNo ?? weekLocks.find((w) => w.notStarted)?.weekNo ?? BUSINESS_WEEK_COUNT;
   // Global "Enable Due Recovery Validation" setting → drives the Due↔Running row lock in the UI.
   const { dueValidation } = await getRecoveryConfig();
   const lastRefresh =
@@ -804,6 +824,7 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
     weekCount,
     currentWeek,
     weekLocks,
+    weekSubmissions,
     agingAsOf: latestSnapshot?.source === "TALLY" ? latestSnapshot.cutoffDate : plan.cutoffDate,
     tallyObservedAt: latestSnapshot?.source === "TALLY" ? latestSnapshot.sourceObservedAt : null,
     tallySyncAvailable: process.env.TALLY_SYNC_ENABLED === "true" && isLive && plan.seasonMonth.calendarMonth === Number(indiaDay().slice(5, 7)) && plan.seasonMonth.calendarYear === Number(indiaDay().slice(0, 4)),
@@ -844,6 +865,8 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
         recentPayments: lastPaymentByDealer.get(d.dealerId)?.payments ?? [],
         // Receipts collected per business week of this month (Week View "This Week's Recovery"; excludes SR/CR).
         receiptsByWeek: receiptsByWeek.get(d.dealerId) ?? {},
+        // Day Book SR/CR credit notes per business week of this month (Week View "SR/CN").
+        srCrByWeek: srCrByBusinessWeek((d as { srCrDays?: unknown }).srCrDays, cal.year, cal.month0),
         paymentHistoryThroughDate: lastPaymentEnd?.toISOString().slice(0, 10) ?? null,
         lastPaymentUnavailableReason,
         // DERIVED (Part 5): Actual Running Recovery = Live Recovery + SR/CR − (Due + Overdue). Computed
@@ -995,6 +1018,40 @@ export async function toggleRecoveryWeekLock(ctx: AuthContext, id: string, raw: 
     });
     await writeAudit({ userId: ctx.userId, actorDesignation: ctx.designation, action: "UPDATE", entity: "recoveryPlan", entityId: id, summary: `Week ${weekNo} manually ${next ? "locked" : "unlocked"} (admin override)` }, tx);
     return { weekNo, locked: next };
+  }, RECOVERY_WRITE_TRANSACTION);
+}
+
+/**
+ * Week View Submit: the Sales Officer marks one business week's plan as filled. No approval: it only ticks the week,
+ * which stays editable while unlocked. Allowed on the current (unlocked) week once every active dealer has a plan or
+ * No Plan (the progress bar's "0 Remaining"). The first submit is kept; submitting again changes nothing.
+ */
+export async function submitRecoveryWeek(ctx: AuthContext, id: string, raw: unknown): Promise<{ weekNo: number; submittedAt: Date }> {
+  const { weekNo } = z.object({ weekNo: z.coerce.number().int().min(1).max(BUSINESS_WEEK_COUNT) }).parse(raw);
+  return prisma.$transaction(async (tx: Tx) => {
+    const plan = await lockEditablePlan(tx, ctx, id);
+    if (!isAdministrativeRole(ctx.role) && !isPlanOwner(ctx, plan.officerId)) throw new ApiError(403, "Only the Sales Officer can submit this week's plan");
+    const pending = plan.status === PlanStatus.PENDING_RM || plan.status === PlanStatus.PENDING_ADMIN;
+    if (pending || !plan.weeklyEditEnabled) throw new ApiError(409, "Week View is locked");
+    assertRecoveryLive(plan);
+    if (await effectiveWeekLocked(id, weekNo, tx)) throw new ApiError(409, "This week is locked — ask an admin to unlock it before submitting.");
+    const dealers = (await tx.recoveryPlanDealer.findMany({
+      where: { recoveryPlanId: id, dealer: { isActive: true, deletedAt: null } },
+      select: { noPlan: true, monthRecoveryPlan: true, monthRunningRecovery: true, dealer: { select: { name: true } }, weekPlans: { select: { weekNo: true, weekRecoveryPlan: true, weekRunningRecovery: true } } },
+    })) as { noPlan: boolean; monthRecoveryPlan: unknown; monthRunningRecovery: unknown; dealer: { name: string }; weekPlans: { weekNo: number; weekRecoveryPlan: unknown; weekRunningRecovery: unknown }[] }[];
+    const remaining = dealers.filter((d) => {
+      const weeks = Object.fromEntries(d.weekPlans.map((w) => [w.weekNo, { weekRecoveryPlan: num(w.weekRecoveryPlan ?? 0), weekRunningRecovery: num(w.weekRunningRecovery ?? 0) }]));
+      return !d.noPlan && !recoveryDealerCompleted(num(d.monthRecoveryPlan ?? 0), num(d.monthRunningRecovery ?? 0), weeks);
+    });
+    if (remaining.length) {
+      const names = remaining.slice(0, 3).map((d) => d.dealer.name).join(", ");
+      throw new ApiError(422, `Enter a plan or mark No Plan for every dealer before submitting Week ${weekNo} — ${remaining.length} remaining (${names}${remaining.length > 3 ? ", …" : ""}).`);
+    }
+    const existing = await tx.recoveryWeekSubmission.findUnique({ where: { recoveryPlanId_weekNo: { recoveryPlanId: id, weekNo } }, select: { submittedAt: true } });
+    if (existing) return { weekNo, submittedAt: existing.submittedAt };
+    const row = await tx.recoveryWeekSubmission.create({ data: { recoveryPlanId: id, weekNo, submittedById: ctx.userId }, select: { submittedAt: true } });
+    await writeAudit({ userId: ctx.userId, actorDesignation: ctx.designation, action: "UPDATE", entity: "recoveryPlan", entityId: id, summary: `Week ${weekNo} plan submitted` }, tx);
+    return { weekNo, submittedAt: row.submittedAt };
   }, RECOVERY_WRITE_TRANSACTION);
 }
 
@@ -1966,7 +2023,7 @@ interface DaybookResolution {
   totalRows: number;
   // dealerId → aggregated Day Book totals + the plan it belongs to. rpdId is null when the dealer is a
   // valid (assigned) recovery dealer that does not yet have a RecoveryPlanDealer row — commit creates it.
-  matched: Map<string, { planId: string; rpdId: string | null; dealerName: string; officerName: string; receipt: number; srCr: number; lastReceiptDate: Date | null; lastReceiptAmount: number | null }>;
+  matched: Map<string, { planId: string; rpdId: string | null; dealerName: string; officerName: string; receipt: number; srCr: number; srCrDays: Record<string, number>; lastReceiptDate: Date | null; lastReceiptAmount: number | null }>;
   skippedUnknown: string[]; // raw names with no Dealer Alias / master match
   skippedNoPlan: { dealerName: string }[]; // resolved, but not assigned to any officer planned this month
   monthRpdIds: string[]; // EXISTING RecoveryPlanDealer ids in the month (for the reupload reset)
@@ -2051,8 +2108,9 @@ async function resolveDaybook(parsed: ReturnType<typeof parseDaybook>, seasonMon
     if (isRcpt && row.date && rpdByDealer.has(match.dealer.id)) receipts.push({ dealerId: match.dealer.id, date: row.date, amount: row.creditAmount, sourceOrder });
   }
   const byDealer = aggregateDaybookByDealer(classified);
+  const srCrDays = srCrDaysByDealer(classified);
 
-  const matched = new Map<string, { planId: string; rpdId: string | null; dealerName: string; officerName: string; receipt: number; srCr: number; lastReceiptDate: Date | null; lastReceiptAmount: number | null }>();
+  const matched = new Map<string, { planId: string; rpdId: string | null; dealerName: string; officerName: string; receipt: number; srCr: number; srCrDays: Record<string, number>; lastReceiptDate: Date | null; lastReceiptAmount: number | null }>();
   const skippedNoPlan: { dealerName: string }[] = [];
   for (const [dealerId, totals] of byDealer) {
     const rpd = rpdByDealer.get(dealerId);
@@ -2062,7 +2120,7 @@ async function resolveDaybook(parsed: ReturnType<typeof parseDaybook>, seasonMon
       skippedNoPlan.push({ dealerName: name });
       continue;
     }
-    matched.set(dealerId, { planId: rpd.planId, rpdId: rpd.rpdId, dealerName: rpd.dealerName, officerName: rpd.officerName, ...totals });
+    matched.set(dealerId, { planId: rpd.planId, rpdId: rpd.rpdId, dealerName: rpd.dealerName, officerName: rpd.officerName, ...totals, srCrDays: srCrDays.get(dealerId) ?? {} });
   }
 
   return {
@@ -2146,7 +2204,7 @@ export async function commitDaybook(ctx: AuthContext, buffer: Buffer, filename: 
       if (!monthGuard.length) throw new ApiError(409, "This month is closed, removed or transferred. Select an open month and analyze the upload again.");
       // Reset the two Daybook-owned columns for the WHOLE month first (clears any prior upload).
       if (res.monthRpdIds.length > 0) {
-        await tx.recoveryPlanDealer.updateMany({ where: { id: { in: res.monthRpdIds } }, data: { srCr: 0, liveRecovery: 0 } });
+        await tx.recoveryPlanDealer.updateMany({ where: { id: { in: res.monthRpdIds } }, data: { srCr: 0, liveRecovery: 0, srCrDays: {} } });
         // Also reset the informational "Last Payment" columns (new, accessed via raw SQL) for the whole month.
         await tx.$executeRaw`UPDATE "RecoveryPlanDealer" SET "lastReceiptDate" = NULL, "lastReceiptAmount" = NULL WHERE "id" = ANY(${res.monthRpdIds})`;
       }
@@ -2156,8 +2214,8 @@ export async function commitDaybook(ctx: AuthContext, buffer: Buffer, filename: 
       for (const m of matched) {
         await tx.recoveryPlanDealer.upsert({
           where: { recoveryPlanId_dealerId: { recoveryPlanId: m.planId, dealerId: m.dealerId } },
-          update: { srCr: m.srCr, liveRecovery: m.receipt },
-          create: { recoveryPlanId: m.planId, dealerId: m.dealerId, srCr: m.srCr, liveRecovery: m.receipt, outstanding: 0, overdue: 0, due: 0, running: 0, runningTillDate: 0 },
+          update: { srCr: m.srCr, srCrDays: m.srCrDays, liveRecovery: m.receipt },
+          create: { recoveryPlanId: m.planId, dealerId: m.dealerId, srCr: m.srCr, srCrDays: m.srCrDays, liveRecovery: m.receipt, outstanding: 0, overdue: 0, due: 0, running: 0, runningTillDate: 0 },
         });
         // "Last Payment" = latest Receipt (date + that row's credit). Only set when a dated Receipt exists;
         // dealers with no Receipt keep the reset NULL. Written via raw SQL (new columns). Never a calculation.

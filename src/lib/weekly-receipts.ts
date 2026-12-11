@@ -28,3 +28,10 @@ export function receiptsByBusinessWeek(points: ReceiptPoint[], year: number, mon
   }
   return out;
 }
+
+/** Day Book SR/CR credit notes ({ "YYYY-MM-DD": amount }) summed per business week of one month; null/invalid → {}. */
+export function srCrByBusinessWeek(days: unknown, year: number, month0: number): Record<number, number> {
+  if (days == null || typeof days !== "object" || Array.isArray(days)) return {};
+  const points = Object.entries(days as Record<string, unknown>).map(([date, amount]) => ({ date, amount: Number(amount) }));
+  return receiptsByBusinessWeek(points, year, month0);
+}

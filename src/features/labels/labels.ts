@@ -71,7 +71,9 @@ export const DEFAULT_LABELS = {
   // ---- Recovery: sections ----
   "recovery.section.dealerClosing": "Dealer & Closing Balance",
   "recovery.section.recoveryPlanning": "Recovery Planning",
-  "recovery.section.weeklyPlanning": "Weekly Planning",
+  "recovery.section.dealerData": "Dealer Data",
+  "recovery.section.monthRecoveryStatus": "Month Recovery Status",
+  "recovery.section.weekRecoveryPerformance": "Week Recovery Performance",
   "recovery.section.recoveryProgress": "Recovery Progress",
   "recovery.section.daybook": "Daybook (SR/CR · Live · Actual Running)",
   "recovery.section.results": "Results",
@@ -138,13 +140,13 @@ export const DEFAULT_LABELS = {
 
   // ---- Recovery: Week View columns ----
   "recovery.thisWeeksDue": "This Week's Due",
-  "recovery.weekRecovery": "Week Recovery",
-  "recovery.runningMonthPlan": "Running Month Plan",
-  "recovery.weeklyPlanTillDate": "Weekly Plan Till Date",
-  "recovery.runningPlanThisWeek": "Running Plan This Week",
-  "recovery.thisWeekTotal": "This Week Total",
-  "recovery.thisWeekRecovery": "This Week's Recovery",
-  "recovery.weekPending": "Pending Recovery",
+  "recovery.monthRecPlan": "Month Rec. Plan",
+  "recovery.monthActualRec": "This Month Actual Rec.",
+  "recovery.monthPendency": "Month Pendency",
+  "recovery.thisWeekRecPlan": "This Week Rec. Plan",
+  "recovery.weekActualRec": "Week's Actual Rec.",
+  "recovery.weekSrCn": "SR/CN",
+  "recovery.weekRecPercent": "Week Rec. %",
   "recovery.runningRecoveryMonth": "Running Recovery (Month)",
 
   // ---- Dealer Summary / Product Plan (month-filter view) ----

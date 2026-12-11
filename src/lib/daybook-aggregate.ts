@@ -62,3 +62,19 @@ export function aggregateDaybookByDealer(rows: Iterable<ClassifiedDaybookRow>): 
   }
   return out;
 }
+
+/**
+ * SR/CR credit notes per dealer per calendar day ({ "YYYY-MM-DD": amount }), for the Recovery Week View's
+ * weekly SR/CN. Undated SR/CR rows still count in the monthly `srCr` total but cannot be placed in a week.
+ */
+export function srCrDaysByDealer(rows: Iterable<ClassifiedDaybookRow>): Map<string, Record<string, number>> {
+  const out = new Map<string, Record<string, number>>();
+  for (const row of rows) {
+    if (!row.isSrCr || row.date == null) continue;
+    const day = row.date.toISOString().slice(0, 10);
+    const days = out.get(row.dealerId) ?? {};
+    days[day] = Math.round(((days[day] ?? 0) + row.creditAmount + Number.EPSILON) * 100) / 100;
+    out.set(row.dealerId, days);
+  }
+  return out;
+}

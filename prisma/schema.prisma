@@ -1664,6 +1664,7 @@ model RecoveryPlan {
   seasonPlan          SeasonPlan?          @relation(fields: [seasonPlanId], references: [id], onDelete: Restrict)
   dealers             RecoveryPlanDealer[]
   weekLocks           RecoveryWeekLock[]
+  weekSubmissions     RecoveryWeekSubmission[]
 
   @@unique([seasonMonthId, officerId])
   @@index([seasonId])
@@ -1712,6 +1713,9 @@ model RecoveryPlanDealer {
   noPlanReasonDetail   String?
   lastReceiptDate      DateTime?          @db.Date
   lastReceiptAmount    Decimal?           @db.Decimal(14, 2)
+  /// Day Book SR/CR credit notes per calendar day ({"YYYY-MM-DD": "amount"}), written with `srCr` by the Day Book
+  /// upload and the Tally Daybook sync. Week View sums it per business week. Null = written before dates were kept.
+  srCrDays             Json?
   dealer               Dealer             @relation(fields: [dealerId], references: [id])
   recoveryPlan         RecoveryPlan       @relation(fields: [recoveryPlanId], references: [id], onDelete: Cascade)
   weekPlans            RecoveryWeekPlan[]
@@ -1719,6 +1723,20 @@ model RecoveryPlanDealer {
   @@unique([recoveryPlanId, dealerId])
   @@index([recoveryPlanId])
   @@index([dealerId])
+}
+
+/// Week View: the Sales Officer marked this business week's plan as filled (Submit). No approval; the week stays
+/// editable while unlocked. One row per (plan, week); the first submit is kept.
+model RecoveryWeekSubmission {
+  id             String       @id @default(cuid())
+  recoveryPlanId String
+  weekNo         Int
+  submittedAt    DateTime     @default(now())
+  submittedById  String
+  recoveryPlan   RecoveryPlan @relation(fields: [recoveryPlanId], references: [id], onDelete: Cascade)
+
+  @@unique([recoveryPlanId, weekNo])
+  @@index([recoveryPlanId])
 }
 
 /// Week View — one editable row per (recovery dealer, week number 1..5).

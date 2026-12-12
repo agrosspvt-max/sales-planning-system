@@ -9,8 +9,8 @@ import { DEFAULT_LABELS, type LabelKey } from "@/features/labels/labels";
 import { getResolvedLabels } from "@/features/labels/service.server";
 import { taskSubtype, type TaskSubtype } from "@/lib/calendar";
 import {
-  compareListRows, dateTrail, daysMoved, deriveHistoryState, deriveTaskStatus, distinctTrailDates, isDateKey, rescheduleCalendarCounts, summarizeTasks,
-  TASK_STATUSES, type DateBasis, type HistoryState, type TaskStatus, type TaskSummary, type TaskTypeKind,
+  compareListRows, compareTaskSort, parseTaskSort, dateTrail, daysMoved, deriveHistoryState, deriveTaskStatus, distinctTrailDates, isDateKey, rescheduleCalendarCounts, summarizeTasks,
+  TASK_STATUSES, type DateBasis, type HistoryState, type TaskStatus, type TaskSummary, type TaskTypeKind, type TaskSort,
 } from "@/lib/task-analysis";
 
 /**
@@ -263,6 +263,8 @@ async function hydrate(raw: RawTask[], scope: TaskScope, today: string, periodMo
 
 export interface TaskFilters {
   from: string; to: string; basis: DateBasis; type: "ALL" | TaskTypeKind; section: string; source: string; status: string; focusDate: string | null; page: number; pageSize: number;
+  /** Table order by Reschedules / Days Moved ("" = normal order); ties keep the normal order. */
+  sort?: TaskSort;
 }
 /** Server messages come from the same Edit Labels store as the screen text; a lookup problem falls back to the defaults. */
 export async function taskLabels(): Promise<Record<LabelKey, string>> {
@@ -277,7 +279,7 @@ export function parseTaskFilters(raw: Record<string, unknown>, today: string, L:
   const type = raw.type === "AUTO" || raw.type === "MANUAL" ? raw.type : "ALL";
   const page = Math.max(1, Math.floor(Number(raw.page)) || 1);
   const pageSize = Math.min(100, Math.max(1, Math.floor(Number(raw.pageSize)) || 25));
-  return { from, to, basis, type, section: str(raw.section), source: str(raw.source), status: TASK_STATUSES.includes(str(raw.status) as TaskStatus) ? str(raw.status) : "", focusDate: isDateKey(raw.focusDate) ? raw.focusDate : null, page, pageSize };
+  return { from, to, basis, type, section: str(raw.section), source: str(raw.source), status: TASK_STATUSES.includes(str(raw.status) as TaskStatus) ? str(raw.status) : "", focusDate: isDateKey(raw.focusDate) ? raw.focusDate : null, page, pageSize, sort: parseTaskSort(raw.sort) };
 }
 
 const keyPairs = (rows: readonly { sourceType: string; taskId: string }[]) => {
@@ -350,7 +352,7 @@ export async function getTaskAnalysis(scope: TaskScope, f: TaskFilters): Promise
     listed = moved.filter((r) => keys.has(r.key));
     focusCount = listed.length;
   }
-  listed = [...listed].sort(order);
+  listed = [...listed].sort((a, b) => compareTaskSort(a, b, f.sort) || order(a, b));
   const totalPages = Math.max(1, Math.ceil(listed.length / f.pageSize));
   const page = Math.min(f.page, totalPages);
   const { page: _p, pageSize: _s, ...filters } = f; // eslint-disable-line @typescript-eslint/no-unused-vars

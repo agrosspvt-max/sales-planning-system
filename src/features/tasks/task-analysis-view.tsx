@@ -3,20 +3,20 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Role } from "@prisma/client";
-import { CalendarDays } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { formatDMY } from "@/lib/date-format";
 import { cn, formatCurrency } from "@/lib/utils";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
 import { employeeHeaderText } from "@/lib/calendar";
-import { taskQueryString, type TaskFilterState } from "@/lib/task-analysis";
+import { nextTaskSort, taskQueryString, taskSortDirection, type TaskFilterState, type TaskSortColumn } from "@/lib/task-analysis";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DateInputDMY } from "@/components/ui/date-input-dmy";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ColumnFilterHeader } from "@/components/ui/column-filter-header";
 import { Th, useLabel } from "@/features/labels/label-ui";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
@@ -145,7 +145,7 @@ export function TaskAnalysisView({ role, filters, onFilters }: { role: Role; fil
                   onChange={(next) => set({ officerId: chosen(filters.officerId, next), focusDate: null })} allLabel={L.allEmployees} searchable searchPlaceholder={L.search} noMatchText={L.noMatch} emptyText={L.noOptions}
                   activeText={(data?.officers ?? []).find((o) => o.id === filters.officerId)?.name ?? filters.officerId} />
               )}<Th labelKey="tasks.col.task" /><Th labelKey="tasks.col.detail" /><Th labelKey="tasks.col.planned" /><Th labelKey="tasks.col.original" /><Th labelKey="tasks.col.current" />
-              <Th labelKey="tasks.col.reschedules" /><Th labelKey="tasks.col.days_moved" /><ColumnFilterHeader label={L.colStatus} ariaLabel={L.status} options={statusOptions.map(([value, label]) => ({ value, label }))} selected={filters.status ? [filters.status] : []}
+              <SortTh labelKey="tasks.col.reschedules" column="moves" filters={filters} onFilters={onFilters} /><SortTh labelKey="tasks.col.days_moved" column="days" filters={filters} onFilters={onFilters} /><ColumnFilterHeader label={L.colStatus} ariaLabel={L.status} options={statusOptions.map(([value, label]) => ({ value, label }))} selected={filters.status ? [filters.status] : []}
                 onChange={(next) => set({ status: chosen(filters.status, next), focusDate: null })} allLabel={L.allStatuses} activeText={statusOptions.find(([v]) => v === filters.status)?.[1] ?? filters.status} /><Th labelKey="tasks.col.action" />
             </TableRow>
           </TableHeader>
@@ -189,5 +189,22 @@ export function TaskAnalysisView({ role, filters, onFilters }: { role: Role; fil
       )}
       {panel && <TaskHistoryPanel row={panel} trigger={historyTrigger.current} onClose={() => setPanel(null)} onShowOnCalendar={(h) => showOn(panel, h)} />}
     </div>
+  );
+}
+
+/** A sortable column header (Reschedules / Days Moved): click cycles normal → highest first → lowest first → normal, across all pages (the server sorts). */
+function SortTh({ labelKey, column, filters, onFilters }: { labelKey: "tasks.col.reschedules" | "tasks.col.days_moved"; column: TaskSortColumn; filters: TaskFilterState; onFilters: (next: TaskFilterState) => void }) {
+  const label = useLabel(labelKey);
+  const dir = taskSortDirection(filters.sort, column);
+  const next = nextTaskSort(filters.sort, column);
+  const nextText = next === "" ? "normal order" : next.endsWith("_desc") ? "highest first" : "lowest first";
+  const Icon = dir === "desc" ? ArrowDown : dir === "asc" ? ArrowUp : ArrowUpDown;
+  return (
+    <TableHead aria-sort={dir === "desc" ? "descending" : dir === "asc" ? "ascending" : "none"} data-sort-column={column}>
+      <button type="button" onClick={() => onFilters({ ...filters, sort: next, page: 1 })} aria-label={`${label}: sort ${nextText}`}
+        className={cn("inline-flex items-center gap-1 text-left uppercase hover:text-foreground", dir && "text-primary")}>
+        {label}<Icon aria-hidden="true" className={cn("h-3.5 w-3.5 shrink-0", !dir && "opacity-50")} />
+      </button>
+    </TableHead>
   );
 }

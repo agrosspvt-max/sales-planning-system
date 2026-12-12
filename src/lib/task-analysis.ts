@@ -106,6 +106,37 @@ export interface TaskFilterState {
   type: "ALL" | TaskTypeKind; section: string; source: string; status: string;
   /** A scheduled date picked on the reschedule calendar: narrows ONLY the table (never the summary or the calendar's own population). */
   focusDate: string | null; page: number;
+  /** Table order by the Reschedules or Days Moved column ("" = the normal order). Table only. */
+  sort?: TaskSort;
+}
+
+/* ------------------------------------------------ table sort (Reschedules / Days Moved headers) ------------------------------------------------ */
+
+export type TaskSortColumn = "moves" | "days";
+export type TaskSort = "" | `${TaskSortColumn}_${"desc" | "asc"}`;
+export const TASK_SORTS: readonly TaskSort[] = ["", "moves_desc", "moves_asc", "days_desc", "days_asc"];
+export const parseTaskSort = (v: unknown): TaskSort => (typeof v === "string" && (TASK_SORTS as readonly string[]).includes(v) ? (v as TaskSort) : "");
+/** Clicking a header cycles: normal → highest first → lowest first → normal. Clicking the other column starts it at highest first. */
+export function nextTaskSort(current: TaskSort | undefined, column: TaskSortColumn): TaskSort {
+  if (current === `${column}_desc`) return `${column}_asc`;
+  if (current === `${column}_asc`) return "";
+  return `${column}_desc`;
+}
+export const taskSortDirection = (current: TaskSort | undefined, column: TaskSortColumn): "desc" | "asc" | null =>
+  current === `${column}_desc` ? "desc" : current === `${column}_asc` ? "asc" : null;
+/**
+ * Compare two rows by the chosen column; 0 = tie (the caller then applies the normal order). An unknown value (reschedule count with unavailable history, or days moved
+ * without a verified original date) always sorts after the known ones, in either direction.
+ */
+export function compareTaskSort(a: { moves: number; historyState: HistoryState; daysMoved: number | null }, b: { moves: number; historyState: HistoryState; daysMoved: number | null }, sort: TaskSort | undefined): number {
+  if (!sort) return 0;
+  const [column, dir] = sort.split("_") as [TaskSortColumn, "desc" | "asc"];
+  const value = (r: typeof a) => (column === "moves" ? (r.historyState === "UNAVAILABLE" ? null : r.moves) : r.daysMoved);
+  const x = value(a), y = value(b);
+  if (x === y) return 0;
+  if (x === null) return 1;
+  if (y === null) return -1;
+  return dir === "desc" ? y - x : x - y;
 }
 /** First and last day of the month containing `today`. */
 export function monthBounds(today: string): { from: string; to: string } {
@@ -113,12 +144,12 @@ export function monthBounds(today: string): { from: string; to: string } {
   return { from: `${y}-${String(m).padStart(2, "0")}-01`, to: new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10) };
 }
 /** Tasks opens on Auto, for the current month by Original Due Date. */
-export const defaultTaskFilters = (today: string, type: TaskFilterState["type"] = "AUTO"): TaskFilterState => ({ ...monthBounds(today), basis: "ORIGINAL", officerId: "", groupId: "", type, section: "", source: "", status: "", focusDate: null, page: 1 });
+export const defaultTaskFilters = (today: string, type: TaskFilterState["type"] = "AUTO"): TaskFilterState => ({ ...monthBounds(today), basis: "ORIGINAL", officerId: "", groupId: "", type, section: "", source: "", status: "", focusDate: null, page: 1, sort: "" });
 /** The query for the table (`table`) or for the population-only endpoints (summary / calendar: no date focus, no page). */
 export function taskQueryString(f: TaskFilterState, scope: "table" | "population", extra: Record<string, string> = {}): string {
   const q = new URLSearchParams({ from: f.from, to: f.to, basis: f.basis, type: f.type });
   for (const [k, v] of [["officerId", f.officerId], ["groupId", f.groupId], ["section", f.section], ["source", f.source], ["status", f.status]] as const) if (v) q.set(k, v);
-  if (scope === "table") { if (f.focusDate) q.set("focusDate", f.focusDate); q.set("page", String(f.page)); }
+  if (scope === "table") { if (f.focusDate) q.set("focusDate", f.focusDate); if (f.sort) q.set("sort", f.sort); q.set("page", String(f.page)); }
   for (const [k, v] of Object.entries(extra)) q.set(k, v);
   return q.toString();
 }

@@ -17,6 +17,16 @@ const field = "h-9 rounded-md border border-input bg-background px-2 text-sm";
 const explanationButton = "rounded-sm hover:text-primary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring";
 
 export function RecoveryQualityPage({ navigation }: { navigation: ReactNode }) {
+  return <div className="space-y-4">
+    <PageHeader title="Reports" crumbs={[{ label: "Reports" }, { label: "Recovery Quality Report" }]} />
+    {navigation}
+    <RecoveryQualityView />
+  </div>;
+}
+
+/** The Recovery Quality report body (filters + table), shared by Reports and Territory Plan → Territory Recovery.
+ * `initialState` preselects the State filter (Territory Plan opens on its own state). */
+export function RecoveryQualityView({ initialState = "" }: { initialState?: string }) {
   const today = currentBusinessDate();
   const fiscalYear = Number(today.slice(0, 4)) - (Number(today.slice(5, 7)) < 4 ? 1 : 0);
   const [mode, setMode] = useState("year");
@@ -25,7 +35,7 @@ export function RecoveryQualityPage({ navigation }: { navigation: ReactNode }) {
   const [from, setFrom] = useState(today.slice(0, 7));
   const [to, setTo] = useState(today.slice(0, 7));
   const [tags, setTags] = useState<RecoveryDealerFilter[]>([]);
-  const [state, setState] = useState("");
+  const [state, setState] = useState(initialState);
   const [officer, setOfficer] = useState("");
   const [page, setPage] = useState(1);
   const [explanation, setExplanation] = useState<QualityExplanation | null>(null);
@@ -75,9 +85,7 @@ export function RecoveryQualityPage({ navigation }: { navigation: ReactNode }) {
       }}>{shown}</button>
   );
 
-  return <div className="space-y-4">
-    <PageHeader title="Reports" crumbs={[{ label: "Reports" }, { label: "Recovery Quality Report" }]} />
-    {navigation}
+  return <div className="space-y-4" data-recovery-quality>
     <div className="flex flex-wrap items-end gap-3">
       <label className="flex flex-col gap-1 text-sm">Duration
         <select className={field} value={mode} onChange={(e) => update(setMode, e.target.value)}>

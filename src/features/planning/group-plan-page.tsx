@@ -14,6 +14,7 @@ import { api } from "@/lib/api-client";
 import { cn, formatCurrency } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/page-header";
+import { RecoveryQualityView } from "@/features/recovery/quality-page";
 import { ScrollSectionBar, useScrollUpReveal } from "@/components/layout/scroll-section-bar";
 import { NativeSelect } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -59,7 +60,14 @@ export interface GroupOfficerBreakdown {
   withUnplannedSales?: OfficerRef[];
   withUnplannedRecovery?: OfficerRef[];
 }
-type Tab = "territory" | "product" | "dealer-plan" | "recovery";
+type Tab = "territory" | "product" | "dealer-plan" | "recovery" | "quality";
+/** The header flip: Territory Sales (Dealer Summary, Product Plan, Dealer Plan) or Territory Recovery (Territory Recovery, Recovery Quality). */
+type Mode = "sales" | "recovery";
+const MODE_TABS: Record<Mode, { key: Tab; labelKey: LabelKey }[]> = {
+  sales: [{ key: "territory", labelKey: "territory.tab.dealerSummary" }, { key: "product", labelKey: "territory.tab.productPlan" }, { key: "dealer-plan", labelKey: "territory.tab.dealerPlan" }],
+  recovery: [{ key: "recovery", labelKey: "territory.tab.recovery" }, { key: "quality", labelKey: "territory.tab.recoveryQuality" }],
+};
+const MODES: { key: Mode; labelKey: LabelKey }[] = [{ key: "sales", labelKey: "territory.tab.modeSales" }, { key: "recovery", labelKey: "territory.tab.modeRecovery" }];
 const qtyFmt = (n: number) => new Intl.NumberFormat("en-IN", { maximumFractionDigits: 6 }).format(n);
 
 /**
@@ -75,7 +83,11 @@ export interface TerritoryAccess { isAdmin: boolean; officer?: OfficerOpt; tally
 
 export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recoveryUnplanned = false, access }: { groupId: string; groupName: string; showUnplanned?: boolean; recoveryUnplanned?: boolean; access: TerritoryAccess }) {
   const lockedOfficer = access.officer;
-  const [tab, setTab] = useState<Tab>("territory");
+  const [mode, setMode] = useState<Mode>("sales");
+  // Each side of the flip remembers its own tab.
+  const [modeTab, setModeTab] = useState<Record<Mode, Tab>>({ sales: "territory", recovery: "recovery" });
+  const tab = modeTab[mode];
+  const setTab = (next: Tab) => setModeTab(current => ({ ...current, [mode]: next }));
   const [period, setPeriod] = useState<ReportPeriod | null>(null);
   const [stateIds, setStateIds] = useState<string[]>([groupId]);
   const [officerState, setOfficerId] = useState("");
@@ -106,16 +118,22 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
   const selection = period ?? { kind: "season" as const, seasonId: seedSeason };
   const periodQuery = reportPeriodQuery(selection,seedSeason);
   const periodCaption = reportPeriodLabel(selection,seasons);
-  const tabs = [{ key: "territory", labelKey: "territory.tab.dealerSummary" }, { key: "product", labelKey: "territory.tab.productPlan" }, { key: "dealer-plan", labelKey: "territory.tab.dealerPlan" }, { key: "recovery", labelKey: "territory.tab.recovery" }] as { key: Tab; labelKey: LabelKey }[];
+  const tabs = MODE_TABS[mode];
   const activeTab = tabs.find(item => item.key === tab) ?? tabs[0];
+  const activeMode = MODES.find(item => item.key === mode) ?? MODES[0];
   return <div className="space-y-4">
     <div ref={headerRef}>
       <PageHeader pinned={false} crumbs={access.isAdmin ? [{ label: "Masters" }, { label: "Users", href: "/masters/users" }, { label: groupName }, { label: "Territory Plan" }]
         : [{ label: "Planning" }, { label: "Sales Planning", href: "/planning/sales" }, { label: groupName }, { label: "Territory Plan" }]}
-        title={`${selectedStateLabel} — Territory Plan`} subtitle="Read-only planning and sales across the selected team." />
+        title={<span className="sr-only">{`${selectedStateLabel} — Territory Plan`}</span>}>
+        <div role="group" aria-label="Territory view" data-territory-mode className="inline-flex flex-wrap gap-0.5 rounded-md border bg-background p-0.5 text-sm">
+          {MODES.map(item => <button key={item.key} id={`territory-mode-${item.key}`} type="button" aria-pressed={mode === item.key} onClick={() => setMode(item.key)}
+            className={cn("rounded px-3 py-1.5 font-medium transition-colors", mode === item.key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>{t(item.labelKey)}</button>)}
+        </div>
+      </PageHeader>
     </div>
     <ScrollSectionBar visible={showSectionBar}>
-      <span className="text-muted-foreground">{selectedStateLabel} · Territory Plan</span>
+      <span className="text-muted-foreground">{selectedStateLabel} · {t(activeMode.labelKey)}</span>
       <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground" />
       <span className="font-medium">{t(activeTab.labelKey)}</span>
     </ScrollSectionBar>
@@ -124,6 +142,7 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
       {tabs.map(item => <button key={item.key} id={`territory-tab-${item.key}`} type="button" aria-pressed={tab === item.key} onClick={() => setTab(item.key)} className={cn("border-b-2 px-3 py-2 text-sm font-medium transition-colors",tab === item.key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>{t(item.labelKey)}</button>)}
     </div>
     <section className="space-y-4" aria-labelledby={`territory-tab-${tab}`}>
+      {tab === "quality" ? <RecoveryQualityView key={groupId} initialState={groupId} /> : <>
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Report filters">
         <details className="relative">
           <summary className="max-w-52 cursor-pointer truncate rounded-md border bg-background px-3 py-2 text-sm">{t("territory.action.states")}: {selectedStateLabel}</summary>
@@ -145,6 +164,7 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
       </div>
       {tab === "recovery" ? <GroupRecovery stateIds={stateIds} periodQuery={periodQuery} toolbarTarget={toolbarTarget} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} showUnplanned={recoveryUnplanned}/>
         : <GroupSalesPlan stateIds={stateIds} periodQuery={periodQuery} periodCaption={periodCaption} toolbarTarget={toolbarTarget} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} officerLabel={lockedOfficer?.name ?? officers?.find(officer => officer.id === officerId)?.name ?? "All Team Members"} showUnplanned={showUnplanned} dealerView={tab === "territory"} canExport={access.isAdmin} canChooseSeasonMetrics={access.isAdmin} tallySales={!!access.tallySales}/>}
+      </>}
     </section>
   </div>;
 }

@@ -58,7 +58,7 @@ export function TaskOutcomeCell({ units, section, rowLabel, today, disabled, onC
     select: useLabel("daily_work.outcome.select"), completed: useLabel("daily_work.outcome.completed"), rescheduled: useLabel("daily_work.outcome.rescheduled"), abandon: useLabel("daily_work.outcome.abandon"),
     aria: useLabel("daily_work.outcome.aria"), amount: useLabel("daily_work.outcome.actual_amount"), amountPlaceholder: useLabel("daily_work.outcome.amount_placeholder"), nextDate: useLabel("daily_work.outcome.next_date"), reason: useLabel("daily_work.outcome.reason"),
     reasonSelect: useLabel("daily_work.outcome.reason_select"), reasonCategoryAria: useLabel("daily_work.outcome.reason_category_aria"), reasonOther: useLabel("daily_work.outcome.reason_other_label"), noDuesHelp: useLabel("daily_work.outcome.reason_no_dues_help"), errCode: useLabel("daily_work.outcome.error.reason_code_required"),
-    reasonPlaceholder: useLabel("daily_work.outcome.reason_placeholder"), reasonHelp: useLabel("daily_work.outcome.reason_help"), dateHelp: useLabel("daily_work.outcome.date_help"), dateCnHelp: useLabel("daily_work.outcome.date_cn_help"),
+    reasonPlaceholder: useLabel("daily_work.outcome.reason_placeholder"), reasonHelp: useLabel("daily_work.outcome.reason_help"), dateHelp: useLabel("daily_work.outcome.date_help"), dateCnHelp: useLabel("daily_work.outcome.date_cn_help"), dateLimitHelp: useLabel("daily_work.outcome.date_limit_help"),
     manual: useLabel("daily_work.outcome.type_manual"), auto: useLabel("daily_work.outcome.type_auto"), planned: useLabel("daily_work.outcome.task_planned"), tasksTitle: useLabel("daily_work.outcome.tasks_title"),
     badgeFrom: useLabel("daily_work.outcome.badge_rescheduled_from"), resRescheduled: useLabel("daily_work.outcome.result_rescheduled"), resAbandoned: useLabel("daily_work.outcome.result_abandoned"), resCompleted: useLabel("daily_work.outcome.result_completed"),
     badgeAbandoned: useLabel("daily_work.outcome.badge_abandoned"), badgeCompleted: useLabel("daily_work.outcome.badge_completed"),
@@ -119,7 +119,8 @@ export function TaskOutcomeCell({ units, section, rowLabel, today, disabled, onC
                 {u.outcome === "RESCHEDULED" && (
                   <div className="w-full sm:w-56" data-testid="outcome-date">
                     <DateInputDMY value={u.nextDate} min={minDate} max={u.dateRule?.maxDate ?? undefined} disabled={disabled} aria-label={`${L.nextDate} — ${taskName}`} onChange={(v) => onChange(u.unitId, { nextDate: v })} />
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">{u.dateRule?.maxDate ? L.dateCnHelp.replace("{date}", formatDMY(u.dateRule.maxDate)) : L.dateHelp}</p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">{u.dateRule?.limitDays && u.dateRule.limitMaxDate && !u.dateRule.noSunday ? L.dateLimitHelp.replace("{days}", String(u.dateRule.limitDays)).replace("{date}", formatDMY(u.dateRule.limitMaxDate))
+                      : u.dateRule?.maxDate ? L.dateCnHelp.replace("{date}", formatDMY(u.dateRule.maxDate)) : L.dateHelp}</p>
                   </div>
                 )}
                 {u.outcome === "ABANDONED" && (

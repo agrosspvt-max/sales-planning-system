@@ -16,6 +16,7 @@ import { SearchableMultiSelect } from "@/components/ui/searchable-multi-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DailyTaskLimits } from "./daily-task-limits";
 import type { AutoTaskBoard, AutoTaskBoardRow, SendResult } from "./service.server";
 import { LIMIT_BOUNDS, PENDING_STATUS_LABEL, PLAN_TYPE_LABEL, formatDmy, type PendingStatus, type PlanType } from "./planning-tasks";
 
@@ -24,7 +25,31 @@ const rowKey = (r: { officerId: string; planKey: string }) => `${r.officerId}|${
 const STATUS_TONE: Record<PendingStatus, "muted" | "warning" | "destructive"> = { NOT_CREATED: "muted", DRAFT: "warning", RETURNED: "destructive" };
 type TaskFilter = "ALL" | "NOT_SENT" | "SENT";
 
+type View = "plan" | "daily";
+const VIEW_LABEL: Record<View, string> = { plan: "Plan Auto Task", daily: "Daily Task" };
+const VIEW_SUBTITLE: Record<View, string> = {
+  plan: "Plans still not created, in Draft or Returned. Send their owners a Planning task in Daily Work.",
+  daily: "Limit how many days ahead Sales Officers can reschedule a Daily Work task — by section, state or Sales Officer.",
+};
+
 export function AutoTaskManagementPage() {
+  const [view, setView] = useState<View>("plan");
+  return (
+    <div className="space-y-5">
+      <PageHeader crumbs={[{ label: "Planning" }, { label: "Auto Task Management" }]} title="Auto Task Management" subtitle={VIEW_SUBTITLE[view]}>
+        <div role="group" aria-label="Auto Task Management view" data-auto-task-view className="inline-flex flex-wrap gap-0.5 rounded-md border bg-background p-0.5 text-sm">
+          {(Object.keys(VIEW_LABEL) as View[]).map((v) => (
+            <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}
+              className={cn("rounded px-3 py-1.5 font-medium transition-colors", view === v ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>{VIEW_LABEL[v]}</button>
+          ))}
+        </div>
+      </PageHeader>
+      {view === "plan" ? <PlanAutoTasks /> : <DailyTaskLimits />}
+    </div>
+  );
+}
+
+function PlanAutoTasks() {
   const qc = useQueryClient();
   const { data, isLoading, error } = useQuery<AutoTaskBoard>({ queryKey: BOARD_KEY, queryFn: () => api.get<AutoTaskBoard>("/api/auto-tasks/planning") });
   const [states, setStates] = useState<string[]>([]);
@@ -53,8 +78,6 @@ export function AutoTaskManagementPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader crumbs={[{ label: "Planning" }, { label: "Auto Task Management" }]} title="Auto Task Management"
-        subtitle="Plans still not created, in Draft or Returned. Send their owners a Planning task in Daily Work." />
       {isLoading || !data ? (error ? <p className="text-sm text-destructive">{(error as Error).message}</p> : <Skeleton className="h-64 w-full" />) : (
         <>
           <RescheduleSettings board={data} onSaved={() => qc.invalidateQueries({ queryKey: BOARD_KEY })} />

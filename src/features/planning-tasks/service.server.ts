@@ -104,7 +104,7 @@ const limitsSchema = z.object({
   maxReschedules: z.number().int().min(LIMIT_BOUNDS.maxReschedules.min).max(LIMIT_BOUNDS.maxReschedules.max),
 });
 
-function assertAutoTaskAdmin(ctx: AuthContext, action: "read" | "send" | "update"): void {
+export function assertAutoTaskAdmin(ctx: AuthContext, action: "read" | "send" | "update"): void {
   if (!isAdministrativeRole(ctx.role) || !hasAdminPermission(ctx, "autoTaskManagement", action)) throw new ApiError(403, "Only an Admin can manage Auto Tasks");
 }
 

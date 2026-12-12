@@ -11,6 +11,7 @@ import {
   type AbandonReasonCode, type OutcomeError, type OutcomeFields, type OutcomeUnitType, type TaskOutcome,
 } from "@/lib/task-outcome";
 import type { DailyWorkDb } from "./day-lock.server";
+import { RESCHEDULE_LIMIT_SECTIONS, RESCHEDULE_LIMIT_SETTING, hasAnyRescheduleLimit, limitAppliesTo, limitMaxDate, parseRescheduleLimits, resolveRescheduleLimit } from "./reschedule-limits";
 
 /**
  * Daily Report → Sales / Recovery TASK OUTCOMES (storage + effects). A dealer row can carry several source tasks (Billing Exception, CN, Calendar) plus a manual part; each is
@@ -25,7 +26,9 @@ const RANK: Record<OutcomeUnitType, number> = { BILLING_EXCEPTION: 0, CN_PAYMENT
 
 export interface EntryFacts { id: string; officerId: string; workDate: string; section: string; dealerId: string | null; todaysPlan: number; todaysActual: number | null; entryType: string; schemeId: string | null }
 /** `blocked`: the CN is Expired — its task can be neither rescheduled nor abandoned (that would bypass the expiry) until an Admin reopens the CN. */
-export interface DateRule { maxDate: string | null; noSunday: boolean; blocked?: boolean }
+/** `limitDays` / `limitMaxDate`: the Admin's Daily Task reschedule limit for this Sales / Recovery task (Auto Task Management → Daily Task); `maxDate` is the earliest of all caps. */
+export interface DateRule { maxDate: string | null; noSunday: boolean; blocked?: boolean; limitDays?: number; limitMaxDate?: string }
+export interface RuleUnit { unitType: OutcomeUnitType; unitId: string; section?: string; officerId?: string }
 export interface TaskUnitDto {
   unitType: OutcomeUnitType; unitId: string; type: "MANUAL" | "AUTO"; source: "BILLING_EXCEPTION" | "CN_REQUEST" | null; plannedAmount: number;
   outcome: TaskOutcome | null; actualAmount: number | null; nextDate: string | null; reason: string | null; reasonCode: AbandonReasonCode | null; state: "DRAFT" | "COMMITTED";
@@ -71,7 +74,7 @@ async function liveUnits(db: DailyWorkDb, entries: readonly EntryFacts[]): Promi
 }
 
 /** CN tasks follow the CN rules for their date: never a Sunday, never after the end of the CN's current permitted window (expiry, or grace once the expiry date has passed); Expired CNs are blocked. */
-export async function dateRules(db: DailyWorkDb, units: readonly { unitType: OutcomeUnitType; unitId: string }[]): Promise<Map<string, DateRule>> {
+export async function dateRules(db: DailyWorkDb, units: readonly RuleUnit[]): Promise<Map<string, DateRule>> {
   const rules = new Map<string, DateRule>();
   const cnEvents = units.filter((u) => u.unitType === "CN_PAYMENT").map((u) => u.unitId), cnLegacy = units.filter((u) => u.unitType === "CN_LEGACY").map((u) => u.unitId);
   const queries: Prisma.Sql[] = [];
@@ -89,14 +92,42 @@ export async function dateRules(db: DailyWorkDb, units: readonly { unitType: Out
       rules.set(`${r.unitType}:${r.id}`, { maxDate: blocked ? null : cnTaskWindowEnd({ ...state, cnPolicyStage: stage }, today), noSunday: true, blocked });
     }
   }
+  await applyRescheduleLimits(db, units, rules);
   return rules;
+}
+
+/**
+ * The Admin's Daily Task reschedule limit (Sales / Recovery, the officer's own tasks): at most N days after today per reschedule, N resolved officer → state → section.
+ * At most two statements for the whole request (the setting, then the officers' states only when a state-wise limit exists) — never one per task.
+ */
+async function applyRescheduleLimits(db: DailyWorkDb, units: readonly RuleUnit[], rules: Map<string, DateRule>): Promise<void> {
+  const limited = units.filter((u): u is RuleUnit & { section: string; officerId: string } => !!u.section && !!u.officerId && limitAppliesTo(u.section, u.unitType));
+  if (limited.length === 0) return;
+  const [setting] = await db.$queryRaw<{ value: string }[]>(Prisma.sql`SELECT "value" FROM "SystemSetting" WHERE "key" = ${RESCHEDULE_LIMIT_SETTING}`);
+  const limits = parseRescheduleLimits(setting?.value);
+  if (!hasAnyRescheduleLimit(limits)) return;
+  const officerIds = [...new Set(limited.map((u) => u.officerId))];
+  const needStates = RESCHEDULE_LIMIT_SECTIONS.some((s) => Object.keys(limits[s].states).length > 0);
+  const stateOf = new Map(needStates
+    ? (await db.$queryRaw<{ id: string; groupId: string | null }[]>(Prisma.sql`SELECT "id", "groupId" FROM "User" WHERE "id" IN (${ids(officerIds)})`)).map((u) => [u.id, u.groupId] as const)
+    : []);
+  const today = currentBusinessDate();
+  for (const u of limited) {
+    const limit = resolveRescheduleLimit(limits, u.section, u.officerId, stateOf.get(u.officerId));
+    if (!limit) continue;
+    const max = limitMaxDate(today, limit.days);
+    const key = `${u.unitType}:${u.unitId}`;
+    const prev = rules.get(key);
+    rules.set(key, { ...(prev ?? { noSunday: false }), maxDate: prev?.maxDate && prev.maxDate < max ? prev.maxDate : max, limitDays: limit.days, limitMaxDate: max });
+  }
 }
 /** An Expired CN's task can only be left as it is: reschedule and abandon are refused (reopen the CN first). */
 export function expiredRuleError(rule: DateRule | null | undefined, outcome: string | null | undefined): "cn_expired" | null {
   return rule?.blocked && (outcome === "RESCHEDULED" || outcome === "ABANDONED") ? "cn_expired" : null;
 }
-export function dateRuleError(rule: DateRule | null | undefined, date: string): OutcomeError | "date_cn_rule" | null {
+export function dateRuleError(rule: DateRule | null | undefined, date: string): OutcomeError | "date_cn_rule" | "date_limit" | null {
   if (!rule) return null;
+  if (rule.limitMaxDate && date > rule.limitMaxDate) return "date_limit";
   if (rule.noSunday && isCnSundayDateKey(date)) return "date_cn_rule";
   if (rule.maxDate && date > rule.maxDate) return "date_cn_rule";
   return null;
@@ -128,7 +159,7 @@ export async function readRowUnits(db: DailyWorkDb, entries: readonly EntryFacts
   const sourceIds = flat.filter((f) => f.unit.unitType !== "MANUAL_ROW").map((f) => f.unit.unitId);
   const [events, rules] = await Promise.all([
     sourceIds.length ? db.$queryRaw<{ sourceType: string; sourceId: string; previousDate: string; newDate: string }[]>(Prisma.sql`SELECT e."sourceType", e."sourceId", e."previousDate"::text AS "previousDate", e."newDate"::text AS "newDate" FROM "TaskRescheduleEvent" e WHERE e."sourceId" IN (${ids(sourceIds)}) ORDER BY e."createdAt", e."id"`) : [],
-    dateRules(db, flat.map((f) => f.unit)),
+    dateRules(db, flat.map((f) => ({ unitType: f.unit.unitType, unitId: f.unit.unitId, section: f.entry.section, officerId: f.entry.officerId }))),
   ]);
   for (const e of entries) result.set(e.id, { legacy: !byEntry.has(e.id) && e.todaysActual !== null, units: [] });
   for (const f of flat) {
@@ -166,8 +197,11 @@ export async function rescheduledEntryIds(db: DailyWorkDb, entries: readonly { i
 
 /* ------------------------------------------------ draft write ------------------------------------------------ */
 
-export function outcomeMessage(L: Labels, code: OutcomeError | "date_cn_rule" | "cn_expired" | "unit_unknown" | "row_legacy" | "unit_committed"): string {
-  return L[`daily_work.outcome.error.${code}`] ?? code;
+export function outcomeMessage(L: Labels, code: OutcomeError | "date_cn_rule" | "date_limit" | "cn_expired" | "unit_unknown" | "row_legacy" | "unit_committed", rule?: DateRule | null): string {
+  const text = L[`daily_work.outcome.error.${code}`] ?? code;
+  if (code !== "date_limit" || !rule?.limitDays || !rule.limitMaxDate) return text;
+  const [y, m, d] = rule.limitMaxDate.split("-");
+  return text.replace("{days}", String(rule.limitDays)).replace("{date}", `${d}/${m}/${y}`);
 }
 
 export interface UnitInput { unitType: string; unitId: string; outcome?: unknown; actualAmount?: unknown; nextDate?: unknown; reason?: unknown; reasonCode?: unknown }
@@ -202,7 +236,7 @@ export async function writeOutcomeDraftBatch(tx: Prisma.TransactionClient, draft
     writes.set(row.id, row);
   }
   // Only date-bearing reschedules need CN rules, fetched once for the whole request.
-  const rules = await dateRules(tx, drafts.flatMap((d) => d.inputs.filter((i) => (i.outcome === "RESCHEDULED" && i.nextDate) || i.outcome === "ABANDONED").map((i) => ({ unitType: i.unitType as OutcomeUnitType, unitId: i.unitId }))));
+  const rules = await dateRules(tx, drafts.flatMap((d) => d.inputs.filter((i) => (i.outcome === "RESCHEDULED" && i.nextDate) || i.outcome === "ABANDONED").map((i) => ({ unitType: i.unitType as OutcomeUnitType, unitId: i.unitId, section: d.entry.section, officerId: d.entry.officerId }))));
   let changed = 0;
   const paymentModes = new Map<string, string | null>();
   for (const { entry, inputs, paymentMode } of drafts) {
@@ -220,7 +254,7 @@ export async function writeOutcomeDraftBatch(tx: Prisma.TransactionClient, draft
       if (f.outcome === "RESCHEDULED" && f.nextDate !== null) {
         if (f.nextDate <= today) throw new ApiError(422, outcomeMessage(L, "date_not_future"));
         const rule = dateRuleError(rules.get(`${row.unitType}:${row.unitId}`), f.nextDate);
-        if (rule) throw new ApiError(422, outcomeMessage(L, rule));
+        if (rule) throw new ApiError(422, outcomeMessage(L, rule, rules.get(`${row.unitType}:${row.unitId}`)));
       }
       Object.assign(row, { outcome: f.outcome, actualAmount: f.actualAmount === null ? null : String(f.actualAmount), nextDate: f.nextDate, reason: f.reason, reasonCode: f.reasonCode ?? null });
       writes.set(row.id, row);
@@ -281,7 +315,7 @@ export async function commitTaskOutcomes(tx: Prisma.TransactionClient, ctx: Auth
   for (const row of rows) {
     const f: OutcomeFields = { outcome: row.outcome, actualAmount: row.actualAmount == null ? null : Number(row.actualAmount), nextDate: row.nextDate, reason: row.reason, reasonCode: row.reasonCode };
     const err = validateOutcome(f, today) ?? expiredRuleError(rules.get(`${row.unitType}:${row.unitId}`), f.outcome) ?? (f.outcome === "RESCHEDULED" && f.nextDate ? dateRuleError(rules.get(`${row.unitType}:${row.unitId}`), f.nextDate) : null);
-    if (err) throw new ApiError(422, outcomeMessage(L, err));
+    if (err) throw new ApiError(422, outcomeMessage(L, err, rules.get(`${row.unitType}:${row.unitId}`)));
     if (f.outcome === "RESCHEDULED") {
       if (row.unitType === "MANUAL_ROW") manual.push({ row, next: f.nextDate!, calendarId: randomUUID() });
       else moves.push({ row, next: f.nextDate!, previous: assertCanReschedule(sources.get(`${row.unitType}:${row.unitId}`), row, L) });

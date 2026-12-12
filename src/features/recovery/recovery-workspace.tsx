@@ -1,6 +1,6 @@
 "use client";
 import { AutosaveStatus } from "@/features/planning/autosave-status";
-import { applySavedMonth, applySavedWeek, recoveryDealerCompleted } from "@/lib/recovery-plan-cache";
+import { applySavedMonth, applySavedWeek, recoveryDealerCompleted, weekPlanCovered, type WeekValues } from "@/lib/recovery-plan-cache";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
 import { formatDMY } from "@/lib/date-format";
 import { refreshProgress, canRestartRefresh, type SyncProgress } from "@/features/tally/progress";
@@ -78,7 +78,7 @@ interface RecoveryDealer {
   noPlanReason: string | null;
   noPlanReasonDetail: string | null;
   completed: boolean;
-  weeks: Record<number, { weekRecoveryPlan: number; weekRunningRecovery: number }>;
+  weeks: Record<number, WeekValues>;
   // Month's Due split across the four business weeks by invoice due date. Week View shows the
   // selected week's slice; Month View continues to show the aggregate `due`.
   dueByWeek: Record<number, number>;
@@ -872,40 +872,49 @@ function WeekView({ detail, visibleDealers, isAdmin, canSubmit = false, onAdminE
   );
 }
 
+/** One dealer's editable Week View values: the plan box (older plans may still carry a Running part) and the week's No Plan tick. */
+type WeekEdit = { plan: number; running: number; noPlan?: boolean };
+
 function WeekGrid({ detail, visibleDealers, weekNo, editable, canSubmit, onSaved, onAdminEditAvailable }: { detail: RecoveryDetail; visibleDealers: RecoveryDealer[]; weekNo: number; editable: boolean; canSubmit: boolean; onSaved: () => void; onAdminEditAvailable: RegisterAdminEdit }) {
   const initial = useMemo(() => {
-    const m: Record<string, { plan: number; running: number }> = {};
+    const m: Record<string, WeekEdit> = {};
     for (const d of detail.dealers) {
       const w = d.weeks[weekNo] ?? { weekRecoveryPlan: 0, weekRunningRecovery: 0 };
-      m[d.dealerId] = { plan: w.weekRecoveryPlan, running: w.weekRunningRecovery };
+      m[d.dealerId] = { plan: w.weekRecoveryPlan, running: w.weekRunningRecovery, noPlan: !!w.weekNoPlan };
     }
     return m;
   }, [detail, weekNo]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const seed = useMemo(() => initial, [detail.id, weekNo]);
 
-  const persist = async (keys: string[], snap: Record<string, { plan: number; running: number }>) => {
-    const entries = keys.map((dealerId) => ({ dealerId, weekRecoveryPlan: snap[dealerId]?.plan ?? 0, weekRunningRecovery: snap[dealerId]?.running ?? 0 }));
-    const res = await api.patch<{ dealers?: { dealerId: string; weekRecoveryPlan: number; weekRunningRecovery: number }[] }>(`/api/recovery/plans/${detail.id}/week`, { weekNo, entries });
+  const persist = async (keys: string[], snap: Record<string, WeekEdit>) => {
+    const entries = keys.map((dealerId) => ({ dealerId, weekRecoveryPlan: snap[dealerId]?.plan ?? 0, weekRunningRecovery: snap[dealerId]?.running ?? 0, noPlan: !!snap[dealerId]?.noPlan }));
+    const res = await api.patch<{ dealers?: { dealerId: string; weekRecoveryPlan: number; weekRunningRecovery: number; noPlan?: boolean }[] }>(`/api/recovery/plans/${detail.id}/week`, { weekNo, entries });
     // Stored week values → cached plan; no full re-read (older server without `dealers` → the previous refresh).
     if (res?.dealers) qc.setQueryData<RecoveryDetail>(["recovery-plan", detail.id], (prev) => (prev ? applySavedWeek(prev, weekNo, res.dealers!) : prev));
     else onSaved();
   };
-  const { values, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush } = useAutosaveMap<{ plan: number; running: number }>(seed, persist);
+  const { values, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush } = useAutosaveMap<WeekEdit>(seed, persist);
   const qc = useQueryClient();
   // Admin Edit Mode overlay (staged, separate from the officer autosave path).
   const canAdminEdit = !!detail.canAdminEdit;
   const [adminMode, setAdminMode] = useState(false);
-  const [adminEdits, setAdminEdits] = useState<Record<string, { plan: number; running: number }>>({});
+  const [adminEdits, setAdminEdits] = useState<Record<string, WeekEdit>>({});
   const [adminSaving, setAdminSaving] = useState(false);
   const [adminError, setAdminError] = useState<string | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
-  const valFor = (dealerId: string) => (adminMode ? adminEdits[dealerId] ?? initial[dealerId] ?? { plan: 0, running: 0 } : values[dealerId] ?? { plan: 0, running: 0 });
-  // One plan box: the typed amount is stored as the week's plan, and the older Running part is cleared.
+  const valFor = (dealerId: string): WeekEdit => (adminMode ? adminEdits[dealerId] ?? initial[dealerId] ?? { plan: 0, running: 0 } : values[dealerId] ?? { plan: 0, running: 0 });
+  // One plan box: the typed amount is stored as the week's plan, and the older Running part is cleared. A plan amount clears the week's No Plan tick.
   const setWeekPlan = (dealerId: string, raw: string) => {
-    const next = { plan: Math.max(0, Number(raw) || 0), running: 0 };
+    const plan = Math.max(0, Number(raw) || 0);
+    const next = { plan, running: 0, noPlan: plan > 0 ? false : !!valFor(dealerId).noPlan };
     if (adminMode) { setAdminEdits((prev) => ({ ...prev, [dealerId]: next })); return; }
     update(dealerId, next);
+  };
+  // The week's No Plan tick (last column): ticking clears this week's plan amount.
+  const setWeekNoPlan = (dealerId: string, noPlan: boolean) => {
+    const cur = valFor(dealerId);
+    update(dealerId, noPlan ? { plan: 0, running: 0, noPlan: true } : { ...cur, noPlan: false });
   };
   const enterAdminMode = () => { setAdminEdits(initial); setAdminError(null); setAdminMode(true); };
   useHeaderEditPlan(canAdminEdit && !adminMode, enterAdminMode, onAdminEditAvailable);
@@ -948,24 +957,26 @@ function WeekGrid({ detail, visibleDealers, weekNo, editable, canSubmit, onSaved
     [visibleDealers, values, weekNo, adminMode, adminEdits],
   );
 
-  // Week Submit (a tick on the week; no approval). Needs every active dealer filled or No Plan, like "0 Remaining".
+  // Week Submit (a tick on the week; no approval). Every active dealer needs THIS week's plan amount or the week's No Plan tick (or a month No Plan still in force).
   const submission = detail.weekSubmissions?.find((w) => w.weekNo === weekNo) ?? null;
-  const remainingToSubmit = detail.dealers.filter((d) => {
-    if (d.inactive || d.noPlan) return false;
+  const rowState = (d: RecoveryDealer) => {
     const v = valFor(d.dealerId);
-    return !recoveryDealerCompleted(d.monthRecoveryPlan, d.monthRunningRecovery, { ...d.weeks, [weekNo]: { weekRecoveryPlan: v.plan, weekRunningRecovery: v.running } });
-  }).length;
+    const week = { weekRecoveryPlan: v.plan, weekRunningRecovery: v.running, weekNoPlan: !!v.noPlan };
+    const monthNoPlan = d.noPlan && !recoveryDealerCompleted(d.monthRecoveryPlan, d.monthRunningRecovery, { ...d.weeks, [weekNo]: week });
+    return { v, monthNoPlan, covered: weekPlanCovered(monthNoPlan, week) };
+  };
+  const remainingToSubmit = detail.dealers.filter((d) => !d.inactive && !rowState(d).covered).length;
   const submitMut = useMutation({
     mutationFn: async () => { await flush(); return api.post(`/api/recovery/plans/${detail.id}/week-submit`, { weekNo }); },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["recovery-plan", detail.id] }),
   });
-  const submitBlocked = !canEditWeek ? `Week ${weekNo} is locked` : remainingToSubmit > 0 ? `Enter a plan or mark No Plan for every dealer first (${remainingToSubmit} remaining)` : null;
+  const submitBlocked = !canEditWeek ? `Week ${weekNo} is locked` : remainingToSubmit > 0 ? `Enter a Week ${weekNo} plan or tick No Plan for every dealer first (${remainingToSubmit} remaining)` : null;
 
   // Column sections, as in the business sketch: Dealer Data · Month Recovery Status · Week Recovery Performance.
   const weekSections: LabelSection[] = [
     { labelKey: "recovery.section.dealerData", span: 2, tone: "blue" },
     { labelKey: "recovery.section.monthRecoveryStatus", span: 3, tone: "amber" },
-    { labelKey: "recovery.section.weekRecoveryPerformance", span: 4, tone: "purple" },
+    { labelKey: "recovery.section.weekRecoveryPerformance", span: 5, tone: "purple" },
   ];
   const percentText = (value: number | null) => (value == null ? "–" : `${Math.round(value)}%`);
   return (
@@ -1015,14 +1026,14 @@ function WeekGrid({ detail, visibleDealers, weekNo, editable, canSubmit, onSaved
               <Th labelKey="recovery.weekActualRec" className="text-right" />
               <Th labelKey="recovery.weekSrCn" className="text-right" />
               <Th labelKey="recovery.weekRecPercent" className="text-right" />
+              <Th labelKey="recovery.weekNoPlan" className="text-center" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {visibleDealers.map((d) => {
-              const v = valFor(d.dealerId);
+              const { v, monthNoPlan: noPlan, covered } = rowState(d);
               const f = weekViewFigures(d, weekNo, v.plan + v.running);
-              const completed = recoveryDealerCompleted(d.monthRecoveryPlan, d.monthRunningRecovery, { ...d.weeks, [weekNo]: { weekRecoveryPlan: v.plan, weekRunningRecovery: v.running } });
-              const noPlan = d.noPlan && !completed;
+              const missing = !covered && !d.inactive && canEditWeek && !adminMode;
               return (
                 <TableRow data-dealer-id={d.dealerId} key={d.dealerId} className={cn(noPlan && "opacity-60", d.changed && "bg-amber-100/40 dark:bg-amber-900/15")}>
                   <TableCell className="font-medium"><DealerName id={d.dealerId} name={d.dealerName} />{noPlan && <NoPlanInfo reason={d.noPlanReason} detail={d.noPlanReasonDetail} />}</TableCell>
@@ -1035,11 +1046,17 @@ function WeekGrid({ detail, visibleDealers, weekNo, editable, canSubmit, onSaved
                   <TableCell className={cn("text-right tabular-nums", f.monthPendency > 0 && "text-warning")}>{money(f.monthPendency)}</TableCell>
                   {/* Week Recovery Performance — the one editable plan box */}
                   <TableCell className="p-1 text-center">
-                    <Input type="number" min={0} aria-label="This Week Rec. Plan" className="h-8 w-28 text-right" value={f.weekPlan === 0 ? "" : f.weekPlan} placeholder="0" disabled={d.inactive || (!canEditWeek && !adminMode) || noPlan} onChange={(e) => setWeekPlan(d.dealerId, e.target.value)} />
+                    <Input type="number" min={0} aria-label="This Week Rec. Plan" aria-invalid={missing || undefined} className={cn("h-8 w-28 text-right", missing && "border-warning")} value={f.weekPlan === 0 ? "" : f.weekPlan} placeholder="0" disabled={d.inactive || (!canEditWeek && !adminMode) || noPlan || (!!v.noPlan && !adminMode)} onChange={(e) => setWeekPlan(d.dealerId, e.target.value)} />
                   </TableCell>
                   <TableCell className="text-right tabular-nums text-success">{money(f.weekActual)}</TableCell>
                   <TableCell className="text-right tabular-nums">{money(f.weekSrCn)}</TableCell>
                   <TableCell className="text-right tabular-nums font-medium">{percentText(f.weekPercent)}</TableCell>
+                  {/* Week No Plan (last column): Week Submit needs a plan amount or this tick for every active dealer */}
+                  <TableCell className={cn("text-center", missing && "bg-warning/10")} data-week-no-plan={d.dealerId} data-week-missing={missing || undefined}>
+                    <input type="checkbox" className="h-4 w-4 accent-primary align-middle" aria-label={`No Plan for ${d.dealerName} in Week ${weekNo}`}
+                      title={noPlan ? "No Plan for the whole month (Month View)" : undefined}
+                      checked={noPlan || !!v.noPlan} disabled={d.inactive || !canEditWeek || adminMode || noPlan} onChange={(e) => setWeekNoPlan(d.dealerId, e.target.checked)} />
+                  </TableCell>
                 </TableRow>
               );
             })}
@@ -1056,6 +1073,7 @@ function WeekGrid({ detail, visibleDealers, weekNo, editable, canSubmit, onSaved
               <TableCell className="text-right tabular-nums text-success">{money(totals.weekActual)}</TableCell>
               <TableCell className="text-right tabular-nums">{money(totals.weekSrCn)}</TableCell>
               <TableCell className="text-right tabular-nums">{percentText(totals.weekPercent)}</TableCell>
+              <TableCell className="text-center text-xs font-normal text-muted-foreground">{remainingToSubmit > 0 ? `${remainingToSubmit} remaining` : "All filled"}</TableCell>
             </TableRow>
           </tfoot>
         </Table>

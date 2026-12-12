@@ -273,7 +273,7 @@ export async function adminEditRecoveryWeek(ctx: AuthContext, id: string, weekNo
       tx.recoveryWeekPlan.upsert({
         where: { recoveryPlanDealerId_weekNo: { recoveryPlanDealerId: d.id, weekNo } },
         create: { recoveryPlanDealerId: d.id, weekNo, weekRecoveryPlan: newPlan, weekRunningRecovery: newRun },
-        update: { weekRecoveryPlan: newPlan, weekRunningRecovery: newRun },
+        update: { weekRecoveryPlan: newPlan, weekRunningRecovery: newRun, ...(newPlan + newRun > 0 ? { noPlan: false } : {}) },
       }),
     );
   }

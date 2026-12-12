@@ -8,7 +8,7 @@ import { srCrByBusinessWeek } from "@/lib/weekly-receipts";
 /* ------------------------------ fake database ------------------------------ */
 const plan = { id: "p1", officerId: "so", status: PlanStatus.APPROVED as PlanStatus, lifecycleState: "ACTIVE", weeklyEditEnabled: true, parentLifecycleState: null };
 let lockOverride: { locked: boolean } | null = null;
-let dealers: { noPlan: boolean; monthRecoveryPlan: number | null; monthRunningRecovery: number | null; dealer: { name: string }; weekPlans: { weekNo: number; weekRecoveryPlan: number | null; weekRunningRecovery: number | null }[] }[] = [];
+let dealers: { noPlan: boolean; monthRecoveryPlan: number | null; monthRunningRecovery: number | null; dealer: { name: string }; weekPlans: { weekNo: number; weekRecoveryPlan: number | null; weekRunningRecovery: number | null; noPlan?: boolean }[] }[] = [];
 const submissions = new Map<string, { submittedAt: Date; submittedById: string }>();
 const audits: string[] = [];
 const tx = {
@@ -63,13 +63,16 @@ assert.equal(overridden[3].locked, false, "an admin unlock opens a future week")
 /* ------------------------------ Submit ------------------------------ */
 const RealDate = Date;
 const clock = (iso: string) => { const fixed = new RealDate(iso).getTime(); (globalThis as { Date: DateConstructor }).Date = class extends RealDate { constructor(...args: unknown[]) { super(...((args.length ? args : [fixed]) as [number])); } static now() { return fixed; } } as DateConstructor; };
-const filled = (name: string, weekPlan: number) => ({ noPlan: false, monthRecoveryPlan: 0, monthRunningRecovery: 0, dealer: { name }, weekPlans: [{ weekNo: 2, weekRecoveryPlan: weekPlan, weekRunningRecovery: 0 }] });
+const filled = (name: string, weekPlan: number) => ({ noPlan: false, monthRecoveryPlan: 0, monthRunningRecovery: 0, dealer: { name }, weekPlans: [{ weekNo: 2, weekRecoveryPlan: weekPlan, weekRunningRecovery: 0 }, { weekNo: 4, weekRecoveryPlan: weekPlan, weekRunningRecovery: 0 }] });
 (async () => {
   clock("2026-12-10T12:00:00");
   try {
     dealers = [filled("Alpha", 100), { noPlan: true, monthRecoveryPlan: null, monthRunningRecovery: null, dealer: { name: "Beta" }, weekPlans: [] }, { noPlan: false, monthRecoveryPlan: 0, monthRunningRecovery: 0, dealer: { name: "Gamma" }, weekPlans: [] }];
     await rejects(service.submitRecoveryWeek(so, "p1", { weekNo: 2 }), 422, /1 remaining \(Gamma\)/, "a dealer without a plan or No Plan blocks Submit");
-    dealers[2] = { ...dealers[2], monthRecoveryPlan: 500 };
+    dealers[2] = { ...dealers[2], monthRecoveryPlan: 500, weekPlans: [{ weekNo: 1, weekRecoveryPlan: 300, weekRunningRecovery: 0 }] };
+    await rejects(service.submitRecoveryWeek(so, "p1", { weekNo: 2 }), 422, /Week 2 plan or tick No Plan[\s\S]*1 remaining \(Gamma\)/, "a Month View plan or another week's plan does not cover this week");
+    dealers[2] = { ...dealers[2], weekPlans: [{ weekNo: 2, weekRecoveryPlan: 0, weekRunningRecovery: 0, noPlan: true }, { weekNo: 4, weekRecoveryPlan: null, weekRunningRecovery: null, noPlan: true }] };
+    dealers[1] = { ...dealers[1], monthRecoveryPlan: null }; // Beta: month No Plan still in force (nothing planned anywhere) covers every week
     await rejects(service.submitRecoveryWeek(so, "p1", { weekNo: 3 }), 409, /locked/, "a future week cannot be submitted");
     plan.status = PlanStatus.RETURNED; // an RM may edit a returned plan of their team, but never submits the officer's week
     await rejects(service.submitRecoveryWeek(rm, "p1", { weekNo: 2 }), 403, /Only the Sales Officer/, "an RM cannot submit the officer's week");

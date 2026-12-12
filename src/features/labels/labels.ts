@@ -147,6 +147,7 @@ export const DEFAULT_LABELS = {
   "recovery.weekActualRec": "Week's Actual Rec.",
   "recovery.weekSrCn": "SR/CN",
   "recovery.weekRecPercent": "Week Rec. %",
+  "recovery.weekNoPlan": "No Plan",
   "recovery.runningRecoveryMonth": "Running Recovery (Month)",
 
   // ---- Dealer Summary / Product Plan (month-filter view) ----

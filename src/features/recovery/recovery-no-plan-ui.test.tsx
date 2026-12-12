@@ -111,15 +111,17 @@ tab = "month";
   const week = render();
   const heads = [...week.matchAll(/<th>(recovery\.[A-Za-z]+)<\/th>/g)].map(([, key]) => key);
   assert.deepEqual(heads, ["recovery.lastPayment", "recovery.thisWeeksDue", "recovery.monthRecPlan", "recovery.monthActualRec", "recovery.monthPendency",
-    "recovery.thisWeekRecPlan", "recovery.weekActualRec", "recovery.weekSrCn", "recovery.weekRecPercent"], "Week View columns follow the sketch; nothing else");
+    "recovery.thisWeekRecPlan", "recovery.weekActualRec", "recovery.weekSrCn", "recovery.weekRecPercent", "recovery.weekNoPlan"], "Week View columns follow the sketch, with No Plan last; nothing else");
   const textCells = (html: string, count: number) => [...html.matchAll(/<td[^>]*>([^<]*)<\/td>/g)].map(([, text]) => text).slice(-count);
   assert.deepEqual(textCells(row(week, "a"), 7), ["300", "1,200", "600", "600", "70", "20", "75%"], "month actual = receipts + SR/CN; pendency = plan − actual; % = (70 + 20) ÷ 120");
   assert.deepEqual(textCells(row(week, "b"), 7), ["0", "100", "150", "0", "90", "0", "225%"], "pendency stops at 0; % may exceed 100");
   assert.deepEqual(textCells(row(week, "c"), 7), ["0", "0", "0", "0", "0", "0", "–"], "no week plan → % shows –");
-  assert.equal((row(week, "a").match(/<input/g) ?? []).length, 1, "one plan box per dealer");
+  assert.equal((row(week, "a").match(/<input[^>]*type="number"/g) ?? []).length, 1, "one plan box per dealer");
+  assert.equal((row(week, "a").match(/<input[^>]*type="checkbox"/g) ?? []).length, 1, "one No Plan tick per dealer (last column)");
+  assert.ok(/data-week-no-plan="a"/.test(row(week, "a")) && !/data-week-no-plan="a"[^>]*data-week-missing/.test(row(week, "a")), "a dealer with a week plan is covered");
   assert.ok(/<input[^>]*value="120"/.test(row(week, "a")), "the box shows the stored Due + Running as one amount");
   const foot = week.slice(week.indexOf("<tfoot"));
-  assert.deepEqual(textCells(foot, 8), ["300", "1,300", "750", "600", "160", "160", "20", "113%"], "totals; pendency summed per dealer");
+  assert.deepEqual(textCells(foot, 9), ["300", "1,300", "750", "600", "160", "160", "20", "113%", "1 remaining"], "totals; pendency summed per dealer; dealers still needing a Week plan or No Plan (c)");
   // Submit: blocked while a dealer is still remaining; a submitted week shows the tick and no button.
   assert.ok(/<button[^>]*disabled[^>]*>.*Submit Week 2/.test(week) && week.includes("1 remaining"), "Submit waits for every dealer to have a plan or No Plan");
   assert.ok(!week.includes("data-week-tick"), "no tick before Submit");

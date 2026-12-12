@@ -27,7 +27,7 @@ export interface RecoveryCalcDealer {
   receiptsByWeek?: Record<number, number>;
   /** Day Book SR/CR credit notes per business week of the plan month. */
   srCrByWeek?: Record<number, number>;
-  weeks: Record<number, { weekRecoveryPlan: number; weekRunningRecovery: number }>;
+  weeks: Record<number, { weekRecoveryPlan: number; weekRunningRecovery: number; weekNoPlan?: boolean }>;
   dueByWeek: Record<number, number>;
 }
 

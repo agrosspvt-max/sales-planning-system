@@ -1783,6 +1783,8 @@ model RecoveryWeekPlan {
   weekNo               Int
   weekRecoveryPlan     Decimal?           @db.Decimal(14, 2)
   weekRunningRecovery  Decimal?           @db.Decimal(14, 2)
+  /// Week View "No Plan" tick for this dealer in this week (cleared when a week plan is entered). Week Submit needs a plan or this.
+  noPlan               Boolean            @default(false)
   recoveryPlanDealer   RecoveryPlanDealer @relation(fields: [recoveryPlanDealerId], references: [id], onDelete: Cascade)
 
   @@unique([recoveryPlanDealerId, weekNo])

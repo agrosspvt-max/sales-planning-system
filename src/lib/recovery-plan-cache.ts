@@ -19,7 +19,19 @@ interface CacheDealer {
   monthRunningRecovery: number;
   completed: boolean;
   noPlan?: boolean;
-  weeks: Record<number, { weekRecoveryPlan: number; weekRunningRecovery: number }>;
+  weeks: Record<number, WeekValues>;
+}
+/** One dealer's stored values for one business week (`weekNoPlan` = the Week View "No Plan" tick). */
+export interface WeekValues { weekRecoveryPlan: number; weekRunningRecovery: number; weekNoPlan?: boolean }
+
+/**
+ * Week Submit rule, per dealer and week: covered when THIS week has a plan amount, or this week is ticked No Plan, or the dealer is marked No Plan for the whole month
+ * (`monthNoPlan` = the month No Plan still in force, i.e. nothing planned anywhere). A plan in another week or in Month View does not cover this week.
+ */
+export function weekPlanCovered(monthNoPlan: boolean, week: WeekValues | undefined): boolean {
+  if (monthNoPlan) return true;
+  if (!week) return false;
+  return week.weekRecoveryPlan + week.weekRunningRecovery > 0 || !!week.weekNoPlan;
 }
 
 export function applySavedMonth<D extends { dealers: P[] }, P extends CacheDealer>(detail: D, saved: { dealerId: string; monthRecoveryPlan: number; monthRunningRecovery: number }[]): D {
@@ -32,12 +44,12 @@ export function applySavedMonth<D extends { dealers: P[] }, P extends CacheDeale
   }) };
 }
 
-export function applySavedWeek<D extends { dealers: P[] }, P extends CacheDealer>(detail: D, weekNo: number, saved: { dealerId: string; weekRecoveryPlan: number; weekRunningRecovery: number }[]): D {
+export function applySavedWeek<D extends { dealers: P[] }, P extends CacheDealer>(detail: D, weekNo: number, saved: { dealerId: string; weekRecoveryPlan: number; weekRunningRecovery: number; noPlan?: boolean }[]): D {
   const byDealer = new Map(saved.map((s) => [s.dealerId, s]));
   return { ...detail, dealers: detail.dealers.map((d) => {
     const s = byDealer.get(d.dealerId);
     if (!s) return d;
-    const weeks = { ...d.weeks, [weekNo]: { weekRecoveryPlan: s.weekRecoveryPlan, weekRunningRecovery: s.weekRunningRecovery } };
+    const weeks = { ...d.weeks, [weekNo]: { weekRecoveryPlan: s.weekRecoveryPlan, weekRunningRecovery: s.weekRunningRecovery, weekNoPlan: !!s.noPlan } };
     const completed = recoveryDealerCompleted(d.monthRecoveryPlan, d.monthRunningRecovery, weeks);
     return { ...d, weeks, completed, ...(completed ? { noPlan: false } : {}) };
   }) };

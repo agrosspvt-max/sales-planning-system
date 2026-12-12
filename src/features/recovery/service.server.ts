@@ -4,7 +4,7 @@ import { indiaDay } from "@/features/tally/billwise";
 import { syncProgress } from "@/features/tally/service.server";
 import { assertManualDaybookMonthAvailable } from "@/features/tally/daybook.server";
 import "server-only";
-import { recoveryDealerCompleted } from "@/lib/recovery-plan-cache";
+import { recoveryDealerCompleted, weekPlanCovered, type WeekValues } from "@/lib/recovery-plan-cache";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
 
 import { recoveryCalendar, type MonthIdentity } from "@/lib/season-calendar";
@@ -832,8 +832,8 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
     dueValidation,
     lastRefresh,
     dealers: plan.dealers.map((d) => {
-      const weeks: Record<number, { weekRecoveryPlan: number; weekRunningRecovery: number }> = {};
-      for (const w of d.weekPlans) weeks[w.weekNo] = { weekRecoveryPlan: num(w.weekRecoveryPlan ?? 0), weekRunningRecovery: num(w.weekRunningRecovery ?? 0) };
+      const weeks: Record<number, WeekValues> = {};
+      for (const w of d.weekPlans) weeks[w.weekNo] = { weekRecoveryPlan: num(w.weekRecoveryPlan ?? 0), weekRunningRecovery: num(w.weekRunningRecovery ?? 0), weekNoPlan: !!(w as { noPlan?: boolean }).noPlan };
       const monthRecoveryPlan = num(d.monthRecoveryPlan ?? 0);
       const monthRunningRecovery = num(d.monthRunningRecovery ?? 0);
       const completed = recoveryDealerCompleted(monthRecoveryPlan, monthRunningRecovery, weeks);
@@ -905,7 +905,7 @@ const monthSchema = z.object({
 });
 const weekSchema = z.object({
   weekNo: z.coerce.number().int().min(1).max(6),
-  entries: z.array(z.object({ dealerId: z.string().min(1), weekRecoveryPlan: z.coerce.number().min(0).optional(), weekRunningRecovery: z.coerce.number().min(0).optional() })),
+  entries: z.array(z.object({ dealerId: z.string().min(1), weekRecoveryPlan: z.coerce.number().min(0).optional(), weekRunningRecovery: z.coerce.number().min(0).optional(), noPlan: z.boolean().optional() })),
 });
 
 /**
@@ -1037,15 +1037,17 @@ export async function submitRecoveryWeek(ctx: AuthContext, id: string, raw: unkn
     if (await effectiveWeekLocked(id, weekNo, tx)) throw new ApiError(409, "This week is locked — ask an admin to unlock it before submitting.");
     const dealers = (await tx.recoveryPlanDealer.findMany({
       where: { recoveryPlanId: id, dealer: { isActive: true, deletedAt: null } },
-      select: { noPlan: true, monthRecoveryPlan: true, monthRunningRecovery: true, dealer: { select: { name: true } }, weekPlans: { select: { weekNo: true, weekRecoveryPlan: true, weekRunningRecovery: true } } },
-    })) as { noPlan: boolean; monthRecoveryPlan: unknown; monthRunningRecovery: unknown; dealer: { name: string }; weekPlans: { weekNo: number; weekRecoveryPlan: unknown; weekRunningRecovery: unknown }[] }[];
+      select: { noPlan: true, monthRecoveryPlan: true, monthRunningRecovery: true, dealer: { select: { name: true } }, weekPlans: { select: { weekNo: true, weekRecoveryPlan: true, weekRunningRecovery: true, noPlan: true } } },
+    })) as { noPlan: boolean; monthRecoveryPlan: unknown; monthRunningRecovery: unknown; dealer: { name: string }; weekPlans: { weekNo: number; weekRecoveryPlan: unknown; weekRunningRecovery: unknown; noPlan: boolean }[] }[];
+    // Every active dealer needs THIS week's plan amount or this week's No Plan tick (a month-level No Plan still in force also counts).
     const remaining = dealers.filter((d) => {
-      const weeks = Object.fromEntries(d.weekPlans.map((w) => [w.weekNo, { weekRecoveryPlan: num(w.weekRecoveryPlan ?? 0), weekRunningRecovery: num(w.weekRunningRecovery ?? 0) }]));
-      return !d.noPlan && !recoveryDealerCompleted(num(d.monthRecoveryPlan ?? 0), num(d.monthRunningRecovery ?? 0), weeks);
+      const weeks: Record<number, WeekValues> = Object.fromEntries(d.weekPlans.map((w) => [w.weekNo, { weekRecoveryPlan: num(w.weekRecoveryPlan ?? 0), weekRunningRecovery: num(w.weekRunningRecovery ?? 0), weekNoPlan: w.noPlan }]));
+      const monthNoPlan = d.noPlan && !recoveryDealerCompleted(num(d.monthRecoveryPlan ?? 0), num(d.monthRunningRecovery ?? 0), weeks);
+      return !weekPlanCovered(monthNoPlan, weeks[weekNo]);
     });
     if (remaining.length) {
       const names = remaining.slice(0, 3).map((d) => d.dealer.name).join(", ");
-      throw new ApiError(422, `Enter a plan or mark No Plan for every dealer before submitting Week ${weekNo} — ${remaining.length} remaining (${names}${remaining.length > 3 ? ", …" : ""}).`);
+      throw new ApiError(422, `Enter a Week ${weekNo} plan or tick No Plan for every dealer before submitting — ${remaining.length} remaining (${names}${remaining.length > 3 ? ", …" : ""}).`);
     }
     const existing = await tx.recoveryWeekSubmission.findUnique({ where: { recoveryPlanId_weekNo: { recoveryPlanId: id, weekNo } }, select: { submittedAt: true } });
     if (existing) return { weekNo, submittedAt: existing.submittedAt };
@@ -1070,8 +1072,8 @@ export async function saveRecoveryWeek(ctx: AuthContext, id: string, raw: unknow
     // Per-week lock (date-based, admin override wins) — a locked week is read-only; an admin must unlock it.
     if (await effectiveWeekLocked(id, weekNo, tx)) throw new ApiError(409, "This week is locked — ask an admin to unlock it before editing.");
     const ids = entries.map((e) => e.dealerId);
-    const dealerRows = ids.length === 0 ? [] : await (tx as Prisma.TransactionClient).$queryRaw<{ id: string; dealerId: string; overdue: string; dealerName: string; weekRecoveryPlan: string | null }[]>(Prisma.sql`
-      SELECT r."id", r."dealerId", r."overdue"::text AS "overdue", d."name" AS "dealerName", w."weekRecoveryPlan"::text AS "weekRecoveryPlan"
+    const dealerRows = ids.length === 0 ? [] : await (tx as Prisma.TransactionClient).$queryRaw<{ id: string; dealerId: string; overdue: string; dealerName: string; weekRecoveryPlan: string | null; weekRunningRecovery: string | null; noPlan: boolean | null }[]>(Prisma.sql`
+      SELECT r."id", r."dealerId", r."overdue"::text AS "overdue", d."name" AS "dealerName", w."weekRecoveryPlan"::text AS "weekRecoveryPlan", w."weekRunningRecovery"::text AS "weekRunningRecovery", w."noPlan"
       FROM "RecoveryPlanDealer" r
       JOIN "Dealer" d ON d."id" = r."dealerId"
       LEFT JOIN "RecoveryWeekPlan" w ON w."recoveryPlanDealerId" = r."id" AND w."weekNo" = ${weekNo}
@@ -1088,15 +1090,22 @@ export async function saveRecoveryWeek(ctx: AuthContext, id: string, raw: unknow
     }
     // ONE upsert for every saved row; a value the request leaves out keeps its stored value (a new row stores none), as the former upsert did.
     const known = entries.filter((e) => rowByDealer.has(e.dealerId));
-    const written = known.length === 0 ? [] : await (tx as Prisma.TransactionClient).$queryRaw<{ recoveryPlanDealerId: string; weekRecoveryPlan: string | null; weekRunningRecovery: string | null }[]>(Prisma.sql`
-      WITH saved AS (INSERT INTO "RecoveryWeekPlan" ("id", "recoveryPlanDealerId", "weekNo", "weekRecoveryPlan", "weekRunningRecovery")
-      SELECT v."id", v."rpd", ${weekNo}, v."plan", v."running"
-      FROM unnest(${known.map(() => randomUUID())}::text[], ${known.map((e) => rowByDealer.get(e.dealerId)!.id)}::text[], ${known.map((e) => decimalText(e.weekRecoveryPlan))}::numeric[], ${known.map((e) => decimalText(e.weekRunningRecovery))}::numeric[])
-        AS v("id", "rpd", "plan", "running")
+    // The week's No Plan tick: as sent (else as stored), but always cleared once the week has a plan amount.
+    const noPlanOf = (e: (typeof known)[number]) => {
+      const row = rowByDealer.get(e.dealerId)!;
+      const amount = (e.weekRecoveryPlan ?? num(row.weekRecoveryPlan ?? 0)) + (e.weekRunningRecovery ?? num(row.weekRunningRecovery ?? 0));
+      return amount > 0 ? false : e.noPlan ?? !!row.noPlan;
+    };
+    const written = known.length === 0 ? [] : await (tx as Prisma.TransactionClient).$queryRaw<{ recoveryPlanDealerId: string; weekRecoveryPlan: string | null; weekRunningRecovery: string | null; noPlan: boolean }[]>(Prisma.sql`
+      WITH saved AS (INSERT INTO "RecoveryWeekPlan" ("id", "recoveryPlanDealerId", "weekNo", "weekRecoveryPlan", "weekRunningRecovery", "noPlan")
+      SELECT v."id", v."rpd", ${weekNo}, v."plan", v."running", v."noPlan"
+      FROM unnest(${known.map(() => randomUUID())}::text[], ${known.map((e) => rowByDealer.get(e.dealerId)!.id)}::text[], ${known.map((e) => decimalText(e.weekRecoveryPlan))}::numeric[], ${known.map((e) => decimalText(e.weekRunningRecovery))}::numeric[], ${known.map(noPlanOf)}::boolean[])
+        AS v("id", "rpd", "plan", "running", "noPlan")
       ON CONFLICT ("recoveryPlanDealerId", "weekNo") DO UPDATE SET
         "weekRecoveryPlan" = COALESCE(EXCLUDED."weekRecoveryPlan", "RecoveryWeekPlan"."weekRecoveryPlan"),
-        "weekRunningRecovery" = COALESCE(EXCLUDED."weekRunningRecovery", "RecoveryWeekPlan"."weekRunningRecovery")
-      RETURNING "recoveryPlanDealerId", "weekRecoveryPlan", "weekRunningRecovery"),
+        "weekRunningRecovery" = COALESCE(EXCLUDED."weekRunningRecovery", "RecoveryWeekPlan"."weekRunningRecovery"),
+        "noPlan" = EXCLUDED."noPlan"
+      RETURNING "recoveryPlanDealerId", "weekRecoveryPlan", "weekRunningRecovery", "noPlan"),
       unskipped AS (
         UPDATE "RecoveryPlanDealer" r SET "noPlan" = false
         FROM saved s WHERE r."id" = s."recoveryPlanDealerId" AND r."noPlan" = true
@@ -1105,11 +1114,11 @@ export async function saveRecoveryWeek(ctx: AuthContext, id: string, raw: unknow
             OR EXISTS (SELECT 1 FROM "RecoveryWeekPlan" w WHERE w."recoveryPlanDealerId" = r."id" AND w."weekNo" <> ${weekNo} AND (w."weekRecoveryPlan" > 0 OR w."weekRunningRecovery" > 0)))
         RETURNING r."id"
       )
-      SELECT "recoveryPlanDealerId", "weekRecoveryPlan"::text AS "weekRecoveryPlan", "weekRunningRecovery"::text AS "weekRunningRecovery" FROM saved`);
+      SELECT "recoveryPlanDealerId", "weekRecoveryPlan"::text AS "weekRecoveryPlan", "weekRunningRecovery"::text AS "weekRunningRecovery", "noPlan" FROM saved`);
     const dealerByRpd = new Map(dealerRows.map((d) => [d.id, d.dealerId]));
     const saved = await tx.recoveryPlan.update({ where: { id }, data: { lastSavedAt: new Date() }, select: { lastSavedAt: true } });
     // Returned: the stored week values.
-    const dealers = written.map((r) => ({ dealerId: dealerByRpd.get(r.recoveryPlanDealerId)!, weekRecoveryPlan: num(r.weekRecoveryPlan ?? 0), weekRunningRecovery: num(r.weekRunningRecovery ?? 0) }));
+    const dealers = written.map((r) => ({ dealerId: dealerByRpd.get(r.recoveryPlanDealerId)!, weekRecoveryPlan: num(r.weekRecoveryPlan ?? 0), weekRunningRecovery: num(r.weekRunningRecovery ?? 0), noPlan: !!r.noPlan }));
     return { saved: true, lastSavedAt: saved.lastSavedAt as Date, weekNo, dealers };
   }, RECOVERY_WRITE_TRANSACTION);
 }

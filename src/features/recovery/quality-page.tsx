@@ -9,7 +9,8 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { recoveryDealerFilters, type RecoveryQualityReport } from "./quality";
+import { type RecoveryDealerFilter, type RecoveryQualityReport } from "./quality";
+import { DealerTagFilter } from "./dealer-tag-filter";
 import { QualityExplanationDialog, qualityMetricLabel, recoveryAmount, recoveryDays, recoveryMonth, recoveryMonthHeading, recoveryPercent, type QualityExplanation, type QualityMetric } from "./quality-explanations";
 
 const field = "h-9 rounded-md border border-input bg-background px-2 text-sm";
@@ -23,7 +24,7 @@ export function RecoveryQualityPage({ navigation }: { navigation: ReactNode }) {
   const [season, setSeason] = useState("");
   const [from, setFrom] = useState(today.slice(0, 7));
   const [to, setTo] = useState(today.slice(0, 7));
-  const [tag, setTag] = useState("");
+  const [tags, setTags] = useState<RecoveryDealerFilter[]>([]);
   const [state, setState] = useState("");
   const [officer, setOfficer] = useState("");
   const [page, setPage] = useState(1);
@@ -40,10 +41,10 @@ export function RecoveryQualityPage({ navigation }: { navigation: ReactNode }) {
   if (mode === "season" && season) params.set("season", season);
   if (mode === "month" || mode === "range") params.set("from", from);
   if (mode === "range") params.set("to", to);
-  if (tag) params.set("tag", tag);
+  if (tags.length) params.set("tag", tags.join(","));
   if (state) params.set("state", state);
   if (officer) params.set("officer", officer);
-  const useDefault = mode === "year" && year === String(fiscalYear) && !tag && !state && !officer && page === 1;
+  const useDefault = mode === "year" && year === String(fiscalYear) && !tags.length && !state && !officer && page === 1;
   const report = useQuery<RecoveryQualityReport>({
     queryKey: ["recovery-quality", params.toString()],
     queryFn: () => api.get(`/api/recovery/quality?${params}`),
@@ -101,12 +102,7 @@ export function RecoveryQualityPage({ navigation }: { navigation: ReactNode }) {
       {mode === "range" && <label className="flex flex-col gap-1 text-sm">To month
         <Input type="month" min={from} value={to} onChange={(e) => update(setTo, e.target.value)} />
       </label>}
-      <label className="flex flex-col gap-1 text-sm">Dealer tag
-        <select className={field} value={tag} onChange={(e) => update(setTag, e.target.value)}>
-          <option value="">All dealers</option>
-          {recoveryDealerFilters.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-        </select>
-      </label>
+      <DealerTagFilter label="Dealer tag" value={tags} onChange={(next) => { setTags(next); setPage(1); }} />
       <label className="flex flex-col gap-1 text-sm">State
         <select className={field} value={state} onChange={(e) => {
           const next = e.target.value;

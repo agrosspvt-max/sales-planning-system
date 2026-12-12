@@ -29,6 +29,7 @@ import {
   PackageCheck,
   Wallet,
   Receipt,
+  ListChecks,
   type LucideIcon,
 } from "lucide-react";
 
@@ -73,6 +74,8 @@ export const NAV_ITEMS: NavItem[] = [
     roles: ADMIN_ONLY,
     group: "Planning",
   },
+  // Auto Task Management — pending (not created / draft / returned) plans → Daily Work "Planning" tasks for their owners.
+  { label: "Auto Task Management", href: "/planning/auto-tasks", icon: ListChecks, roles: ADMIN_ONLY, group: "Planning" },
   { label: "Sales Upload", href: "/planning/sales-upload", icon: Upload, roles: ADMIN_ONLY, group: "Planning" },
   { label: "Dealer Alias", href: "/planning/dealer-alias", icon: Link2, roles: ADMIN_ONLY, group: "Planning" },
   { label: "Tally Connection", href: "/planning/tally", icon: Link2, roles: [Role.SUPER_ADMIN], group: "Planning" },

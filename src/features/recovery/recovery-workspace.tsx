@@ -11,7 +11,8 @@ import { DealerTableBody as TableBody } from "@/features/dealers/dealer-table-ui
 import { DealerName } from "@/features/dealers/dealer-name-ui";
 import { useRouter } from "next/navigation";
 import { createPortal } from "react-dom";
-import { recoveryDealerFilters } from "./quality";
+import { matchesDealerTagFilter, parseDealerTagFilter, type RecoveryDealerFilter } from "./quality";
+import { DealerTagFilter } from "./dealer-tag-filter";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Role } from "@prisma/client";
@@ -39,6 +40,10 @@ import { RecoveryHistory } from "./recovery-history";
 import type { PlanStatus } from "@/features/planning/types";
 import type { CnRequestCurrentDisplayStatus } from "@/lib/cn-request";
 import { CreateRequestDialog } from "@/features/cn-requests/cn-requests-page";
+
+/** Month View → Actual Total Recovery (Actual Running Recovery): a green band (header, every row, total) so the column reads apart from its neighbours. */
+const ACTUAL_TOTAL_HEAD = "border-x-2 border-emerald-500 bg-emerald-100 text-emerald-900 font-semibold dark:bg-emerald-900/40 dark:text-emerald-100";
+const ACTUAL_TOTAL_CELL = "border-x-2 border-emerald-500 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100";
 
 interface RecoveryDealer {
   dealerId: string;
@@ -263,7 +268,8 @@ export function RecoveryWorkspace({ id, role, userId, initialView = "month", ini
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>(initialView);
-  const [dealerTag, setDealerTag] = useState(recoveryDealerFilters.find(({ value }) => value === initialTag)?.value ?? "");
+  // Dealer Tag filter: multi-select (any of the ticked tags); kept in the URL as ?tag=LEGAL,DEFAULTER when switching months.
+  const [dealerTags, setDealerTags] = useState<RecoveryDealerFilter[]>(() => parseDealerTagFilter(initialTag));
   const monthPlans = useQuery({
     queryKey: ["recovery-workspace-months"],
     queryFn: () => api.get<RecoveryMonthOption[]>("/api/recovery/plans"),
@@ -295,9 +301,7 @@ export function RecoveryWorkspace({ id, role, userId, initialView = "month", ini
   const sync = refreshProgress(data.tallySync, requestedAt);
 
   const activeDealers = data.dealers.filter((dealer) => !dealer.inactive);
-  const visibleDealers = dealerTag
-    ? data.dealers.filter((dealer) => (dealerTag === "INACTIVE" || !dealer.inactive) && dealer.tags.includes(dealerTag))
-    : activeDealers;
+  const visibleDealers = data.dealers.filter((dealer) => matchesDealerTagFilter(dealer, dealerTags));
   // Month filter: every month of this officer's recovery plans plus this season's months without a plan
   // (listed, not selectable), in calendar order.
   const officerPlans = (monthPlans.data ?? []).filter((plan) => plan.officerId === data.officerId);
@@ -403,21 +407,14 @@ export function RecoveryWorkspace({ id, role, userId, initialView = "month", ini
           <div className="flex flex-wrap items-end gap-3">
             <label className="flex flex-col gap-1 text-sm">Month
               <select className="h-9 rounded-md border border-input bg-background px-2" value={id} onChange={(event) => {
-                const query = new URLSearchParams({ view: tab, tag: dealerTag });
+                const query = new URLSearchParams({ view: tab, tag: dealerTags.join(",") });
                 router.push(`/planning/recovery/${encodeURIComponent(event.target.value)}?${query}`);
               }}>
                 {monthChoices.map((choice) => <option key={choice.value} value={choice.value} disabled={choice.disabled}>{choice.label}</option>)}
               </select>
               {monthPlans.isError && <span role="status">Other months could not be loaded.</span>}
             </label>
-            <label className="flex flex-col gap-1 text-sm">Dealer Tag
-              <select className="h-9 rounded-md border border-input bg-background px-2" value={dealerTag} onChange={(event) =>
-                setDealerTag(recoveryDealerFilters.find(({ value }) => value === event.target.value)?.value ?? "")
-              }>
-                <option value="">All dealers</option>
-                {recoveryDealerFilters.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </label>
+            <DealerTagFilter value={dealerTags} onChange={setDealerTags} />
             {tab === "week" && <div ref={setWeekTarget} className="contents" />}
             {!visibleDealers.length && <p className="self-end text-sm text-muted-foreground">No dealers match this filter.</p>}
           </div>
@@ -622,7 +619,8 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
               <Th labelKey="recovery.monthTotal" className="text-right" />
               <Th labelKey="recovery.srCr" className="text-right text-muted-foreground" />
               <Th labelKey="recovery.liveRecovery" className="text-right text-muted-foreground" />
-              <Th labelKey="recovery.actualRunningRecovery" className="text-right" />
+              {/* Actual Total Recovery (Actual Running Recovery) — the column the month is judged on: highlighted so it stands apart. */}
+              <Th labelKey="recovery.actualRunningRecovery" className={cn("text-right", ACTUAL_TOTAL_HEAD)} />
               <Th labelKey="recovery.actionColumn" className="text-center" />
             </TableRow>
           </TableHeader>
@@ -675,9 +673,9 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
                       a percentage of the Running Recovery Plan (green if positive, red if negative). */}
                   <TableCell className="text-right tabular-nums text-muted-foreground">{money(d.srCr)}</TableCell>
                   <TableCell className="text-right tabular-nums text-muted-foreground">{money(d.liveRecovery)}</TableCell>
-                  <TableCell className="text-right">
+                  <TableCell data-actual-total-recovery className={cn("text-right", ACTUAL_TOTAL_CELL)}>
                     <div className="text-right tabular-nums">
-                      <div className="font-medium">{money(d.actualRunningRecovery)}</div>
+                      <div className="font-semibold">{money(d.actualRunningRecovery)}</div>
                       <PctDelta value={d.actualRunningRecovery} base={d.monthRunningRecovery} />
                     </div>
                   </TableCell>
@@ -745,7 +743,7 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
               <TableCell className="text-right tabular-nums">{money(totals.monthTotal)}</TableCell>
               <TableCell className="text-right tabular-nums">{money(totals.srCr)}</TableCell>
               <TableCell className="text-right tabular-nums">{money(totals.liveRecovery)}</TableCell>
-              <TableCell className="text-right tabular-nums">{money(totals.actualRunningRecovery)}</TableCell>
+              <TableCell className={cn("text-right tabular-nums font-bold", ACTUAL_TOTAL_HEAD)}>{money(totals.actualRunningRecovery)}</TableCell>
               <TableCell />
             </TableRow>
           </tfoot>

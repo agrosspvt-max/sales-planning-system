@@ -49,6 +49,10 @@ export function dailyWorkServiceInfrastructureMocks(prisma: TestDb) {
       materializeDueCalendarTasks: async () => ({ materialized: 0 }),
       calendarLinkedEntryIds: async () => [],
     },
+    // Daily Work → Planning tasks (own suite: planning-tasks.test.ts); none open here, so they never block the Daily Report.
+    "@/features/planning-tasks/service.server": {
+      openDuePlanningTaskCount: async () => 0,
+    },
     // Billing Exception tasks (own DB-backed suite: billing-task.integration.ts + billing-task.test.ts); inert here.
     "./billing-task.server": {
       billingTasksForEntries: async () => [],

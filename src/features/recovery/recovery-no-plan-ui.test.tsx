@@ -136,7 +136,8 @@ console.log("recovery-no-plan-ui.test.tsx — all assertions passed");
 for (const view of ["month", "week"]) {
   tab = view;
   const markup = render();
-  assert.ok(markup.includes("Dealer Tag") && markup.includes("Defaulter"));
+  assert.ok(markup.includes("data-dealer-tag-filter") && markup.includes("Dealer Tag: All dealers"), "Dealer Tag is the multi-select filter");
+  if (view === "month") assert.ok(/data-actual-total-recovery[^>]*class="[^"]*bg-emerald-50/.test(markup) || /class="[^"]*bg-emerald-50[^"]*"[^>]*data-actual-total-recovery/.test(markup), "Actual Total Recovery cells are highlighted");
   assert.ok(markup.includes("Month<select"));
   for (const heading of ["currentOutstanding", "outstandingTillDate", "actualRunningRecovery"]) {
     assert.equal(markup.includes(`<th>recovery.${heading}</th>`), view === "month");

@@ -40,6 +40,7 @@ import { Badge } from "@/components/ui/badge";
 import { DailyWorkFieldset } from "./daily-work-fieldset";
 import { MonthlyRecoveryPlanHeader, RecoveryPaymentModeField } from "./recovery-payment-mode";
 import { AdminDailyWorkViewer } from "./admin-daily-work-viewer";
+import { PlanningTasksSection } from "@/features/planning-tasks/planning-tasks-section";
 import { CnRequestDetailDialog } from "@/features/cn-requests/cn-request-detail-dialog";
 import { isCnSundayDateKey } from "@/lib/cn-request";
 import {
@@ -159,6 +160,8 @@ interface StatusPayload {
   reportMissed?: boolean;
   reportApproved?: boolean;
   outstandingReport?: OutstandingReportView | null;
+  /** Open Daily Work → Planning tasks due on or before this date (they block Submit Report). */
+  planningTasksOpen?: number;
 }
 /** Shared status query — section saves / No Plan keep this key current so the bar and the ticks update immediately. */
 const STATUS_KEY = (workDate: string) => ["daily-work-status", workDate] as const;
@@ -171,7 +174,7 @@ interface ReportCompletionDto { hasBatches: boolean; complete: boolean; sections
  * and finalization facts are unchanged by a draft save. An older server without `report` → the previous full refresh.
  */
 export function applyReportCompletion(prev: StatusPayload, report: ReportCompletionDto): StatusPayload {
-  return { ...prev, reportSections: report.sections, hasSubmittedWork: report.hasBatches, canSubmitReport: !prev.isFinalized && report.complete && !prev.reportDeadlinePassed };
+  return { ...prev, reportSections: report.sections, hasSubmittedWork: report.hasBatches, canSubmitReport: !prev.isFinalized && report.complete && !prev.reportDeadlinePassed && !(prev.planningTasksOpen ?? 0) };
 }
 function refreshAfterReportSave(qc: ReturnType<typeof useQueryClient>, workDate: string, res: { report?: ReportCompletionDto } | undefined) {
   if (res?.report) qc.setQueryData<StatusPayload>(STATUS_KEY(workDate), (prev) => (prev ? applyReportCompletion(prev, res.report!) : prev));
@@ -206,7 +209,10 @@ export function DailyWorkPage({ role }: { role: Role }) {
 function OwnerDailyWorkPage() {
   const qc = useQueryClient();
   const [view, setView] = useState<DailyWorkViewType>(DEFAULT_DAILY_WORK_VIEW);
-  const [requestedSection, setSection] = useState<Section>("SALES");
+  const [requestedSection, setRequestedSection] = useState<Section>("SALES");
+  // Daily Work → Planning (Admin-sent planning tasks) is its own tab, outside the mandatory section machinery.
+  const [planningTab, setPlanningTab] = useState(false);
+  const setSection = (s: Section) => { setPlanningTab(false); setRequestedSection(s); };
   // A stale/disabled section (e.g. Scheme Conversion while switched off) falls back to Sales — never an unusable page, no loop.
   const section = resolveDailyWorkSection(requestedSection);
   const [workDate, setWorkDate] = useState(currentBusinessDate);
@@ -246,6 +252,7 @@ function OwnerDailyWorkPage() {
   const cnTasksTitle = useLabel("daily_work.container.cn_tasks");
   const dailyWorkPlanningTitle = useLabel("daily_work.container.planning");
   const dailyTaskTitle = useLabel("daily_work.container.daily_task");
+  const planningTabLabel = useLabel("daily_work.section.planning");
   const labels: Record<Section, string> = {
     SALES: useLabel("daily_work.section.sales"),
     RECOVERY: useLabel("daily_work.section.recovery"),
@@ -310,7 +317,7 @@ function OwnerDailyWorkPage() {
               <div key={s} className="flex flex-col items-center">
                 <button
                   onClick={() => setSection(s)}
-                  className={cn("rounded px-3 py-1.5 font-medium", section === s ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}
+                  className={cn("rounded px-3 py-1.5 font-medium", !planningTab && section === s ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}
                 >
                   {labels[s]}
                 </button>
@@ -321,10 +328,23 @@ function OwnerDailyWorkPage() {
                 />
               </div>
             ))}
+            <div className="flex flex-col items-center">
+              <button
+                type="button"
+                data-planning-tab
+                onClick={() => setPlanningTab(true)}
+                className={cn("rounded px-3 py-1.5 font-medium", planningTab ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}
+              >
+                {planningTabLabel}
+                {(dayStatus?.planningTasksOpen ?? 0) > 0 && (
+                  <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-xs font-semibold text-white" title="Open planning tasks">{dayStatus!.planningTasksOpen}</span>
+                )}
+              </button>
+            </div>
           </div>
           {/* Plan and Report actions share this toolbar while retaining their existing handlers. */}
           {view === DailyWorkView.PLAN && !dayStatus?.isFinalized && !outstanding && (
-            <DailyWorkActions workDate={workDate} section={section} draft={draftHandle} onPlanErrors={setPlanErrors} />
+            <DailyWorkActions workDate={workDate} section={section} draft={draftHandle} onPlanErrors={setPlanErrors} hideNoPlan={planningTab} />
           )}
           {view === DailyWorkView.REPORT && dayStatus?.hasSubmittedWork && (
             <DailyReportProgress workDate={activeDate} draft={draftHandle} />
@@ -350,7 +370,7 @@ function OwnerDailyWorkPage() {
         {view === DailyWorkView.REPORT && activeDate !== workDate && (
           <p role="status" className="rounded-lg border bg-muted/30 px-4 py-2 text-sm text-muted-foreground">{reportForText.replace("{date}", activeDate)}</p>
         )}
-        {view === DailyWorkView.REPORT && dayStatus && !dayStatus.hasSubmittedWork && (
+        {!planningTab && view === DailyWorkView.REPORT && dayStatus && !dayStatus.hasSubmittedWork && (
           <div className="rounded-lg border bg-muted/30 px-4 py-8 text-center text-sm text-muted-foreground">
             {noSubmittedReport}
           </div>
@@ -366,8 +386,10 @@ function OwnerDailyWorkPage() {
         {outstanding && (
           <OutstandingReportPanel outstanding={outstanding} onOpenReport={view === DailyWorkView.PLAN ? () => setView(DailyWorkView.REPORT) : undefined} onChanged={() => qc.invalidateQueries({ queryKey: ["daily-work-status"] })} />
         )}
+        {planningTab && <PlanningTasksSection workDate={activeDate} locked={dayStatus?.isFinalized ?? false} />}
         {/* Remount when the authoritative business date changes so today's editor re-seeds cleanly. */}
         <div className={cn(
+          planningTab && "hidden",
           view === DailyWorkView.PLAN && outstanding && "hidden",
           view === DailyWorkView.REPORT && dayStatus && !dayStatus.hasSubmittedWork && "hidden",
           view === DailyWorkView.PLAN && dayStatus?.isFinalized && "hidden",
@@ -383,7 +405,7 @@ function OwnerDailyWorkPage() {
             <DailyWorkSection key={`${section}-${activeDate}-${view}`} section={section} workDate={activeDate} view={view} locked={sectionLocked} />
           )}
         </div>
-        {view === DailyWorkView.PLAN && dayStatus?.isFinalized && (
+        {!planningTab && view === DailyWorkView.PLAN && dayStatus?.isFinalized && (
           <div className="rounded-lg border bg-muted/30 px-4 py-8 text-center text-sm text-muted-foreground">{dailyReportLocked}</div>
         )}
       </DailyWorkFieldset>
@@ -422,7 +444,7 @@ export function SectionStatusIcon({ status, report = false, reported = false }: 
  * Save Draft (the active section's own flush, lifted via context) + Submit Daily Work. All three reuse the exact
  * existing handlers/state — No-Plan eligibility, autosave flush, and submission gating (`canSubmit`) are unchanged.
  */
-function DailyWorkActions({ workDate, section, draft, onPlanErrors }: { workDate: string; section: Section; draft: SaveDraftHandle | null; onPlanErrors: (keys: ReadonlySet<string>) => void }) {
+function DailyWorkActions({ workDate, section, draft, onPlanErrors, hideNoPlan = false }: { workDate: string; section: Section; draft: SaveDraftHandle | null; onPlanErrors: (keys: ReadonlySet<string>) => void; hideNoPlan?: boolean }) {
   const qc = useQueryClient();
   const { data } = useDailyStatus(workDate);
   const [error, setError] = useState<string | null>(null);
@@ -464,7 +486,7 @@ function DailyWorkActions({ workDate, section, draft, onPlanErrors }: { workDate
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <SectionNoPlanButton workDate={workDate} section={section} />
+        {!hideNoPlan && <SectionNoPlanButton workDate={workDate} section={section} />}
         {/* Save Draft = the active section's own autosave flush (same handler/state), lifted here via context. */}
         <Button variant="outline" size="sm" disabled={!draft || draft.saving} onClick={() => { void draft?.flush(); }}>
           <Save className="h-4 w-4" /> {draft?.saving ? L.saving : L.saveDraft}
@@ -510,6 +532,7 @@ function DailyReportProgress({ workDate, draft }: { workDate: string; draft: Sav
       {draft && (draft.failed || (!draft.saving && draft.savedAt)) && (
         <p role="status" className={cn("text-xs", draft.failed ? "text-destructive" : "text-muted-foreground")}>{draft.failed ? L.failed : L.saved}</p>
       )}
+      {(data.planningTasksOpen ?? 0) > 0 && <p role="status" className="max-w-xs text-right text-xs text-amber-700">Planning: {data.planningTasksOpen} task{data.planningTasksOpen === 1 ? "" : "s"} need Completed, Reschedule or Abandon before you submit.</p>}
       {data.reportDeadlinePassed && <p role="alert" className="max-w-xs text-right text-xs text-destructive">{(data.reportMissed ? missed : deadlinePassed).replace("{deadline}", formatDateTimeDMY(data.reportDeadline))}</p>}
       {error && !ratingOpen && <p className="text-xs text-destructive">{error}</p>}
       {ratingOpen && <SelfRatingModal pending={submitMut.isPending} serverError={error} onCancel={() => { setError(null); setRatingOpen(false); }} onConfirm={(rating) => submitMut.mutate(rating)} />}

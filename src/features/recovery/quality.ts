@@ -5,6 +5,23 @@ export const recoveryDealerFilters = [
   { value: "DEFAULTER", label: "Defaulter" },
 ] as const;
 
+export type RecoveryDealerFilter = (typeof recoveryDealerFilters)[number]["value"];
+
+/** Dealer Tag filter (multi-select): "A,B" (URL / query) or a list → the valid tags, deduplicated, in the filter's own order. */
+export function parseDealerTagFilter(raw: unknown): RecoveryDealerFilter[] {
+  const parts = (Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : []).map((v) => String(v).trim().toUpperCase());
+  return recoveryDealerFilters.map((f) => f.value).filter((v) => parts.includes(v));
+}
+
+/**
+ * Whether a Recovery Plan dealer passes the Dealer Tag filter. Nothing selected = every ACTIVE dealer (inactive dealers stay hidden,
+ * as before). Several tags = ANY of them; an inactive dealer only shows through the Inactive tag.
+ */
+export function matchesDealerTagFilter(dealer: { inactive: boolean; tags: readonly string[] }, selected: readonly string[]): boolean {
+  if (selected.length === 0) return !dealer.inactive;
+  return selected.some((tag) => (tag === "INACTIVE" || !dealer.inactive) && dealer.tags.includes(tag));
+}
+
 export function recoveryDealerTags(dealer: {
   status: string;
   isActive: boolean;

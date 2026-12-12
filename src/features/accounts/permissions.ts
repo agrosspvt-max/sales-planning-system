@@ -16,6 +16,7 @@ export const ADMIN_MODULES = [
   { id: "schemePlanning", label: "Scheme Planning", group: "Planning", href: "/planning/scheme", actions: [...PLAN, "verify", "upload"] },
   { id: "partyPlanning", label: "Dealer Appointment", group: "Planning", href: "/planning/party", actions: ["read", "approve", "reject", "manage"] }, // "manage" = Territory Mapping writes (mapping, import, Market requests)
   { id: "dailyWork", label: "Daily Work (administrative viewer)", group: "Planning", href: "/daily-work", actions: READ },
+  { id: "autoTaskManagement", label: "Auto Task Management", group: "Planning", href: "/planning/auto-tasks", actions: ["read", "send", "update"] }, // send = send / abandon planning tasks; update = reschedule limits
   { id: "calendar", label: "Calendar", group: "Planning", href: "/planning/calendar", actions: ["read", "create", "update", "delete"] },
   { id: "planImport", label: "Import Seasonal Plan", group: "Planning", href: "/planning/sales/import", actions: IMPORT },
   { id: "salesUpload", label: "Sales Upload", group: "Planning", href: "/planning/sales-upload", actions: IMPORT },

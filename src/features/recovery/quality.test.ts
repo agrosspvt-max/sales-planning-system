@@ -2,7 +2,21 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { testLoader, TestApiError } from "@/features/dealer-tags/test-loader";
-import { calculateBillClearing, calculatePaymentIntervals, openingOutstanding, partialMonthThrough, type RecoveryQualityReport } from "./quality";
+import { calculateBillClearing, calculatePaymentIntervals, matchesDealerTagFilter, openingOutstanding, parseDealerTagFilter, partialMonthThrough, type RecoveryQualityReport } from "./quality";
+import { dealerTagSummary } from "./dealer-tag-filter";
+
+// Dealer Tag filter (multi-select) — parsing, matching and the button text
+assert.deepEqual(parseDealerTagFilter("defaulter, legal,LEGAL,nope"), ["LEGAL", "DEFAULTER"], "valid tags only, deduplicated, in filter order");
+assert.deepEqual(parseDealerTagFilter(undefined), []);
+const activeDefaulter = { inactive: false, tags: ["ACTIVE", "DEFAULTER"] }, inactiveLegal = { inactive: true, tags: ["INACTIVE", "LEGAL"] };
+assert.equal(matchesDealerTagFilter(activeDefaulter, []), true, "nothing ticked = every active dealer");
+assert.equal(matchesDealerTagFilter(inactiveLegal, []), false, "inactive dealers stay hidden by default");
+assert.equal(matchesDealerTagFilter(activeDefaulter, ["LEGAL", "DEFAULTER"]), true, "any of the ticked tags");
+assert.equal(matchesDealerTagFilter(inactiveLegal, ["LEGAL"]), false, "an inactive dealer shows only through Inactive");
+assert.equal(matchesDealerTagFilter(inactiveLegal, ["LEGAL", "INACTIVE"]), true);
+assert.equal(dealerTagSummary([]), "All dealers");
+assert.equal(dealerTagSummary(["DEFAULTER", "LEGAL"]), "Legal, Defaulter");
+assert.equal(dealerTagSummary(["ACTIVE", "LEGAL", "DEFAULTER"]), "3 tags");
 import { recoveryMonthHeading } from "./quality-explanations";
 import { apiPermission } from "@/features/accounts/route-permissions";
 
@@ -165,6 +179,12 @@ async function rejects(promise: Promise<unknown>, status: number, message: strin
   const defaulters = await run({ mode: "month", from: "2026-11", tag: "DEFAULTER" });
   assert.deepEqual(plain(defaulters.rows.map((row) => row.dealerId)), ["d2"]);
   assert.deepEqual(plain(captureCalls.map((c) => c.dealerIds)), [["d2"]]);
+  // Dealer Tag is multi-select: any of the ticked tags
+  const either = await run({ mode: "month", from: "2026-11", tag: "DEFAULTER,ACTIVE" });
+  assert.deepEqual(plain(either.rows.map((row) => row.dealerId)), ["d1", "d2"], "Active OR Defaulter");
+  const inactiveOnly = await run({ mode: "month", from: "2026-11", tag: "INACTIVE" });
+  assert.deepEqual(plain(inactiveOnly.rows.map((row) => row.dealerId)), [], "no inactive dealers here");
+  await assert.rejects(run({ mode: "month", from: "2026-11", tag: "DEFAULTER,BOGUS" }), "an unknown tag is refused");
 
   // With Daybook sync off, no dealer names, aliases or captures are loaded
   const off = service({ daybook: false });

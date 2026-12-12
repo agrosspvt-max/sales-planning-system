@@ -29,6 +29,7 @@ import { cnTasksForOfficerDate, materializedCnTasksForEntries, countUnconfirmedM
 import { getAutoTasksEnabled, getAppointmentPartyPlanningEnabled } from "@/lib/recovery-config";
 import { loadDealerAliasNameMap } from "@/lib/dealer-display-name.server";
 import { type CnTaskDto } from "@/lib/cn-request";
+import { openDuePlanningTaskCount } from "@/features/planning-tasks/service.server";
 import { assertDayOpen, lockDailyWorkDay, readBatchContext, type DailyWorkDb as DbClient, type DailyWorkDayState } from "./day-lock.server";
 import { rolloutEffectiveAt, createLateReportRequest, decideLateReportRequest, listLateRequests, myLateRequests, type LateRequestDto, assertPlanWritable, assertReportWritable, completeLateRequest, loadLateRequestFacts, loadPolicyDeadlines, outstandingReport, recordPolicyOnFirstSubmit, reportWindow } from "./report-policy.server";
 import { hasCombinedDraftRows, isTaskRowKey, splitCombinedDraftRows, submittedManualDealerIds } from "./task-rows.server";
@@ -1901,6 +1902,8 @@ export interface DailyStatusPayload {
   outstandingReport: { date: string; deadline: string; requests: LateRequestDto[]; canRequest: boolean } | null;
   /** The caller's own late-submission requests for THIS report date (newest first). */
   lateRequests: LateRequestDto[];
+  /** Daily Work → Planning: open Admin-sent planning tasks due on or before this date. Each needs Completed / Reschedule / Abandon before the Daily Report can be submitted. */
+  planningTasksOpen: number;
 }
 
 /** The previous calendar day's submitted-plan / finalized-report facts for one owner. Keyed on the owner, so nobody can satisfy another's gate. */
@@ -1992,11 +1995,12 @@ export async function getDailyStatus(ctx: AuthContext, rawDate?: string, targetO
   await materializeCalendarForRead(ctx, officerId, workDate, "PLAN"); // the status (progress bar) must see Calendar tasks too
   const { day } = await readBatchContext(officerId, workDate);
   const now = dailyWorkClock.now();
-  const [{ presence: data, noPlanSet, invalidAppointments }, report, autoTasksEnabled, previous] = await Promise.all([
+  const [{ presence: data, noPlanSet, invalidAppointments }, report, autoTasksEnabled, previous, planningTasksOpen] = await Promise.all([
     sectionFacts(officerId, workDate, day.currentBatchId),
     reportCompletion(prisma, officerId, workDate, day.currentBatchId),
     getAutoTasksEnabled(),
     previousReportGate(prisma, officerId, workDate, now),
+    openDuePlanningTaskCount(prisma, officerId, workDate),
   ]);
   const window = await reportWindow(prisma, officerId, workDate, now);
   const reportDeadlinePassed = !window.open; // closed for writes: past the owner's deadline AND no approved late-submission request
@@ -2011,7 +2015,8 @@ export async function getDailyStatus(ctx: AuthContext, rawDate?: string, targetO
     counts: sectionStatusCounts(statuses),
     canSubmit: day.status === "OPEN" && canSubmitDailyWork(statuses) && !previousReportBlocksPlan(previous.state) && !outstanding,
     hasSubmittedWork: report.hasBatches,
-    canSubmitReport: day.status === "OPEN" && report.complete && !reportDeadlinePassed,
+    canSubmitReport: day.status === "OPEN" && report.complete && !reportDeadlinePassed && planningTasksOpen === 0,
+    planningTasksOpen,
     isFinalized: day.status === "FINALIZED",
     selfRating: day.selfRating,
     reportSections: report.sections,
@@ -2222,6 +2227,8 @@ export async function submitDailyReport(ctx: AuthContext, raw: unknown): Promise
       throw new ApiError(422, formatLabel(L["daily_work.validation.complete_report"], { sections: incomplete.join(", ") }));
     }
     if (report.paymentModeMissing) throw new ApiError(422, L["daily_work.validation.payment_mode_required"]);
+    const planningOpen = await openDuePlanningTaskCount(tx, officerId, workDate);
+    if (planningOpen > 0) throw new ApiError(422, `Mark each Planning task Completed, Reschedule it or Abandon it before submitting the Daily Report (${planningOpen} open).`);
     // Commit the task outcomes in THIS transaction: Completed is recorded as reported, Not Completed — Reschedule moves the same task to its next date, Abandon ends it.
     // Any failure (an invalid draft, a changed task) rolls the whole report back — no partial reschedule / abandon is ever left behind.
     outcomeSummary = await commitTaskOutcomes(tx, ctx, officerId, workDate, currentBusinessDate(dailyWorkClock.now()), L as Record<string, string>);

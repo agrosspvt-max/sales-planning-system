@@ -2083,6 +2083,7 @@ export const DEFAULT_LABELS = {
   "daily_work.section.scheme_conversion": "Scheme Conversion",
   "daily_work.section.visits": "Visits",
   "daily_work.section.others": "Others",
+  "daily_work.section.planning": "Planning",
   // Shared columns (`col.dealer` and `col.pending` are reused from the global column dictionary)
   "daily_work.col.todays_plan": "Today's Plan",
   "daily_work.col.batch": "Batch",

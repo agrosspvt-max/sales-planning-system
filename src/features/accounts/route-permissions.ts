@@ -31,6 +31,7 @@ export function apiPermission(path: string, method: string): Rule | "personal" |
     return null;
   }
   if (p === "audit") return ["audit", "read"];
+  if (p.startsWith("auto-tasks")) return ["autoTaskManagement", read ? "read" : p.endsWith("/settings") ? "update" : "send"];
   // Recording a Billing Exception is its OWN action: a read (or export) grant never allows it.
   if (p.startsWith("reports/last-payment/billing-exceptions") && !read) return ["lastPaymentReport", "create"];
   if (p === "reports/last-payment" || p.startsWith("reports/last-payment/")) return ["lastPaymentReport", p.endsWith("/export") ? "export" : "read"];

@@ -35,6 +35,7 @@ model User {
   approvalActions          ApprovalAction[]
   auditLogs                AuditLog[]
   calendarEntries          CalendarEntry[]             @relation("CalendarEntryOwner")
+  planningTasks            PlanningTask[]              @relation("PlanningTaskOfficer")
   calendarEntriesCreated   CalendarEntry[]             @relation("CalendarEntryCreator")
   calendarNotes            CalendarNote[]              @relation("CalendarNoteOwner")
   cnPaymentEvents          CnPaymentEvent[]            @relation("CnPaymentEventRecordedBy")
@@ -1740,6 +1741,42 @@ model RecoveryWeekSubmission {
 }
 
 /// Week View — one editable row per (recovery dealer, week number 1..5).
+/// Auto Task Management → Daily Work → Planning: an Admin-sent reminder that one plan (Seasonal / Monthly Sales, Monthly / Weekly Recovery, Party Seasonal / Monthly) is still
+/// pending for its owner. `planKey` identifies the plan period (e.g. MONTHLY_RECOVERY:<seasonMonthId>, WEEKLY_RECOVERY:<recoveryPlanId>:<weekNo>); at most one OPEN task per
+/// owner + planKey (enforced in the send transaction). OPEN → COMPLETED (the owner confirmed it, or the plan left draft on its own: completedBy AUTO) | ABANDONED.
+/// The reschedule limits are snapshotted at send time (the Admin default, or the send's override).
+model PlanningTask {
+  id                String    @id @default(cuid())
+  officerId         String
+  planType          String // SEASONAL_SALES | MONTHLY_SALES | MONTHLY_RECOVERY | WEEKLY_RECOVERY | PARTY_SEASONAL | PARTY_MONTHLY
+  planKey           String
+  title             String
+  periodLabel       String
+  taskDate          DateTime  @db.Date
+  originalDate      DateTime  @db.Date
+  status            String    @default("OPEN")
+  rescheduleCount   Int       @default(0)
+  /// [{ "from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "at": ISO, "reason": string|null }] — kept here, NOT in TaskRescheduleEvent (that ledger feeds Daily Work task analysis).
+  rescheduleHistory Json      @default("[]")
+  maxRescheduleDays Int
+  maxReschedules    Int
+  completedAt       DateTime?
+  completedBy       String? // OFFICER | AUTO
+  abandonedAt       DateTime?
+  abandonedById     String?
+  abandonedByName   String?
+  abandonReason     String?
+  createdById       String
+  createdByName     String
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  officer           User      @relation("PlanningTaskOfficer", fields: [officerId], references: [id], onDelete: Restrict)
+
+  @@index([officerId, status, taskDate])
+  @@index([officerId, planKey])
+  @@index([status])
+}
+
 model RecoveryWeekPlan {
   id                   String             @id @default(cuid())
   recoveryPlanDealerId String

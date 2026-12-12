@@ -10,7 +10,7 @@ import { savedPaymentDealer, savedPaymentVoucher, savedBillAllocations, savedSal
 import { recordedLedgerAmounts } from "@/lib/tally-ledger-amounts";
 import {
   calculateBillClearing, calculatePaymentIntervals, openingOutstanding, recoveryDealerSelection,
-  recoveryDealerTags, type MonthlyRecoverySource, type RecoveryQualityReport, type RecoveryReceipt,
+  parseDealerTagFilter, recoveryDealerTags, type MonthlyRecoverySource, type RecoveryQualityReport, type RecoveryReceipt,
 } from "./quality";
 import { loadRecoveryReceiptDays } from "./receipt-days.server";
 
@@ -21,7 +21,12 @@ const filters = z.object({
   season: z.string().min(1).optional(),
   from: monthKey.optional(),
   to: monthKey.optional(),
-  tag: z.enum(["ACTIVE", "INACTIVE", "LEGAL", "DEFAULTER"]).optional(),
+  // Dealer Tag filter (multi-select): "LEGAL,DEFAULTER" → a dealer with ANY of the tags.
+  tag: z.string().max(100).optional().transform((v, c) => {
+    const tags = parseDealerTagFilter(v);
+    if (v?.trim() && tags.length !== v.split(",").filter((x) => x.trim()).length) { c.addIssue({ code: "custom", message: "Unknown dealer tag" }); return z.NEVER; }
+    return tags;
+  }),
   state: z.string().min(1).max(128).optional(),
   officer: z.string().min(1).max(128).optional(),
   detailDealer: z.string().min(1).max(128).optional(),
@@ -197,19 +202,24 @@ export async function getRecoveryQuality(ctx: AuthContext, params: Record<string
     const owner = owners.get(dealer.id);
     return !!owner && (!input.officer || owner === input.officer) && (!input.state || officerStates.get(owner) === input.state);
   });
-  if (input.tag === "LEGAL") {
-    const legal = await prisma.recoveryPlanDealer.findMany({
-      where: {
-        dealerId: { in: dealers.map((d) => d.id) }, noPlan: true, noPlanReason: { equals: "Legal", mode: "insensitive" },
-        recoveryPlan: { ...officerWhere, ...(seasonId ? { seasonId } : {}), seasonMonth: { OR: calendarMonths(months) } },
-      },
-      distinct: ["dealerId"],
-      select: { dealerId: true },
+  const tagFilter = input.tag ?? [];
+  if (tagFilter.length > 0) {
+    const legalIds = new Set<string>();
+    if (tagFilter.includes("LEGAL")) {
+      const legal = await prisma.recoveryPlanDealer.findMany({
+        where: {
+          dealerId: { in: dealers.map((d) => d.id) }, noPlan: true, noPlanReason: { equals: "Legal", mode: "insensitive" },
+          recoveryPlan: { ...officerWhere, ...(seasonId ? { seasonId } : {}), seasonMonth: { OR: calendarMonths(months) } },
+        },
+        distinct: ["dealerId"],
+        select: { dealerId: true },
+      });
+      for (const row of legal) legalIds.add(row.dealerId);
+    }
+    dealers = dealers.filter((d) => {
+      const own = recoveryDealerTags(d);
+      return tagFilter.some((tag) => own.includes(tag) || (tag === "LEGAL" && legalIds.has(d.id)));
     });
-    const legalIds = new Set(legal.map((row) => row.dealerId));
-    dealers = dealers.filter((d) => legalIds.has(d.id) || recoveryDealerTags(d).includes("LEGAL"));
-  } else if (input.tag) {
-    dealers = dealers.filter((d) => recoveryDealerTags(d).includes(input.tag!));
   }
   if (input.detailDealer && !dealers.length) throw new ApiError(404, "This dealer is unavailable for the selected report filters.");
   const pageSize = 50;

@@ -52,7 +52,7 @@ assert.deepEqual(JSON.parse(JSON.stringify(outcomeUnitsPayload([unit({ outcome: 
 // Table layout: Dealer wraps and the outcome column is wide (static wiring of the page).
 const page = readFileSync("src/features/daily-work/daily-work-page.tsx", "utf8");
 assert.ok(page.includes('data-testid="report-columns"') && page.includes('<col className="w-[440px]" />') && page.includes('<col className="w-[190px]" />'), "report colgroup: compact Dealer, wide outcome column");
-assert.ok(page.includes("(compactRecovery || showResults) && \"break-words\""), "long dealer names wrap");
+assert.ok(page.includes("(compactSales || compactRecovery || showResults) && \"break-words\""), "long dealer names wrap");
 // Abandon: a required reason dropdown first (Select a reason…), the explanation box only for Other; the options depend on the section.
 for (const [sec, expected] of [["SALES", ["PRODUCT_UNAVAILABLE", "DEALER_REFUSED", "OTHER"]], ["RECOVERY", ["NO_DUES", "OTHER"]]] as const) {
   section = sec;

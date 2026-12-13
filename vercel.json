@@ -1,0 +1,5 @@
+{
+  "crons": [
+    { "path": "/api/auto-tasks/schedule/run", "schedule": "30 1 * * *" }
+  ]
+}

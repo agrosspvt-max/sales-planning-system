@@ -16,6 +16,7 @@ import { SearchableMultiSelect } from "@/components/ui/searchable-multi-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { scheduleRules, type AutomaticRun, type AutomaticSchedule } from "./automatic-schedule";
 import { DailyTaskLimits } from "./daily-task-limits";
 import type { AutoTaskBoard, AutoTaskBoardRow, SendResult } from "./service.server";
 import { LIMIT_BOUNDS, PENDING_STATUS_LABEL, PLAN_TYPE_LABEL, formatDmy, type PendingStatus, type PlanType } from "./planning-tasks";
@@ -80,6 +81,7 @@ function PlanAutoTasks() {
     <div className="space-y-5">
       {isLoading || !data ? (error ? <p className="text-sm text-destructive">{(error as Error).message}</p> : <Skeleton className="h-64 w-full" />) : (
         <>
+          <AutomaticSendSchedule />
           <RescheduleSettings board={data} onSaved={() => qc.invalidateQueries({ queryKey: BOARD_KEY })} />
           <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-background p-3">
             <FilterBox label="State">
@@ -164,6 +166,18 @@ function PlanAutoTasks() {
               qc.invalidateQueries({ queryKey: BOARD_KEY });
             }} />
           )}
+          {!!data.unavailableTasks?.length && (
+            <details className="rounded-lg border bg-background p-3 text-sm">
+              <summary className="cursor-pointer font-medium">Recently unavailable tasks</summary>
+              <ul className="mt-2 space-y-2">
+                {data.unavailableTasks.map((task) => (
+                  <li key={task.id}>{task.officerName} · {task.title}
+                    <div className="text-muted-foreground">{task.abandonReason}</div>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {abandonRow?.openTask && (
             <AdminAbandonDialog row={abandonRow} onClose={() => setAbandonRow(null)} onDone={() => { setAbandonRow(null); qc.invalidateQueries({ queryKey: BOARD_KEY }); }} />
           )}
@@ -175,6 +189,76 @@ function PlanAutoTasks() {
 
 function FilterBox({ label, children }: { label: string; children: React.ReactNode }) {
   return <div className="w-52 space-y-1"><Label className="text-xs text-muted-foreground">{label}</Label>{children}</div>;
+}
+
+type ScheduleConfig = { schedule: AutomaticSchedule; lastRun: AutomaticRun | null; canUpdate: boolean };
+
+function AutomaticSendSchedule() {
+  const qc = useQueryClient();
+  const key = ["auto-tasks", "schedule"];
+  const config = useQuery<ScheduleConfig>({ queryKey: key, queryFn: () => api.get("/api/auto-tasks/schedule") });
+  const [draft, setDraft] = useState<AutomaticSchedule | null>(null);
+  const [saved, setSaved] = useState(false);
+  const schedule = draft ?? config.data?.schedule;
+  const save = useMutation({
+    mutationFn: (next: AutomaticSchedule) => api.put<AutomaticSchedule>("/api/auto-tasks/schedule", next),
+    onSuccess: (next) => {
+      qc.setQueryData<ScheduleConfig>(key, (current) => current && { ...current, schedule: next });
+      setDraft(null);
+      setSaved(true);
+    },
+  });
+  return (
+    <details className="rounded-lg border bg-background p-3 text-sm">
+      <summary className="cursor-pointer font-medium">Automatic Send Schedule</summary>
+      <p className="mt-2 text-muted-foreground">Runs daily at 7:00 am India time. A day beyond the end of a short month runs on its last day.</p>
+      {config.isError && <p role="alert" className="text-destructive">Unable to load the schedule.</p>}
+      {schedule && (
+        <form className="mt-3 space-y-3" onSubmit={(event) => { event.preventDefault(); save.mutate(schedule); }}>
+          <fieldset disabled={!config.data?.canUpdate || save.isPending} className="space-y-2">
+            {scheduleRules.map(({ key: ruleKey, label }) => (
+              <div key={ruleKey} className="flex flex-wrap items-center gap-3">
+                <label className="flex min-w-56 items-center gap-2">
+                  <input type="checkbox" checked={schedule[ruleKey].enabled} onChange={(event) => {
+                    setSaved(false);
+                    setDraft({ ...schedule, [ruleKey]: { ...schedule[ruleKey], enabled: event.target.checked } });
+                  }} />
+                  {label}
+                </label>
+                <label className="flex items-center gap-2">Day
+                  <Input aria-label={`${label} day of month`} className="w-20" type="number" min={1} max={31} required
+                    value={schedule[ruleKey].day || ""} onChange={(event) => {
+                      setSaved(false);
+                      setDraft({ ...schedule, [ruleKey]: { ...schedule[ruleKey], day: Number(event.target.value) } });
+                    }} />
+                </label>
+              </div>
+            ))}
+          </fieldset>
+          {config.data?.canUpdate && <Button type="submit" size="sm" disabled={!draft || save.isPending}><Save className="h-4 w-4" /> Save schedule</Button>}
+          {saved && <span className="ml-2" role="status">Schedule saved.</span>}
+          {save.error && <p role="alert" className="text-destructive">{save.error.message}</p>}
+        </form>
+      )}
+      {config.data?.lastRun && (
+        <div className="mt-3 space-y-1">
+          <p>Latest run {formatDmy(config.data.lastRun.date)} · {config.data.lastRun.sent} sent · {config.data.lastRun.skipped.length} skipped</p>
+          {!!config.data.lastRun.sentTasks?.length && <details>
+            <summary className="cursor-pointer">Sent tasks</summary>
+            <ul className="mt-1 space-y-1">
+              {config.data.lastRun.sentTasks.map((task, index) => <li key={index}>{task.officerName} · {task.title}</li>)}
+            </ul>
+          </details>}
+          {config.data.lastRun.skipped.length > 0 && <details>
+            <summary className="cursor-pointer">Skipped tasks</summary>
+            <ul className="mt-1 space-y-1">
+              {config.data.lastRun.skipped.map((task, index) => <li key={index}>{task.officerName} · {task.title} · {task.reason}</li>)}
+            </ul>
+          </details>}
+        </div>
+      )}
+    </details>
+  );
 }
 
 function RescheduleSettings({ board, onSaved }: { board: AutoTaskBoard; onSaved: () => void }) {

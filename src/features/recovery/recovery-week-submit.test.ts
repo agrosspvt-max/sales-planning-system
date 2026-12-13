@@ -1,4 +1,4 @@
-/** Recovery Week View: only the current week is open by date, Submit ticks a filled week (no approval), and SR/CN by week. */
+/** Recovery Week View: the planning window opens two days early, Submit ticks a filled week (no approval), and SR/CN by week. */
 import assert from "node:assert/strict";
 import { PlanStatus, Role } from "@prisma/client";
 import type { AuthContext } from "@/lib/http";
@@ -43,7 +43,13 @@ const load = testLoader({
   "@/lib/recovery-config": stub(["getRecoveryConfig"]),
   "@/features/planning/lifecycle.server": { assertLifecycleEditable: () => {}, officerVisibilityWhere: () => ({}), isHiddenFromOfficer: () => false, isHiddenByArchivedParent: () => false },
 });
+const RealDate = Date;
+const fixed = new RealDate("2026-12-10T06:00:00Z").getTime();
+globalThis.Date = new Proxy(RealDate, {
+  construct(target, args) { return Reflect.construct(target, args.length ? args : [fixed]); },
+});
 const service = load<typeof import("./service.server")>("src/features/recovery/service.server.ts");
+globalThis.Date = RealDate;
 const ctx = (userId: string, role: Role): AuthContext => ({ userId, username: userId, role, groupId: null } as AuthContext);
 const so = ctx("so", Role.SALES_OFFICER), admin = ctx("admin", Role.SUPER_ADMIN), rm = ctx("rm", Role.REGIONAL_MANAGER);
 const rejects = async (p: Promise<unknown>, status: number, text: RegExp, message: string) => {
@@ -53,19 +59,19 @@ const rejects = async (p: Promise<unknown>, status: number, text: RegExp, messag
 /* ------------------------------ week locks by date ------------------------------ */
 // 10 Dec 2026 is in Week 2 (8–14).
 const locks = (now: Date) => [...service.computeWeekLocks({ year: 2026, month0: 11 }, new Map(), now).map((w) => `${w.weekNo}:${w.locked ? (w.notStarted ? "future" : "ended") : "open"}`)];
-assert.deepEqual(locks(new Date(2026, 11, 10, 12)), ["1:ended", "2:open", "3:future", "4:future"], "only the current week is open; past and future weeks are locked");
-assert.deepEqual(locks(new Date(2026, 11, 15, 0, 0, 1)), ["1:ended", "2:ended", "3:open", "4:future"], "Week 3 opens when it starts");
+assert.deepEqual(locks(new Date(2026, 11, 10, 12)), ["1:ended", "2:open", "3:future", "4:future"], "future planning windows stay locked until their early opening");
+assert.deepEqual(locks(new Date(2026, 11, 15, 0, 0, 1)), ["1:ended", "2:ended", "3:open", "4:future"], "Week 3 remains open after its normal start");
 assert.deepEqual(locks(new Date(2026, 10, 28)), ["1:future", "2:future", "3:future", "4:future"], "a month that has not started is fully locked");
+assert.deepEqual(locks(new Date("2026-12-05T18:29:59Z")), ["1:open", "2:future", "3:future", "4:future"]);
+assert.deepEqual(locks(new Date("2026-12-05T18:30:00Z")), ["1:open", "2:open", "3:future", "4:future"], "Week 2 opens at midnight IST on 6 December while Week 1 stays open");
+assert.deepEqual(locks(new Date("2026-11-28T18:30:00Z")), ["1:open", "2:future", "3:future", "4:future"], "Week 1 opens in the previous month");
 assert.deepEqual(locks(new Date(2027, 0, 2)), ["1:ended", "2:ended", "3:ended", "4:ended"], "a finished month is fully locked");
 const overridden = service.computeWeekLocks({ year: 2026, month0: 11 }, new Map([[4, false]]), new Date(2026, 11, 10));
 assert.equal(overridden[3].locked, false, "an admin unlock opens a future week");
 
 /* ------------------------------ Submit ------------------------------ */
-const RealDate = Date;
-const clock = (iso: string) => { const fixed = new RealDate(iso).getTime(); (globalThis as { Date: DateConstructor }).Date = class extends RealDate { constructor(...args: unknown[]) { super(...((args.length ? args : [fixed]) as [number])); } static now() { return fixed; } } as DateConstructor; };
 const filled = (name: string, weekPlan: number) => ({ noPlan: false, monthRecoveryPlan: 0, monthRunningRecovery: 0, dealer: { name }, weekPlans: [{ weekNo: 2, weekRecoveryPlan: weekPlan, weekRunningRecovery: 0 }, { weekNo: 4, weekRecoveryPlan: weekPlan, weekRunningRecovery: 0 }] });
 (async () => {
-  clock("2026-12-10T12:00:00");
   try {
     dealers = [filled("Alpha", 100), { noPlan: true, monthRecoveryPlan: null, monthRunningRecovery: null, dealer: { name: "Beta" }, weekPlans: [] }, { noPlan: false, monthRecoveryPlan: 0, monthRunningRecovery: 0, dealer: { name: "Gamma" }, weekPlans: [] }];
     await rejects(service.submitRecoveryWeek(so, "p1", { weekNo: 2 }), 422, /1 remaining \(Gamma\)/, "a dealer without a plan or No Plan blocks Submit");

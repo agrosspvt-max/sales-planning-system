@@ -1,3 +1,4 @@
+import { currentBusinessDate } from "@/lib/daily-work";
 import { recoveryDealerSelection, recoveryDealerTags } from "./quality";
 import { inOpenPlanningPeriod } from "@/lib/open-planning-period";
 import { indiaDay } from "@/features/tally/billwise";
@@ -125,18 +126,15 @@ export function businessWeekDayRange(weekNo: number, year: number, month0: numbe
   return { startDay: WEEK_START_DAY[weekNo] ?? 1, endDay: weekEndDay(weekNo, year, month0) };
 }
 
-/** A week that has not started yet (today is before its first day). */
+/** The planning window starts two calendar days before the business week. */
 function weekNotStarted(weekNo: number, year: number, month0: number, now: Date): boolean {
-  return now.getTime() < new Date(year, month0, WEEK_START_DAY[weekNo] ?? 1).getTime();
+  const opens = new Date(Date.UTC(year, month0, (WEEK_START_DAY[weekNo] ?? 1) - 2)).toISOString().slice(0, 10);
+  return currentBusinessDate(now) < opens;
 }
 
-/**
- * A week is AUTO-locked unless it is the CURRENT week: an ended week is locked, and a future week stays locked
- * until it starts. Only the current week is editable by date; an admin override can unlock any week.
- */
 export function weekAutoLocked(weekNo: number, year: number, month0: number, now: Date): boolean {
-  const end = new Date(year, month0, weekEndDay(weekNo, year, month0), 23, 59, 59, 999);
-  return now.getTime() > end.getTime() || weekNotStarted(weekNo, year, month0, now);
+  const end = new Date(Date.UTC(year, month0, weekEndDay(weekNo, year, month0))).toISOString().slice(0, 10);
+  return currentBusinessDate(now) > end || weekNotStarted(weekNo, year, month0, now);
 }
 
 export interface WeekLockInfo {

@@ -26,7 +26,7 @@ export const PLAN_TYPE_LABEL: Record<PlanType, string> = {
 export type PendingStatus = "NOT_CREATED" | "DRAFT" | "RETURNED";
 export const PENDING_STATUS_LABEL: Record<PendingStatus, string> = { NOT_CREATED: "Not created", DRAFT: "Draft", RETURNED: "Returned" };
 
-export type PlanningTaskStatus = "OPEN" | "COMPLETED" | "ABANDONED";
+export type PlanningTaskStatus = "OPEN" | "COMPLETED" | "ABANDONED" | "UNAVAILABLE";
 
 export interface RescheduleLimits { maxRescheduleDays: number; maxReschedules: number }
 export const DEFAULT_RESCHEDULE_LIMITS: RescheduleLimits = { maxRescheduleDays: 7, maxReschedules: 3 };
@@ -89,6 +89,28 @@ export const planKeys = {
 export function planTypeOfKey(planKey: string): PlanType | null {
   const t = planKey.split(":")[0] as PlanType;
   return (PLAN_TYPES as readonly string[]).includes(t) ? t : null;
+}
+
+/** Evidence of submission is independent of whether the task still appears on the work list. */
+export function hasSubmittedPlan(input: PendingInput, officerId: string, planKey: string): boolean {
+  const [type, id, week] = planKey.split(":");
+  const submitted = (status: string) => ["PENDING_RM", "PENDING_ADMIN", "PENDING_APPROVAL", "APPROVED"].includes(status);
+  switch (type) {
+    case "SEASONAL_SALES":
+      return input.seasonPlans.some((p) => p.officerId === officerId && p.seasonId === id && submitted(p.status));
+    case "MONTHLY_SALES":
+      return input.monthlyPlans.some((p) => p.officerId === officerId && p.seasonMonthId === id && submitted(p.status));
+    case "MONTHLY_RECOVERY":
+      return input.recoveryPlans.some((p) => p.officerId === officerId && p.seasonMonthId === id && submitted(p.status));
+    case "WEEKLY_RECOVERY":
+      return input.recoveryPlans.some((p) => p.officerId === officerId && p.id === id && p.submittedWeeks.includes(Number(week)));
+    case "PARTY_SEASONAL":
+      return input.partySeasonal.some((p) => p.ownerId === officerId && p.seasonId === id && submitted(p.approvalStatus));
+    case "PARTY_MONTHLY":
+      return input.partyMonthly.some((p) => p.ownerId === officerId && p.seasonMonthId === id && submitted(p.approvalStatus));
+    default:
+      return false;
+  }
 }
 
 function draftStatus(statuses: readonly string[], returned: readonly string[]): PendingStatus | null {

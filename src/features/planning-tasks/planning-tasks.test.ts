@@ -102,15 +102,19 @@ const matches = (t: Task, w: Where = {}): boolean => Object.entries(w).every(([k
   return t[k] === v;
 });
 let seq = 0;
+let periodClosed = false;
+const lockKeys: string[] = [];
+const weekLocks: { weekNo: number; locked: boolean }[] = [];
+
 const db = {
-  season: { findMany: async () => state.seasons.map((s) => ({ id: s.id, name: "Rabi", year: 2026, months: s.months })) },
+  season: { findMany: async ({ where }: { where: { status?: string } }) => periodClosed && where.status ? [] : state.seasons.map((s) => ({ id: s.id, name: "Rabi", year: 2026, months: s.months })) },
   user: {
     findMany: async ({ where }: { where: { id?: { in: string[] } } }) => state.officers.filter((o) => !where.id || where.id.in.includes(o.id)).map((o) => ({ id: o.id, name: o.name, role: o.role, group: o.stateId ? { id: o.stateId, name: o.stateName } : null })),
     findUnique: async () => ({ name: "Admin One" }),
   },
   seasonPlan: { findMany: async () => state.seasonPlans },
   monthlyPlan: { findMany: async () => state.monthlyPlans },
-  recoveryPlan: { findMany: async () => state.recoveryPlans.map((r) => ({ ...r, weekSubmissions: r.submittedWeeks.map((weekNo) => ({ weekNo })) })) },
+  recoveryPlan: { findMany: async () => state.recoveryPlans.map((r) => ({ ...r, weekLocks, cutoffDate: new Date("2026-11-30"), season: { startMonth: 12, startYear: 2026 }, seasonMonth: { order: 1, calendarMonth: 12, calendarYear: 2026 }, weekSubmissions: r.submittedWeeks.map((weekNo) => ({ weekNo })) })) },
   seasonalPlan: { findMany: async () => [] },
   partyMonthlyPlan: { findMany: async () => [] },
   userGroup: { findMany: async () => [{ id: "mp", name: "MP" }, { id: "up", name: "UP" }] },
@@ -131,7 +135,7 @@ const db = {
     },
     updateMany: async ({ where, data }: { where: Where; data: Record<string, unknown> }) => { const hit = tasks.filter((t) => matches(t, where)); hit.forEach((t) => Object.assign(t, data)); return { count: hit.length }; },
   },
-  $executeRaw: async () => 0,
+  $executeRaw: async (sql: { values: string[] }) => { lockKeys.push(sql.values[0]); return 0; },
   $queryRaw: async (sql: { values: unknown[] }) => tasks.filter((t) => t.id === sql.values[0]).map((t) => ({ id: t.id })),
 };
 const prisma = { ...db, $transaction: async (fn: (tx: typeof db) => unknown) => fn(db) };
@@ -170,6 +174,7 @@ const rejects = async (p: Promise<unknown>, status: number, text: RegExp, messag
     { officerId: "so", planKey: "MONTHLY_SALES:dec" }, { officerId: "so", planKey: "MONTHLY_RECOVERY:dec" }, { officerId: "so", planKey: "MONTHLY_SALES:jan" },
   ], taskDate: "2026-12-10" });
   assert.equal(sent.sent, 2);
+  assert.deepEqual(lockKeys.slice(-3), [...lockKeys.slice(-3)].sort(), "overlapping batches acquire locks in a consistent order");
   assert.deepEqual([...sent.skipped.map((s) => s.reason)], ["No longer pending"], "an approved plan is not sent");
   const salesTask = tasks.find((t) => t.planKey === "MONTHLY_SALES:dec")!;
   assert.equal(salesTask.title, "Monthly Sales Plan for December 2026 is pending");
@@ -231,5 +236,21 @@ const rejects = async (p: Promise<unknown>, status: number, text: RegExp, messag
   assert.equal(third.status, "COMPLETED");
   assert.equal(third.completedBy, "AUTO");
   assert.ok(audits.some((a) => /Sent 2 planning tasks for 10-12-2026/.test(a)));
+  state.recoveryPlans[0]!.status = "APPROVED";
+  const weeklyKey = "WEEKLY_RECOVERY:rp-dec:2";
+  assert.equal((await service.sendPlanningTasks(admin, {
+    items: [{ officerId: "so", planKey: weeklyKey }], taskDate: "2026-12-13",
+  })).sent, 1);
+  service.planningTaskClock.now = () => new Date("2026-12-15T06:00:00Z");
+  assert.equal((await service.listMyPlanningTasks(so)).due[0]?.needsUnlock, true);
+  assert.equal(await service.openDuePlanningTaskCount(prisma as never, "so", "2026-12-15"), 0);
+  weekLocks.push({ weekNo: 2, locked: false });
+  assert.equal(await service.openDuePlanningTaskCount(prisma as never, "so", "2026-12-15"), 1);
+  periodClosed = true;
+  await service.reconcilePlanningTasks(prisma as never);
+  const closed = tasks.find((t) => t.planKey === weeklyKey)!;
+  assert.equal(closed.status, "UNAVAILABLE");
+  assert.equal(closed.completedAt, null);
+  assert.match(String(closed.abandonReason), /period closed/);
   console.log("planning-tasks.test: ok");
 })().catch((e) => { console.error(e); process.exit(1); });

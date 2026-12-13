@@ -71,6 +71,7 @@ export function PlanningTasksSection({ workDate, locked }: { workDate: string; l
               <TableRow key={t.id} data-task-id={t.id}>
                 <TableCell>
                   <div className="font-medium">{t.title}</div>
+                  {t.needsUnlock && <Badge variant="warning">Needs admin unlock</Badge>}
                   <div className="text-xs text-muted-foreground">{PLAN_TYPE_LABEL[t.planType]} · {t.periodLabel}</div>
                 </TableCell>
                 <TableCell>

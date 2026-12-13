@@ -810,8 +810,8 @@ function WeekView({ detail, visibleDealers, isAdmin, canSubmit = false, onAdminE
           const tip = isAdmin
             ? "Click to unlock/lock this week"
             : locked
-              ? (lock?.overridden ? "Locked by Admin override" : lock?.notStarted ? "Locked until this week starts" : "Locked because this week has ended")
-              : (lock?.overridden ? "Unlocked by Admin override" : "Editable — this week has not ended");
+              ? (lock?.overridden ? "Locked by Admin override" : lock?.notStarted ? "Locked until the planning window opens" : "Locked because this week has ended")
+              : (lock?.overridden ? "Unlocked by Admin override" : "Editable — the planning window is open");
           return (
             <span
               key={wk}
@@ -861,7 +861,7 @@ function WeekView({ detail, visibleDealers, isAdmin, canSubmit = false, onAdminE
         <p className="sticky left-0 text-xs text-muted-foreground">Week View is locked in this state.</p>
       ) : selectedLocked ? (
         <p className="sticky left-0 text-xs text-warning">
-          Week {weekNo} is locked{selectedLock?.overridden ? " by an Admin override" : selectedLock?.notStarted ? " until it starts" : " — this week has ended"} — read-only. Values are preserved.
+          Week {weekNo} is locked{selectedLock?.overridden ? " by an Admin override" : selectedLock?.notStarted ? " until its planning window opens" : " — this week has ended"} — read-only. Values are preserved.
           {isAdmin ? " Click its lock icon to unlock." : ""}
         </p>
       ) : (

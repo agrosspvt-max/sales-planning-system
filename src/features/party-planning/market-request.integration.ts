@@ -139,7 +139,7 @@ async function main() {
     same(ids(await svc.listMarketRequestsFiltered(ADMIN, "review", { stateId: st.id, requesterIds: [twinA.id, twinB.id] })), [r1.id, r2.id, r3.id].sort(), "two requesters → either");
     // Invalid / out-of-scope ids are dropped, never trusted: switching State prunes selections that no longer apply.
     const stale = await svc.listMarketRequestsFiltered(ADMIN, "review", { stateId: other.id, districtIds: [balod.id, foreign.id], requesterIds: [twinA.id, lone.id, "bogus"] });
-    same(stale.applied, { stateId: other.id, districtIds: [foreign.id], requesterIds: [lone.id] }, "selections from another State are removed; valid ones are kept");
+    same(stale.applied, { stateId: other.id, districtIds: [foreign.id], requesterIds: [lone.id], marketKeys: [] }, "selections from another State are removed; valid ones are kept");
     same(ids(stale), [r5.id]);
     assert.equal((await svc.listMarketRequestsFiltered(ADMIN, "review", { stateId: "nope" })).applied.stateId, "", "an unknown State is ignored (All States)");
     same(ids(await svc.listMarketRequestsFiltered(ADMIN, "review", { districtIds: ["x'; DROP TABLE", "y"] })), all, "garbage ids filter nothing and break nothing");
@@ -179,6 +179,13 @@ async function main() {
     assert.equal(await state(), snapshot, "filtering changed no request");
     assert.equal(await prisma.market.count(), 0);
     // Approval after filtering still targets the chosen request.
+    const longName = "Long Market " + "x".repeat(90);
+    const long = await svc.createMarketRequest(SO, { districtId: balod.id, marketName: longName, potential: "A", numberOfParties: 1 });
+    const key = longName.toLowerCase();
+    const filtered = await svc.listMarketRequestsFiltered(SO, "mine", { stateId: st.id, marketKeys: [key] });
+    same(filtered.applied.marketKeys, [key], "valid market key longer than 64 characters is applied");
+    same(ids(filtered), [long.id], "long market key correctly narrows the rows");
+    await prisma.marketRequest.delete({ where: { id: long.id } });
     const target = (await svc.listMarketRequestsFiltered(ADMIN, "review", { stateId: st.id, districtIds: [durg.id] })).items[0]!;
     await svc.actOnMarketRequest(ADMIN, target.id, { action: "approve" });
     same((await prisma.marketRequest.findMany({ where: { status: "APPROVED" } })).map((r) => r.id), [r2.id], "only the filtered-and-chosen request was approved");

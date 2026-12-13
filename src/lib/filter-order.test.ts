@@ -26,7 +26,7 @@ before(calendar, "aria-label={L.allStates}", "aria-label={L.salesOfficer}", "Cal
 assert.ok(calendar.includes('onChange={(e) => { setGroupId(e.target.value); setOfficerId(""); }}'), "Calendar: State clears the officer");
 // Performance → Tasks: State → Employee (State change clears the employee).
 const tasks = read("src/features/tasks/task-analysis-view.tsx");
-before(tasks, "<Label>{L.state}</Label>", "<Label>{L.employee}</Label>", "Tasks");
+before(tasks, "<Label>{L.state}</Label>", "ariaLabel={L.employee}", "Tasks");
 assert.ok(tasks.includes('set({ groupId: e.target.value, officerId: "", focusDate: null })'), "Tasks: State clears the employee");
 // Admin Daily Work viewer: State → Sales Officer.
 const viewer = read("src/features/daily-work/admin-daily-work-viewer.tsx");
@@ -39,9 +39,10 @@ assert.ok(coverage.includes('setGroupId(e.target.value); setOfficerId("");'), "D
 const payments = read("src/features/schemes/scheme-payments-page.tsx");
 before(payments, "<Label>State</Label>", "<Label>Sales Officer</Label>", "Payments");
 assert.ok(payments.includes('setState(e.target.value); setOfficerId("");') && payments.includes('p.set("stateId", state)'), "Payments: State (by id) clears the officer");
-// Vacant Market: State dropdown above the table; District / Requested by are column-header filters.
+// Vacant Market: State → Sales Officer → Market.
 const vacant = territory.slice(territory.indexOf("export function AddMarket("));
-before(vacant, 'ariaLabel={T.stateLabel}', "<ColumnFilterHeader", "Vacant Market");
+before(vacant, 'ariaLabel={T.stateLabel}', "aria-label={L.officer}", "Vacant Market");
+before(vacant, "aria-label={L.officer}", "ariaLabel={L.market}", "Vacant Market");
 // The server never lets a filter widen the scope.
 const paymentsServer = read("src/features/schemes/scheme-payments.server.ts");
 assert.ok(!/\.\.\.\(f\.officerId \? \{ salesOfficerId/.test(paymentsServer) && paymentsServer.includes("AND: [inScope"), "Payments: the officer / State filters are ANDed with the caller's scope");

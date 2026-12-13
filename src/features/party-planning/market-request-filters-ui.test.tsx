@@ -38,7 +38,7 @@ const load = testLoader({
   "@/components/ui/button": { Button: (p: { children?: React.ReactNode; onClick?: () => void }) => { if (typeof p.children === "string") clicks[p.children] = p.onClick!; return <button>{p.children}</button>; } },
 });
 const { AddMarket } = load("src/features/party-planning/territory-mapping-page.tsx") as { AddMarket: React.ComponentType<{ role: Role }> };
-const render = (role = Role.SUPER_ADMIN) => { cursor = 0; headers = []; states = []; const h = renderToStaticMarkup(<AddMarket role={role} />); hooks.length = cursor; return h; };
+const render = (role: Role = Role.SUPER_ADMIN) => { cursor = 0; headers = []; states = []; const h = renderToStaticMarkup(<AddMarket role={role} />); hooks.length = cursor; return h; };
 const same = (a: unknown, b: unknown, m?: string) => assert.equal(JSON.stringify(a), JSON.stringify(b), m);
 const last = () => decodeURIComponent(urls[urls.length - 1]!);
 
@@ -91,4 +91,13 @@ same(filterColumnOptions(opts, "RAIG").map((o) => o.value), ["u2", "u3"], "searc
 same(filterColumnOptions(opts, "chittra").map((o) => o.value), ["u1", "u2"], "search by requester name");
 same(filterColumnOptions(opts, "zzz"), [], "no match → nothing (never a new value)");
 same(filterColumnOptions(opts, "  ").map((o) => o.value), ["u1", "u2", "u3"]);
+// State → Sales Officer → Market, as in Existing Markets.
+list = { ...FULL, markets: [{ id: "atomic", name: "Atomic" }, { id: "balod", name: "Balod Bazar" }] };
+html = render();
+const marketBox = states.find((x) => (x as { ariaLabel?: string }).ariaLabel === "Market")!;
+same(marketBox.options.map((o) => o.label), ["All Markets", "Atomic", "Balod Bazar"], "a searchable Market filter defaulting to All Markets");
+assert.ok(html.includes('aria-label="Sales Officer"') && html.includes(">All Sales Officers<") && html.includes(">Chittranjan<"), "a Sales Officer filter for Admin / RM");
+marketBox.onChange("atomic"); html = render();
+assert.ok(last().includes("market=atomic"), "the Market filter is applied by the server");
+assert.ok(!render(Role.SALES_OFFICER).includes('aria-label="Sales Officer"'), "a Sales Officer sees no Sales Officer filter");
 console.log("market-request-filters-ui.test.tsx — all assertions passed");

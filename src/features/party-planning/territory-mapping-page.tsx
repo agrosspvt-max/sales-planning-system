@@ -50,8 +50,8 @@ interface MarketRequest {
 interface RequestFilterChoice { id: string; name: string }
 interface RequesterChoice { id: string; name: string; territory: string | null }
 interface MarketRequestList {
-  items: MarketRequest[]; states: RequestFilterChoice[]; districts: RequestFilterChoice[]; requesters: RequesterChoice[];
-  applied: { stateId: string; districtIds: string[]; requesterIds: string[] };
+  items: MarketRequest[]; states: RequestFilterChoice[]; districts: RequestFilterChoice[]; requesters: RequesterChoice[]; markets?: RequestFilterChoice[];
+  applied: { stateId: string; districtIds: string[]; requesterIds: string[]; marketKeys?: string[] };
 }
 interface ImportPreview { sheetNames: string[]; sheet: string | null; needsSheet: boolean; error: string | null; plan: ImportPlanRow[]; summary: ImportSummary | null }
 interface ImportResult { applied: number; noChange: number; skippedUnmatched: number; skippedAmbiguous: number; rejectedInvalid: number; duplicates: number; marketsCreated: number; skippedUnknownDistrict: number }
@@ -556,7 +556,10 @@ export function AddMarket({ role }: { role: Role }) {
   const L = {
     serial: useLabel("party_planning.territory.col.serial_no"), name: useLabel("party_planning.territory.field.market_name"), potential: useLabel("party_planning.territory.field.market_potential"),
     district: useLabel("party_planning.territory.col.district"), parties: useLabel("party_planning.territory.field.number_of_parties"), send: useLabel("party_planning.territory.action.send_request"),
+    officer: useLabel("party_planning.territory.filter.sales_officer"), allOfficers: useLabel("party_planning.territory.filter.all_sales_officers"),
+    market: useLabel("party_planning.territory.col.market"), searchMarket: useLabel("party_planning.territory.filter.search_market"), noMarkets: useLabel("party_planning.territory.filter.no_markets"), allMarkets: useLabel("party_planning.territory.all_markets"),
   };
+  const showOfficer = canReview; // RM / Admin, as in Existing Markets (a Sales Officer only sees their own requests)
   const T = useLabels({ sent: "party_planning.territory.msg.request_sent", review: "party_planning.territory.view.review", mine: "party_planning.territory.view.mine", history: "party_planning.territory.view.history", requestedBy: "party_planning.common.requested_by",
     date: "party_planning.territory.col.date", status: "party_planning.territory.col.status", decision: "party_planning.common.decision", action: "party_planning.territory.col.action", empty: "party_planning.territory.empty_requests", select: "party_planning.territory.placeholder.select", selectDistrict: "party_planning.territory.placeholder.select_district", noDistrictResults: "party_planning.territory.msg.no_district_results",
     noTerritory: "party_planning.territory.requester.no_territory", stateLabel: "party_planning.territory.filter.state", allStates: "party_planning.territory.filter.all_states", searchState: "party_planning.territory.filter.search_state", noStateResults: "party_planning.territory.filter.no_state_results",
@@ -589,12 +592,14 @@ export function AddMarket({ role }: { role: Role }) {
   const [stateId, setStateId] = useState("");
   const [districtIds, setDistrictIds] = useState<string[]>([]);
   const [requesterIds, setRequesterIds] = useState<string[]>([]);
+  const [marketKeys, setMarketKeys] = useState<string[]>([]);
   const query = new URLSearchParams({ view });
   if (stateId) query.set("stateId", stateId);
   districtIds.forEach((id) => query.append("districtId", id));
   requesterIds.forEach((id) => query.append("requesterId", id));
+  marketKeys.forEach((k) => query.append("market", k));
   const { data: list, isLoading } = useQuery<MarketRequestList>({
-    queryKey: ["market-requests", view, stateId, districtIds, requesterIds], queryFn: () => api.get<MarketRequestList>(`/api/territory-mapping/market-requests?${query.toString()}`), placeholderData: keepPreviousData,
+    queryKey: ["market-requests", view, stateId, districtIds, requesterIds, marketKeys], queryFn: () => api.get<MarketRequestList>(`/api/territory-mapping/market-requests?${query.toString()}`), placeholderData: keepPreviousData,
   });
   const requests = list?.items;
   // A selection that is no longer a valid choice (State or tab changed) is dropped; valid ones are kept — nothing invisible can hide every row.
@@ -603,9 +608,13 @@ export function AddMarket({ role }: { role: Role }) {
     if (list.applied.stateId !== stateId) setStateId(list.applied.stateId);
     if (list.applied.districtIds.length !== districtIds.length) setDistrictIds(list.applied.districtIds);
     if (list.applied.requesterIds.length !== requesterIds.length) setRequesterIds(list.applied.requesterIds);
+    if ((list.applied.marketKeys?.length ?? 0) !== marketKeys.length) setMarketKeys(list.applied.marketKeys ?? []);
   }, [list]); // eslint-disable-line react-hooks/exhaustive-deps
-  const filtered = stateId !== "" || districtIds.length > 0 || requesterIds.length > 0;
-  const clearFilters = () => { setStateId(""); setDistrictIds([]); setRequesterIds([]); };
+  const filtered = stateId !== "" || districtIds.length > 0 || requesterIds.length > 0 || marketKeys.length > 0;
+  const clearFilters = () => { setStateId(""); setDistrictIds([]); setRequesterIds([]); setMarketKeys([]); };
+  // State → Sales Officer → Market (as in Existing Markets): a parent change clears its dependents; the server re-validates every id anyway.
+  const changeState = (v: string) => { setStateId(v); setRequesterIds([]); setMarketKeys([]); };
+  const changeOfficer = (v: string) => { setRequesterIds(v ? [v] : []); setMarketKeys([]); };
   const act = useMutation({
     mutationFn: (v: { id: string; action: "approve" | "reject"; reason?: string }) => api.post(`/api/territory-mapping/market-requests/${v.id}/act`, { action: v.action, reason: v.reason }),
     onSuccess: () => { setRejecting(null); qc.invalidateQueries({ queryKey: ["market-requests"] }); qc.invalidateQueries({ queryKey: ["territory-markets"] }); },
@@ -630,7 +639,19 @@ export function AddMarket({ role }: { role: Role }) {
         <div className="flex flex-wrap items-end gap-3" data-testid="market-filters">
           <div className="w-full space-y-1 sm:w-64">
             <Label>{T.stateLabel}</Label>
-            <SearchableSelect ariaLabel={T.stateLabel} options={[{ value: "", label: T.allStates }, ...(list?.states ?? []).map((st) => ({ value: st.id, label: st.name }))]} value={stateId} onChange={(v) => setStateId(v)} placeholder={T.allStates} emptyText={T.noStateResults} />
+            <SearchableSelect ariaLabel={T.stateLabel} options={[{ value: "", label: T.allStates }, ...(list?.states ?? []).map((st) => ({ value: st.id, label: st.name }))]} value={stateId} onChange={changeState} placeholder={T.allStates} emptyText={T.noStateResults} />
+          </div>
+          {showOfficer && (
+            <div className="space-y-1">
+              <Label>{L.officer}</Label>
+              <NativeSelect className="w-52" aria-label={L.officer} value={requesterIds.length === 1 ? requesterIds[0] : ""} onChange={(e) => changeOfficer(e.target.value)}
+                options={[{ value: "", label: requesterIds.length > 1 ? `${requesterIds.length} selected` : L.allOfficers }, ...(list?.requesters ?? []).map((r) => ({ value: r.id, label: r.name }))]} />
+            </div>
+          )}
+          <div className="space-y-1">
+            <Label>{L.market}</Label>
+            <SearchableSelect className="w-60" ariaLabel={L.market} placeholder={L.searchMarket} emptyText={L.noMarkets} value={marketKeys.length === 1 ? marketKeys[0]! : ""} onChange={(v) => setMarketKeys(v ? [v] : [])}
+              options={[{ value: "", label: L.allMarkets }, ...(list?.markets ?? []).map((m) => ({ value: m.id, label: m.name }))]} />
           </div>
           {filtered && <Button variant="outline" size="sm" onClick={clearFilters} data-testid="clear-filters">{T.clear}</Button>}
           {list && <p className="pb-2 text-sm text-muted-foreground" data-testid="result-count">{fill(T.count, { n: list.items.length })}</p>}

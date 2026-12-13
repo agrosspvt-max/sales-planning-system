@@ -618,18 +618,20 @@ export async function listMarketRequests(ctx: AuthContext, view: MarketRequestVi
 
 /* ---- State / District / Requested By filters (Vacant Market requests) ---- */
 
-export interface MarketRequestFilterInput { stateId?: string; districtIds?: string[]; requesterIds?: string[] }
+export interface MarketRequestFilterInput { stateId?: string; districtIds?: string[]; requesterIds?: string[]; marketKeys?: string[] }
 export interface FilterChoice { id: string; name: string }
 export interface RequesterChoice { id: string; name: string; territory: string | null }
 export interface MarketRequestList {
   items: MarketRequestDto[];
   /** Choices, all derived from the caller's authorized rows of THIS view: States → Districts of the chosen State → Requesters with a request in the chosen State. */
   states: FilterChoice[]; districts: FilterChoice[]; requesters: RequesterChoice[];
+  /** Market names (id = normalized name key) of the requests in the chosen State and, when chosen, by the chosen Sales Officers — State → Sales Officer → Market, as in Existing Markets. */
+  markets: FilterChoice[];
   /** The filters actually applied after validation (an id outside the choices is dropped, never trusted). */
-  applied: { stateId: string; districtIds: string[]; requesterIds: string[] };
+  applied: { stateId: string; districtIds: string[]; requesterIds: string[]; marketKeys: string[] };
 }
 const sortByName = <T extends { name: string }>(a: T, b: T) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || 0;
-const idList = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && x.length > 0 && x.length <= 64))] : []);
+const idList = (v: unknown, maxLength = 64): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && x.length > 0 && x.length <= maxLength))] : []);
 
 /**
  * The caller's rows for a view, narrowed by State AND District AND Requested By (OR within a column). The State of a request is its DISTRICT's State (District → UserGroup),
@@ -640,7 +642,7 @@ export async function listMarketRequestsFiltered(ctx: AuthContext, view: MarketR
   const base = await requestScopeWhere(ctx, view);
   const facts = await prisma.marketRequest.findMany({
     where: base,
-    select: { districtId: true, requesterId: true, district: { select: { id: true, name: true, groupId: true, group: { select: { id: true, name: true } } } }, requester: { select: { id: true, name: true, territory: true } } },
+    select: { districtId: true, requesterId: true, nameKey: true, marketName: true, district: { select: { id: true, name: true, groupId: true, group: { select: { id: true, name: true } } } }, requester: { select: { id: true, name: true, territory: true } } },
   });
   const states = new Map<string, FilterChoice>();
   for (const f of facts) if (f.district) states.set(f.district.group.id, { id: f.district.group.id, name: f.district.group.name });
@@ -654,6 +656,9 @@ export async function listMarketRequestsFiltered(ctx: AuthContext, view: MarketR
   }
   const districtIds = idList(raw.districtIds).filter((id) => districts.has(id));
   const requesterIds = idList(raw.requesterIds).filter((id) => requesters.has(id));
+  const markets = new Map<string, FilterChoice>();
+  for (const f of inState) if (!requesterIds.length || requesterIds.includes(f.requesterId)) markets.set(f.nameKey, { id: f.nameKey, name: f.marketName });
+  const marketKeys = idList(raw.marketKeys, MARKET_NAME_MAX).filter((k) => markets.has(k));
   // Alphabetical by territory (those without one last), then by requester name; the identity is always the user id, so two requesters of one territory stay two options.
   const requesterChoices: RequesterChoice[] = [...requesters.values()].map((r) => ({ id: r.id, name: r.name, territory: territoryText(r.territory) })).sort((a, b) => {
     if ((a.territory === null) !== (b.territory === null)) return a.territory === null ? 1 : -1;
@@ -664,11 +669,12 @@ export async function listMarketRequestsFiltered(ctx: AuthContext, view: MarketR
   if (stateId) and.push({ district: { is: { groupId: stateId } } });
   if (districtIds.length) and.push({ districtId: { in: districtIds } });
   if (requesterIds.length) and.push({ requesterId: { in: requesterIds } });
+  if (marketKeys.length) and.push({ nameKey: { in: marketKeys } });
   const rows = await prisma.marketRequest.findMany({ where: { AND: and }, include: REQUEST_INCLUDE, orderBy: { createdAt: "desc" }, take: 500 });
   return {
     items: await toRequestDtos(rows),
-    states: [...states.values()].sort(sortByName), districts: [...districts.values()].sort(sortByName), requesters: requesterChoices,
-    applied: { stateId, districtIds, requesterIds },
+    states: [...states.values()].sort(sortByName), districts: [...districts.values()].sort(sortByName), requesters: requesterChoices, markets: [...markets.values()].sort(sortByName),
+    applied: { stateId, districtIds, requesterIds, marketKeys },
   };
 }
 

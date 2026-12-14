@@ -20,6 +20,7 @@ import {
  *  AUTO   • Billing Exception Recovery task (BillingExceptionTask)            — completed when its exception is Resolved by a payment
  *         • CN Recovery task (CnPaymentEvent with a date + amount)             — completed when the task was closed by a reported / verified payment outcome
  *         • legacy CN follow-up task (CnRequest without payment tracking)      — completed once the CN is no longer "Accepted, not posted"
+ *         • Planning task (PlanningTask)                                     — completed only when the linked plan is submitted
  *  MANUAL • Calendar task (CalendarEntry kind TASK, any section)                — completed when its Daily Work report is FINALIZED and the linked row met its target
  *         • the manual part of a submitted Daily Work Sales / Recovery row     — plan minus every automatic / calendar contribution (> 0), same completion rule
  *        • Dealer Appointment: each valid planned appointment row (a Calendar appointment is that Calendar task, counted once); completed only by "Appointed"
@@ -27,7 +28,7 @@ import {
  *        • Scheme Conversion (only while the feature is enabled): each planned row; completed by "Yes"
  *        Completion of Manual work = a finalized report whose result met the target (Sales / Recovery: Actual ≥ Planned). Automatic tasks keep their authoritative payment resolution.
  * Reminders, meetings, ordinary Others notes, blank rows, No Plan sections and unsubmitted drafts are NOT tasks. "In Daily Work", materialized, confirmed or plan-submitted never means Completed, and a reschedule never does.
- * No source here supports cancelled / withdrawn tasks today; the status exists and is kept distinct for when one does.
+ * Planning tasks closed as unavailable appear as Cancelled.
  *
  * DATE MEANINGS (never mixed): ORIGINAL = the task's original scheduled date (Original Due Date; permanent); the CURRENT scheduled date is separate; RESCHEDULED_ON = the business
  * (Asia/Kolkata) date a date change was MADE. Scope is decided by the caller's authoritative Performance population (SO self / RM team / Admin all, State and employee narrowing only).
@@ -36,7 +37,7 @@ import {
 export interface TaskScopePerson { id: string; name: string; role: string; groupId: string | null; groupName: string | null }
 export interface TaskScope { population: TaskScopePerson[]; officers: { id: string; name: string }[]; states: { id: string; name: string }[] }
 
-export type TaskSource = "BILLING_EXCEPTION" | "CN_PAYMENT" | "CN_LEGACY" | "CALENDAR_ENTRY" | "DAILY_WORK_ROW" | "DAILY_WORK_VISIT";
+export type TaskSource = "BILLING_EXCEPTION" | "CN_PAYMENT" | "CN_LEGACY" | "CALENDAR_ENTRY" | "DAILY_WORK_ROW" | "DAILY_WORK_VISIT" | "PLANNING_TASK";
 /** Visit tasks are one TARGET per category (never one task per visit). */
 export type VisitCategory = "DEALER_VISITS" | "NEW_PARTY_VISITS";
 export interface TaskRow {
@@ -208,6 +209,32 @@ const visitsSql = (owners: readonly string[] | null, window: { from: string; to:
   CROSS JOIN LATERAL (VALUES ('DEALER_VISITS', v."pd", v."ad", v."pd" - v."cd"), ('NEW_PARTY_VISITS', v."pn", v."an", v."pn" - v."cn")) AS cat("code", "planned", "actual", "remaining")
   WHERE cat."remaining" > 0`;
 
+const planningHistory = Prisma.sql`CASE WHEN jsonb_typeof(t."rescheduleHistory") = 'array' THEN t."rescheduleHistory" ELSE '[]'::jsonb END`;
+
+const planningSql = () => Prisma.sql`
+  SELECT 'PLANNING_TASK' AS "sourceType", t."id" AS "taskId", t."officerId" AS "ownerId",
+    NULL::text AS "dealerId", NULL::text AS "dealerName", NULL::text AS "marketName", t."title" AS "description",
+    NULL::text AS "amount", 'PLANNING' AS "section", NULL::text AS "entryType", NULL::text AS "schemeName", 'AUTO' AS "taskType",
+    NULL::text AS "category", NULL::text AS "target", t."originalDate"::text AS "originalDate", true AS "originalVerified",
+    t."taskDate"::text AS "currentDate", t."rescheduleCount" AS "moves",
+    (jsonb_array_length(${planningHistory}) <> t."rescheduleCount") AS "gap",
+    (t."status" = 'COMPLETED') AS "completed", (t."status" = 'UNAVAILABLE') AS "cancelled",
+    (t."status" = 'ABANDONED') AS "abandoned"
+  FROM "PlanningTask" t`;
+
+/** Project the existing Planning JSON history into the same shape as normal reschedule events. */
+const taskMoveSource = (planningScope: Prisma.Sql) => Prisma.sql`(
+  SELECT "id", "sourceType", "sourceId", "ownerId", "previousDate", "newDate", "actorName", "actorRole", "reason", "createdAt"
+  FROM "TaskRescheduleEvent"
+  UNION ALL
+  SELECT t."id" || ':' || m.ordinal::text, 'PLANNING_TASK', t."id", t."officerId",
+    (m.event->>'from')::date, (m.event->>'to')::date, u."name", u."role"::text, m.event->>'reason',
+    (m.event->>'at')::timestamptz AT TIME ZONE 'UTC'
+  FROM "PlanningTask" t JOIN "User" u ON u."id" = t."officerId"
+  CROSS JOIN LATERAL jsonb_array_elements(${planningHistory}) WITH ORDINALITY AS m(event, ordinal)
+  WHERE t."rescheduleCount" > 0 AND m.event ?& ARRAY['from', 'to', 'at'] ${planningScope}
+)`;
+
 /** Visit task ids are `<officerId>:<date>:<category>`; the day pairs let an id lookup read only those employee-days. */
 const visitDays = (ids: readonly string[]) => ids.flatMap((id) => { const [officerId, date, category] = id.split(":"); return officerId && date && category ? [{ officerId, date }] : []; });
 
@@ -221,6 +248,7 @@ async function loadRaw(ownerIds: readonly string[] | null, pick: Pick): Promise<
     loadSource(plannedRowSql("APPOINTMENT", ownerIds, window, entryIds), null, pick),
     SCHEME_CONVERSION_ENABLED ? loadSource(plannedRowSql("SCHEME_CONVERSION", ownerIds, window, entryIds), null, pick) : Promise.resolve([] as RawTask[]),
     loadSource(visitsSql(ownerIds, window, days), null, pick),
+    loadSource(planningSql(), ownerIds, pick),
   ]);
   return parts.flat();
 }
@@ -235,13 +263,21 @@ async function hydrate(raw: RawTask[], scope: TaskScope, today: string, periodMo
   const dealerIds = [...new Set(raw.map((r) => r.dealerId).filter((x): x is string => !!x))];
   const alias = dealerIds.length ? await loadDealerAliasNameMap(dealerIds) : new Map<string, string>(); // DISPLAY-only alias-preferred names
   // The abandonment reasons of the abandoned tasks, in ONE query for the whole page of results (never one per task).
-  const abandonedIds = [...new Set(raw.filter((r) => r.abandoned && r.sourceType !== "DAILY_WORK_VISIT").map((r) => r.taskId))];
+  const abandonedIds = [...new Set(raw.filter((r) => r.abandoned && r.sourceType !== "DAILY_WORK_VISIT" && r.sourceType !== "PLANNING_TASK").map((r) => r.taskId))];
   const reasons = new Map<string, { code: string | null; reason: string | null }>();
   if (abandonedIds.length) {
     const found = await prisma.$queryRaw<{ unitType: string; unitId: string; reasonCode: string | null; reason: string | null }[]>(Prisma.sql`
       SELECT u."unitType", u."unitId", u."reasonCode", u."reason" FROM "DailyTaskOutcome" u
       WHERE u."state" = 'COMMITTED' AND u."outcome" = 'ABANDONED' AND u."unitId" IN (${Prisma.join(abandonedIds)}) ORDER BY u."committedAt", u."id"`);
     for (const f of found) reasons.set(`${f.unitType === "MANUAL_ROW" ? "DAILY_WORK_ROW" : f.unitType}:${f.unitId}`, { code: f.reasonCode, reason: f.reason });
+  }
+  const abandonedPlanning = raw.filter((r) => r.abandoned && r.sourceType === "PLANNING_TASK");
+  if (abandonedPlanning.length) {
+    const found = await prisma.planningTask.findMany({
+      where: { id: { in: abandonedPlanning.map((r) => r.taskId) } },
+      select: { id: true, abandonReason: true },
+    });
+    for (const task of found) reasons.set(`PLANNING_TASK:${task.id}`, { code: null, reason: task.abandonReason });
   }
   return raw.map((r): TaskRow => {
     const key = `${r.sourceType}:${r.taskId}`;
@@ -292,6 +328,11 @@ const eventsWhere = (rows: readonly { sourceType: string; taskId: string }[]) =>
   return parts.length ? Prisma.sql`(${Prisma.join(parts, " OR ")})` : Prisma.sql`FALSE`;
 };
 
+const planningMoveScope = (rows: readonly TaskRow[]) => {
+  const ids = rows.filter(({ sourceType }) => sourceType === "PLANNING_TASK").map(({ taskId }) => taskId);
+  return ids.length ? Prisma.sql`AND t."id" IN (${Prisma.join(ids)})` : Prisma.sql`AND FALSE`;
+};
+
 /** The authorized, filtered task population (before the table's calendar-date focus): same rows for the summary, calendar and table. */
 async function population(scope: TaskScope, f: TaskFilters, today: string): Promise<TaskRow[]> {
   const ownerIds = scope.population.map((p) => p.id);
@@ -310,7 +351,7 @@ async function population(scope: TaskScope, f: TaskFilters, today: string): Prom
   } else if (f.basis === "RESCHEDULED_ON") {
     // The task population is "tasks with a date change MADE in the period" (by the business date of the change), for the in-scope employees.
     const moved = ownerIds.length === 0 ? [] : await prisma.$queryRaw<{ sourceType: string; sourceId: string; n: number; last: string }[]>(Prisma.sql`
-      SELECT e."sourceType", e."sourceId", COUNT(*)::int AS "n", MAX(${ISTDATE})::text AS "last" FROM "TaskRescheduleEvent" e
+      SELECT e."sourceType", e."sourceId", COUNT(*)::int AS "n", MAX(${ISTDATE})::text AS "last" FROM ${taskMoveSource(ownersClause(Prisma.sql`t."officerId"`, ownerIds))} e
       WHERE e."ownerId" IN (${Prisma.join(ownerIds)}) AND ${ISTDATE} BETWEEN ${f.from}::date AND ${f.to}::date GROUP BY e."sourceType", e."sourceId"`);
     const periodMoves = new Map(moved.map((m) => [`${m.sourceType}:${m.sourceId}`, m.n]));
     const raw = moved.length ? await loadRaw(null, { mode: "ids", ids: moved.map((m) => m.sourceId) }) : [];
@@ -347,7 +388,7 @@ export async function getTaskAnalysis(scope: TaskScope, f: TaskFilters): Promise
     // Only genuinely rescheduled tasks whose date trail touches the focused scheduled date.
     const moved = all.filter((r) => r.moves > 0);
     const hit = moved.length === 0 ? [] : await prisma.$queryRaw<{ sourceType: string; sourceId: string }[]>(Prisma.sql`
-      SELECT DISTINCT e."sourceType", e."sourceId" FROM "TaskRescheduleEvent" e WHERE ${eventsWhere(moved)} AND (e."previousDate" = ${f.focusDate}::date OR e."newDate" = ${f.focusDate}::date)`);
+      SELECT DISTINCT e."sourceType", e."sourceId" FROM ${taskMoveSource(planningMoveScope(moved))} e WHERE ${eventsWhere(moved)} AND (e."previousDate" = ${f.focusDate}::date OR e."newDate" = ${f.focusDate}::date)`);
     const keys = new Set(hit.map((h) => `${h.sourceType}:${h.sourceId}`));
     listed = moved.filter((r) => keys.has(r.key));
     focusCount = listed.length;
@@ -373,7 +414,7 @@ export async function getRescheduleCalendar(scope: TaskScope, f: TaskFilters, mo
   const [y, m] = month.split("-").map(Number) as [number, number];
   const start = `${month}-01`, end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
   const events = moved.length === 0 ? [] : await prisma.$queryRaw<{ sourceType: string; sourceId: string; previousDate: string; newDate: string }[]>(Prisma.sql`
-    SELECT e."sourceType", e."sourceId", e."previousDate"::text AS "previousDate", e."newDate"::text AS "newDate" FROM "TaskRescheduleEvent" e
+    SELECT e."sourceType", e."sourceId", e."previousDate"::text AS "previousDate", e."newDate"::text AS "newDate" FROM ${taskMoveSource(planningMoveScope(moved))} e
     WHERE ${eventsWhere(moved)} AND ((e."previousDate" BETWEEN ${start}::date AND ${end}::date) OR (e."newDate" BETWEEN ${start}::date AND ${end}::date))`);
   const datesByTask = new Map<string, Set<string>>();
   for (const e of events) {
@@ -404,7 +445,7 @@ export async function getTaskHistory(scope: TaskScope, sourceType: string, taskI
   if (!task) throw new ApiError(404, (await taskLabels())["tasks.error.not_found"]);
   const events = (await prisma.$queryRaw<{ id: string; previousDate: string; newDate: string; actorName: string; actorRole: string; reason: string | null; createdAt: Date }[]>(Prisma.sql`
     SELECT e."id", e."previousDate"::text AS "previousDate", e."newDate"::text AS "newDate", e."actorName", e."actorRole", e."reason", e."createdAt"
-    FROM "TaskRescheduleEvent" e WHERE e."sourceType" = ${sourceType} AND e."sourceId" = ${taskId} ORDER BY e."createdAt", e."id"`)).map((e) => ({ ...e, createdAt: e.createdAt.toISOString() }));
+    FROM ${sourceType === "PLANNING_TASK" ? taskMoveSource(Prisma.sql`AND t."id" = ${taskId}`) : Prisma.sql`"TaskRescheduleEvent"`} e WHERE e."sourceType" = ${sourceType} AND e."sourceId" = ${taskId} ORDER BY e."createdAt", e."id"`)).map((e) => ({ ...e, createdAt: e.createdAt.toISOString() }));
   const { trail, chainOk } = dateTrail(events);
   const unitType = sourceType === "DAILY_WORK_ROW" ? "MANUAL_ROW" : sourceType;
   const outcomes = (await prisma.$queryRaw<{ outcome: TaskOutcomeEvent["outcome"]; workDate: string; actualAmount: string | null; nextDate: string | null; reason: string | null; reasonCode: string | null; committedAt: Date; committedByName: string | null }[]>(Prisma.sql`
@@ -451,7 +492,7 @@ export async function getTaskActivity(scope: TaskScope, from: string, to: string
   const [raw, moved, gone] = await Promise.all([
     loadRaw(ownerIds, { mode: "original", from, to }),
     prisma.$queryRaw<{ ownerId: string; d: string; n: number }[]>(Prisma.sql`
-      SELECT e."ownerId", ${ISTDATE}::text AS "d", COUNT(*)::int AS "n" FROM "TaskRescheduleEvent" e
+      SELECT e."ownerId", ${ISTDATE}::text AS "d", COUNT(*)::int AS "n" FROM ${taskMoveSource(ownersClause(Prisma.sql`t."officerId"`, ownerIds))} e
       WHERE e."ownerId" IN (${Prisma.join(ownerIds)}) AND ${ISTDATE} BETWEEN ${from}::date AND ${to}::date GROUP BY e."ownerId", ${ISTDATE}`),
     // Tasks abandoned on that business date (a submitted Abandon outcome), per employee — whatever date they were originally scheduled for.
     prisma.$queryRaw<{ ownerId: string; d: string; n: number }[]>(Prisma.sql`

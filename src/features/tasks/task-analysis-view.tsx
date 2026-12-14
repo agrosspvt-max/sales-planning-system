@@ -43,7 +43,7 @@ export function TaskAnalysisView({ role, filters, onFilters }: { role: Role; fil
     noteOriginal: useLabel("tasks.basis.note_original"), noteMoved: useLabel("tasks.basis.note_rescheduled"), range: useLabel("tasks.error.range"),
     sTotal: useLabel("tasks.summary.total"), sDone: useLabel("tasks.summary.completed"), sPending: useLabel("tasks.summary.pending"), sOverdue: useLabel("tasks.summary.overdue"), sCancelled: useLabel("tasks.summary.cancelled"), sAbandoned: useLabel("tasks.summary.abandoned"), bAbandoned: useLabel("tasks.basis.abandoned_on"), noteAbandoned: useLabel("tasks.basis.note_abandoned"), stAbandoned: useLabel("tasks.status.abandoned"),
     sMovedTasks: useLabel("tasks.summary.rescheduled_tasks"), sMoves: useLabel("tasks.summary.total_reschedules"), sAvg: useLabel("tasks.summary.average"), historyNote: useLabel("tasks.summary.history_note"),
-    secSALES: useLabel("daily_work.section.sales"), secRECOVERY: useLabel("daily_work.section.recovery"), secAPPOINTMENT: useLabel("daily_work.section.appointment"), secVISITS: useLabel("daily_work.section.visits"), secOTHERS: useLabel("daily_work.section.others"),
+    secSALES: useLabel("daily_work.section.sales"), secRECOVERY: useLabel("daily_work.section.recovery"), secAPPOINTMENT: useLabel("daily_work.section.appointment"), secVISITS: useLabel("daily_work.section.visits"), secOTHERS: useLabel("daily_work.section.others"), secPLANNING: useLabel("daily_work.section.planning"),
     subREGULAR: useLabel("calendar.subtype.regular"), subSCHEME: useLabel("calendar.subtype.scheme"), subBILLING: useLabel("calendar.subtype.billing_exception"), subCN: useLabel("calendar.subtype.cn_request"),
     stCompleted: useLabel("tasks.status.completed"), stPending: useLabel("tasks.status.pending"), stOverdue: useLabel("tasks.status.overdue"), stCancelled: useLabel("tasks.status.cancelled"),
     calShow: useLabel("tasks.calendar.show"), calHide: useLabel("tasks.calendar.hide"), empty: useLabel("tasks.empty"), loading: useLabel("tasks.loading"), error: useLabel("tasks.error"),
@@ -75,7 +75,7 @@ export function TaskAnalysisView({ role, filters, onFilters }: { role: Role; fil
 
   /** The column dropdowns are single-choice: toggling the chosen option (or "All") clears it; otherwise the newly toggled option becomes the choice. */
   const chosen = (current: string, next: string[]) => next.find((v) => v !== current) ?? "";
-  const sectionOptions = [["SALES", L.secSALES], ["RECOVERY", L.secRECOVERY], ["APPOINTMENT", L.secAPPOINTMENT], ["VISITS", L.secVISITS], ["OTHERS", L.secOTHERS]] as const;
+  const sectionOptions = [["SALES", L.secSALES], ["RECOVERY", L.secRECOVERY], ["APPOINTMENT", L.secAPPOINTMENT], ["VISITS", L.secVISITS], ["OTHERS", L.secOTHERS], ["PLANNING", L.secPLANNING]] as const;
   const sourceOptions = [["REGULAR", L.subREGULAR], ["SCHEME", L.subSCHEME], ["BILLING_EXCEPTION", L.subBILLING], ["CN_REQUEST", L.subCN]] as const;
   const statusOptions = [["COMPLETED", L.stCompleted], ["PENDING", L.stPending], ["OVERDUE", L.stOverdue], ["ABANDONED", L.stAbandoned], ["CANCELLED", L.stCancelled]] as const;
   const basisLabel = filters.basis === "ORIGINAL" ? L.bOriginal : filters.basis === "ABANDONED_ON" ? L.bAbandoned : L.bMoved;

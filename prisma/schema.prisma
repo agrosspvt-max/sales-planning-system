@@ -1756,7 +1756,7 @@ model PlanningTask {
   originalDate      DateTime  @db.Date
   status            String    @default("OPEN")
   rescheduleCount   Int       @default(0)
-  /// [{ "from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "at": ISO, "reason": string|null }] — kept here, NOT in TaskRescheduleEvent (that ledger feeds Daily Work task analysis).
+  /// [{ "from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "at": ISO, "reason": string|null }] — Performance reads these moves alongside TaskRescheduleEvent.
   rescheduleHistory Json      @default("[]")
   maxRescheduleDays Int
   maxReschedules    Int

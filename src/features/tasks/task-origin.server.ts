@@ -21,6 +21,8 @@ export async function loadTaskOrigin(sourceType: string, taskId: string): Promis
       LEFT JOIN "User" owner ON owner."id" = w."officerId"
       LEFT JOIN "User" creator ON creator."id" = COALESCE(c."createdById", c."ownerId")
       WHERE c."id" = ${taskId}`;
+  } else if (sourceType === "PLANNING_TASK") {
+    sql = Prisma.sql`SELECT "createdAt", "createdByName" AS "actorName" FROM "PlanningTask" WHERE "id" = ${taskId}`;
   } else if (sourceType === "BILLING_EXCEPTION") {
     sql = Prisma.sql`SELECT "createdAt", NULL::text AS "actorName" FROM "BillingExceptionTask" WHERE "id" = ${taskId}`;
   } else if (sourceType === "CN_PAYMENT") {

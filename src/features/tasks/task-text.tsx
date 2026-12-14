@@ -10,7 +10,7 @@ export function useTaskText() {
   const L = {
     manual: useLabel("tasks.task.manual"), manualSub: useLabel("tasks.task.manual_sub"), auto: useLabel("tasks.task.auto"), autoSub: useLabel("tasks.task.auto_sub"),
     hManual: useLabel("calendar.heading.manual"), hManualSub: useLabel("calendar.heading.manual_sub"), hAuto: useLabel("calendar.heading.auto"), hAutoSub: useLabel("calendar.heading.auto_sub"),
-    SALES: useLabel("daily_work.section.sales"), RECOVERY: useLabel("daily_work.section.recovery"), APPOINTMENT: useLabel("daily_work.section.appointment"), VISITS: useLabel("daily_work.section.visits"), OTHERS: useLabel("daily_work.section.others"),
+    SALES: useLabel("daily_work.section.sales"), RECOVERY: useLabel("daily_work.section.recovery"), APPOINTMENT: useLabel("daily_work.section.appointment"), VISITS: useLabel("daily_work.section.visits"), OTHERS: useLabel("daily_work.section.others"), PLANNING: useLabel("daily_work.section.planning"),
     REGULAR: useLabel("calendar.subtype.regular"), SCHEME: useLabel("calendar.subtype.scheme"), BILLING_EXCEPTION: useLabel("calendar.subtype.billing_exception"), CN_REQUEST: useLabel("calendar.subtype.cn_request"),
     COMPLETED: useLabel("tasks.status.completed"), ABANDONED: useLabel("tasks.status.abandoned"), PENDING: useLabel("tasks.status.pending"), OVERDUE: useLabel("tasks.status.overdue"), CANCELLED: useLabel("tasks.status.cancelled"),
     timesOne: useLabel("tasks.times_one"), timesMany: useLabel("tasks.times_many"), timesAtLeast: useLabel("tasks.times_at_least"), unknown: useLabel("tasks.moved.unknown"),

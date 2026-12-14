@@ -66,6 +66,36 @@ async function main() {
   await svc.savePlanningSchedule(adminContext, { ...settings.schedule, week3: { enabled: false, day: 14 } });
   svc.planningTaskClock.now = () => new Date("2027-01-14T01:30:00Z");
   assert.equal((await svc.runAutomaticPlanningTasks()).sent, 0, "disabled schedule does not send");
+  const historical = await prisma.planningTask.update({ where: { id: scheduled[0].id }, data: {
+    taskDate: new Date("2027-01-12"), rescheduleCount: 2,
+    rescheduleHistory: [
+      { from: "2027-01-07", to: "2027-01-09", at: "2027-01-07T20:00:00Z", reason: "First move" },
+      { from: "2027-01-09", to: "2027-01-12", at: "2027-01-09T05:00:00Z", reason: null },
+    ],
+  } });
+  const performance = load<typeof import("../tasks/task-analysis.server")>("src/features/tasks/task-analysis.server.ts");
+  const scope = {
+    population: [{ id: officer.id, name: officer.name, role: officer.role, groupId: null, groupName: null }],
+    officers: [], states: [],
+  };
+  const filters = performance.parseTaskFilters({ from: "2027-01-07", to: "2027-01-07", section: "PLANNING" }, "2027-01-14");
+  const overview = await performance.getTaskAnalysis(scope, { ...filters, sort: performance.parseTaskFilters({ sort: "moves_desc" }, "2027-01-14").sort });
+  assert.equal(overview.rows.length, 1);
+  assert.equal(overview.rows[0].sourceType, "PLANNING_TASK");
+  assert.equal(overview.rows[0].moves, 2);
+  assert.equal(overview.rows[0].daysMoved, 5);
+  const activity = await performance.getTaskActivity(scope, "2027-01-08", "2027-01-09");
+  assert.equal(activity.get(officer.id + "|2027-01-08")?.reschedules, 1);
+  const moved = await performance.getTaskAnalysis(scope, { ...filters, from: "2027-01-08", to: "2027-01-08", basis: "RESCHEDULED_ON", focusDate: "2027-01-09" });
+  assert.equal(moved.rows.length, 1, "uses the IST date of a saved move and supports calendar focus");
+  assert.equal(moved.rows[0].periodMoves, 1);
+  const history = await performance.getTaskHistory(scope, "PLANNING_TASK", historical.id);
+  assert.deepEqual([...history.trail], ["2027-01-07", "2027-01-09", "2027-01-12"]);
+  assert.equal(history.events[0].reason, "First move");
+  assert.equal(history.origin?.actorName, "Automatic schedule");
+  const calendar = await performance.getRescheduleCalendar(scope, filters, "2027-01");
+  assert.deepEqual({ ...calendar.days }, { "2027-01-07": 1, "2027-01-09": 1, "2027-01-12": 1 });
+  await assert.rejects(performance.getTaskHistory({ ...scope, population: [] }, "PLANNING_TASK", historical.id), { status: 404 });
   console.log("Planning task PostgreSQL regression passed.");
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => prisma.$disconnect());

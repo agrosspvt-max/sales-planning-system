@@ -168,7 +168,7 @@ export interface GroupOfficerBreakdown {
   total: number;
   includedCount: number;
   byBucket: Record<StatusBucket, OfficerRef[]>;
-  excluded: { name: string; reason: string }[];
+  excluded: { id?: string; name: string; reason: string }[];
   withUnplannedSales?: OfficerRef[];
   withUnplannedRecovery?: OfficerRef[];
 }

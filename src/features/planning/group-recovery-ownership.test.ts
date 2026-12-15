@@ -66,6 +66,7 @@ function loadService(prisma: object, ownerByDealer: Map<string, string>) {
   const mocks: Record<string, unknown> = {
     "server-only": {},
     "@/lib/prisma": { prisma },
+    "@/lib/weekly-receipts.server": { recoveryReceiptsByWeek: async () => new Map([[D1, { 2: 30 }]]) },
     "@/lib/http": { ApiError: class extends Error { status: number; constructor(status: number, message: string) { super(message); this.status = status; } } },
     "@/features/recovery/service.server": { BUSINESS_WEEK_COUNT: 4, businessWeekOfMonth: () => 1 },
     "@/features/planning/group-plan.server": {
@@ -141,6 +142,13 @@ async function main() {
   assert.equal(approvedRow.dealers.length, 2);
   assert.equal(approvedRow.dealers.find(dealer => dealer.dealerId === D1)?.liveRecovery, 25, "stored recovery figures count for a seasonal dealer on a draft monthly recovery plan");
   assert.equal(approvedRow.dealers.find(dealer => dealer.dealerId === approvedDaybookDealer)?.liveRecovery, 10, "seasonal approval includes available Daybook recovery for a dealer with no monthly recovery plan");
+  const datedPlan = plans[1].dealers[0] as typeof plans[number]["dealers"][number] & { srCrDays: Record<string, number> };
+  datedPlan.srCrDays = { "2026-07-08": 8 };
+  const week = await unplannedSvc.getGroupRecovery(ADMIN, GROUP, SEASON, MONTH, ["approved"], undefined, false, { historical: true, weekly: true });
+  const weekDealer = week.rows.flatMap(row => row.dealers).find(dealer => dealer.dealerId === D1);
+  assert.equal(weekDealer?.receiptsByWeek?.[2], 30);
+  assert.equal(weekDealer?.srCrByWeek?.[2], 8);
+
   assert.ok(!onlyApproved.rows.some(row => row.dealers.some(dealer => dealer.dealerId === D2)), "monthly recovery alone does not qualify under Approved");
 
   const withActuals = await unplannedSvc.getGroupRecovery(ADMIN, GROUP, SEASON, MONTH, ["approved"], undefined, true);

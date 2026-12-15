@@ -104,6 +104,81 @@ async function recoveryPeriodChecks() {
 }
 void recoveryPeriodChecks().catch(error=>{console.error(error);process.exitCode=1;});
 
+// Whole Season reads the selected season's closed and open months once, then shows the latest balance.
+async function seasonalRecoveryChecks() {
+  const { testLoader, TestApiError } = await import("../dealer-tags/test-loader");
+  const november = { id: "november", name: "November", order: 1, calendarMonth: 11, calendarYear: 2026, status: "CLOSED" };
+  const december = { id: "december", name: "December", order: 3, calendarMonth: 12, calendarYear: 2026, status: "OPEN" };
+  const calls: { season: string; month: string; officer?: string; historical?: boolean; weekly?: boolean }[] = [];
+  const officer = { id: "so", name: "Officer" };
+  const load = testLoader({
+    "@/lib/http": { ApiError: TestApiError },
+    "@/lib/daily-work": { currentBusinessDate: () => "2026-12-15" },
+    "@/lib/last-payment.server": { recoveryPaymentDetailsByDealer: async () => new Map() },
+    "./group-report.server": { groupReportOptions: async (_ctx: unknown, _group: string, options: { includeClosedMonths: boolean }) => {
+      assert.equal(options.includeClosedMonths, true);
+      return { states: [{ id: "mp", name: "MP" }], seasons: [
+        { id: "overlap", name: "Other", year: 2026, months: [{ ...november, id: "other-november" }] },
+        { id: "rabi", name: "Rabi", year: 2026, months: [november, { ...november, id: "duplicate-november" }, december] },
+      ] };
+    } },
+    "./group-recovery.server": { getGroupRecovery: async (
+      _ctx: unknown, _state: string, season: string, month: string, _buckets: string[], id: string | undefined,
+      _unplanned: boolean, options: { historical: boolean; weekly: boolean },
+    ) => {
+      calls.push({ season, month, officer: id, ...options });
+      const closed = month === november.id;
+      const dealer = {
+        dealerId: "dealer", dealerName: "Dealer", balanceDate: closed ? "2026-11-30" : "2026-12-10", hasOpeningBalance: true,
+        outstanding: closed ? 100 : 90, outstandingTillDate: closed ? 120 : 100, overdue: 15, due: closed ? 45 : 35,
+        running: 40, runningTillDate: 50, srCr: closed ? 5 : 7, liveRecovery: closed ? 30 : 40, actualRunningRecovery: 0,
+        monthRecoveryPlan: closed ? 50 : 60, monthRunningRecovery: 10, dueByWeek: { 1: 30 },
+        weeks: { 1: { weekRecoveryPlan: 20, weekRunningRecovery: 5 } },
+        receiptsByWeek: { 1: 18 }, srCrByWeek: { 1: 5 },
+      };
+      return {
+        weekCount: 4,
+        officers: { total: 1, includedCount: 1, byBucket: { approved: [officer], submitted: [], draft: [] }, excluded: [] },
+        rows: [
+          { officerId: officer.id, officerName: officer.name, bucket: "approved", dealers: [dealer] },
+          ...(closed ? [{ officerId: officer.id, officerName: officer.name, bucket: "draft", dealers: [{ ...dealer, monthRecoveryPlan: 900 }] }] : []),
+        ],
+      };
+    } },
+  });
+  const { getGroupRecoveryReport } = load<typeof import("./group-recovery-report.server")>("src/features/planning/group-recovery-report.server.ts");
+  const actor = { userId: "admin", username: "admin", role: "SUPER_ADMIN" as const, groupId: null };
+  const read = (month: string, options: { wholeSeason?: boolean; weekly?: boolean } = {}, id?: string) =>
+    getGroupRecoveryReport(actor, "mp", "rabi", month, ["approved", "draft"], id, false, ["mp"], undefined, undefined, options);
+
+  const season = await read("", { wholeSeason: true });
+  assert.equal(calls.map(call => `${call.season}/${call.month}`).join(","), "rabi/november,rabi/december");
+  assert.ok(calls.every(call => call.historical && !call.weekly));
+  assert.equal(season.months[0].status, "CLOSED");
+  assert.equal(season.rows.length, 1);
+  assert.equal(season.officers.includedCount, 1);
+  assert.equal(season.rows[0].dealers.length, 1);
+  const dealer = season.rows[0].dealers[0];
+  assert.equal(dealer.monthRecoveryPlan, 110);
+  assert.equal(dealer.monthRunningRecovery, 20);
+  assert.equal(dealer.liveRecovery, 70);
+  assert.equal(dealer.srCr, 12);
+  assert.equal(dealer.outstandingTillDate, 120);
+  assert.equal(dealer.outstanding, 90);
+  assert.equal(dealer.due, 35);
+  assert.equal(dealer.balanceDate, "2026-12-10");
+  assert.equal(season.defaultDetailMonthId, "december");
+
+  calls.length = 0;
+  const week = await read("november", { weekly: true }, "so");
+  assert.equal(week.seasonMonthId, "november");
+  assert.deepEqual(calls, [{ season: "rabi", month: "november", officer: "so", historical: true, weekly: true }]);
+  assert.equal(week.rows[0].dealers[0].receiptsByWeek?.[1], 18);
+  assert.equal(week.rows[0].dealers[0].srCrByWeek?.[1], 5);
+  console.log("Territory Recovery: closed months, overlapping-month deduplication, latest balances, season opening, and weekly officer scope: PASS");
+}
+void seasonalRecoveryChecks().catch(error => { console.error(error); process.exitCode = 1; });
+
 // Month Summary when one calendar month belongs to two configured seasons (Kharif Jun–Nov, Rabi Oct–Mar).
 async function sharedMonthSummaryChecks() {
   const {testLoader,TestApiError} = await import("../dealer-tags/test-loader");

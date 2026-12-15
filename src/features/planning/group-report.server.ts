@@ -5,7 +5,7 @@ import { OPEN_PLANNING_PERIOD } from "@/lib/open-planning-period";
 import { ApiError, type AuthContext } from "@/lib/http";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
 import { getGroupProductPlan, type GroupPlanFilter, type GroupProductPlan } from "./group-plan.server";
-import { calendarReportRange, configuredSeasonMonths, financialYearMonths, monthKey, selectedReportMonths } from "./group-report-period";
+import { calendarReportRange, configuredSeasonMonths, financialYearMonths, monthKey, selectedReportMonths, type ReportMonth } from "./group-report-period";
 import { mergeGroupReports } from "./group-report-merge";
 import type { DealerCreditRecord } from "./dealer-credit-adjustments";
 import { computePlanSplits } from "./product-plan-views";
@@ -13,14 +13,14 @@ import { computePlanSplits } from "./product-plan-views";
 const seasonStart = (source: { year: number; startYear?: number | null; startMonth?: number | null }) =>
   (source.startYear ?? source.year) * 12 + (source.startMonth ?? 1);
 
-export async function groupReportOptions(ctx: AuthContext, groupId: string) {
+export async function groupReportOptions(ctx: AuthContext, groupId: string, { includeClosedMonths = false } = {}) {
   territoryScope(ctx, groupId);
   const [states, rawSeasons] = await Promise.all([
     prisma.userGroup.findMany({ where: isAdministrativeRole(ctx.role) ? {} : { id: ctx.groupId! }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
-    // Only open seasons and open months are offered, like every other planning screen (Masters → Seasons).
+    // The Recovery report can read closed months inside a selectable season.
     prisma.season.findMany({ where: OPEN_PLANNING_PERIOD.season, orderBy: [{ year: "desc" }, { createdAt: "asc" }], select: {
       id: true, name: true, year: true, status: true, startMonth: true, startYear: true, endMonth: true, endYear: true,
-      months: { where: { status: "OPEN" }, orderBy: [{ calendarYear: "asc" }, { calendarMonth: "asc" }], select: { id: true, name: true, order: true, calendarYear: true, calendarMonth: true } },
+      months: { where: includeClosedMonths ? undefined : { status: "OPEN" }, orderBy: [{ calendarYear: "asc" }, { calendarMonth: "asc" }], select: { id: true, name: true, order: true, calendarYear: true, calendarMonth: true, status: true } },
     } }),
   ]);
   // Canonical display spelling/OPEN record wins over case-duplicate legacy seasons.
@@ -69,10 +69,10 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
     select: { seasonId: true, officer: { select: { groupId: true } } },
     distinct: ["seasonId", "officerId"],
   }) : [];
-  const tasks: { stateId: string; source: typeof season; months: typeof months; noTargets: boolean }[] = [];
+  const tasks: { stateId: string; source: typeof season; months: ReportMonth[]; noTargets: boolean }[] = [];
   for (const stateId of stateIds) {
     const plannedSeasons = new Set(planningScopes.filter(scope => scope.officer.groupId === stateId).map(scope => scope.seasonId));
-    const scopes = annual ? options.seasons.filter(source => plannedSeasons.has(source.id)).map(source => ({ source,
+    const scopes: Omit<(typeof tasks)[number], "stateId">[] = annual ? options.seasons.filter(source => plannedSeasons.has(source.id)).map(source => ({ source,
       months: source.months.filter(month => available.has(monthKey(month) ?? "")), noTargets: false,
     })).filter(scope => scope.months.length) : sharedMonth ? monthSeasons.filter(source => plannedSeasons.has(source.id))
       .map(source => ({ source, months: source.months, noTargets: false })) : [{ source: season, months: season.months, noTargets: false }];

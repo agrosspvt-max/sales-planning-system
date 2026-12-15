@@ -1,7 +1,10 @@
 import { inOpenPlanningPeriod } from "@/lib/open-planning-period";
 import "server-only";
 
-import { SEASON_MONTH_ORDER, calendarRows } from "@/lib/season-calendar";
+import { recoveryReceiptsByWeek } from "@/lib/weekly-receipts.server";
+import { srCrByBusinessWeek } from "@/lib/weekly-receipts";
+import type { ReceiptPoint } from "@/lib/last-payment";
+import { SEASON_MONTH_ORDER, calendarRows, type MonthIdentity } from "@/lib/season-calendar";
 import { Role, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { daybookSyncEnabled } from "@/features/tally/rollout";
@@ -34,11 +37,16 @@ function num(d: unknown): number {
 
 export interface TerritoryRecoveryDealer extends RecoveryCalcDealer {
   dealerName: string;
+  balanceDate?: string | null;
+  hasOpeningBalance?: boolean;
+  monthNoPlan?: boolean;
+  lastPayment?: { date: string; amount: number } | null;
+  recentPayments?: ReceiptPoint[];
 }
 export interface RecoveryOfficerRow {
   officerId: string;
   officerName: string;
-  bucket: StatusBucket | "unplanned";
+  bucket: StatusBucket | "unplanned" | "season";
   status: string;
   recoveryPlanId: string;
   dealers: TerritoryRecoveryDealer[];
@@ -49,7 +57,7 @@ export interface GroupRecovery {
   monthName: string;
   seasonMonthId: string;
   weekCount: number;
-  months: { id: string; name: string; order: number; calendarMonth?: number | null; calendarYear?: number | null }[];
+  months: (MonthIdentity & { id: string; name: string; order: number; status?: string })[];
   filter: { buckets: StatusBucket[]; seasonMonthId: string; includeUnplanned: boolean };
   officers: GroupOfficerBreakdown;
   rows: RecoveryOfficerRow[];
@@ -65,13 +73,15 @@ type PlanDealerRow = {
   outstandingTillDate: unknown;
   runningTillDate: unknown;
   srCr: unknown;
+  srCrDays?: unknown;
+  noPlan?: boolean;
   liveRecovery: unknown;
   monthRecoveryPlan: unknown;
   monthRunningRecovery: unknown;
-  weekPlans: { weekNo: number; weekRecoveryPlan: unknown; weekRunningRecovery: unknown }[];
+  weekPlans: { weekNo: number; weekRecoveryPlan: unknown; weekRunningRecovery: unknown; noPlan?: boolean }[];
 };
 
-export async function getGroupRecovery(ctx: AuthContext, groupId: string, seasonId: string, seasonMonthId: string, bucketsIn: StatusBucket[], officerId?: string, unplanned = false): Promise<GroupRecovery> {
+export async function getGroupRecovery(ctx: AuthContext, groupId: string, seasonId: string, seasonMonthId: string, bucketsIn: StatusBucket[], officerId?: string, unplanned = false, { historical = false, weekly = false } = {}): Promise<GroupRecovery> {
   // Admin: any state. Regional Manager: own state. Sales Officer: own state, own figures only.
   officerId = territoryScope(ctx, groupId).officerId ?? officerId;
   // Recovery for dealers without a Recovery plan comes from the Tally Daybook sync (receipts and SR/CR per
@@ -83,8 +93,8 @@ export async function getGroupRecovery(ctx: AuthContext, groupId: string, season
 
   const [group, season] = (await Promise.all([
     prisma.userGroup.findUnique({ where: { id: groupId }, select: { name: true } }),
-    prisma.season.findUnique({ where: inOpenPlanningPeriod("season", { id: seasonId }), select: { name: true, year: true, months: { where: { status: "OPEN" }, orderBy: SEASON_MONTH_ORDER, select: { id: true, name: true, order: true, calendarMonth: true, calendarYear: true } } } }),
-  ])) as [{ name: string } | null, { name: string; year: number; months: { id: string; name: string; order: number; calendarMonth?: number | null; calendarYear?: number | null }[] } | null];
+    prisma.season.findUnique({ where: inOpenPlanningPeriod("season", { id: seasonId }), select: { name: true, year: true, months: { where: historical ? undefined : { status: "OPEN" }, orderBy: SEASON_MONTH_ORDER, select: { id: true, name: true, order: true, calendarMonth: true, calendarYear: true, status: true } } } }),
+  ])) as [{ name: string } | null, { name: string; year: number; months: GroupRecovery["months"] } | null];
   if (!group) throw new ApiError(404, "Group not found");
   if (!season) throw new ApiError(404, "Season not found");
   const month = season.months.find((m) => m.id === seasonMonthId) ?? season.months[0];
@@ -104,17 +114,20 @@ export async function getGroupRecovery(ctx: AuthContext, groupId: string, season
     total: officers.length,
     includedCount: 0,
     byBucket: { approved: [], submitted: [], draft: [] },
-    excluded: officers.map((o) => ({ name: o.name, reason: "No recovery plan in the selected states" })),
+    excluded: officers.map((o) => ({ id: o.id, name: o.name, reason: "No recovery plan in the selected states" })),
   });
   if (officers.length === 0 || !monthId) return { ...base, officers: emptyOfficers(), rows: [] };
 
   // ONE batched query: every officer's recovery plan for this month (all statuses), with dealers + weeks.
+  const lifecycle = historical ? { in: ["ACTIVE", "CLOSED"] } : "ACTIVE";
+  const planScope = { seasonMonthId: monthId, officerId: { in: officers.map((o) => o.id) }, lifecycleState: lifecycle };
   const plans = (await prisma.recoveryPlan.findMany({
-    where: inOpenPlanningPeriod("recoveryPlan", { seasonMonthId: monthId, officerId: { in: officers.map((o) => o.id) }, lifecycleState: "ACTIVE" }),
+    where: historical ? planScope : inOpenPlanningPeriod("recoveryPlan", planScope),
     select: {
       id: true,
       officerId: true,
       status: true,
+      cutoffDate: true,
       dealers: {
         // Territory Recovery planning excludes Defaulters (blocked from planning). Per-officer recovery
         // history/detail (getRecoveryPlan) keeps them, so operational recovery is unaffected.
@@ -124,23 +137,25 @@ export async function getGroupRecovery(ctx: AuthContext, groupId: string, season
           dealerId: true,
           dealer: { select: { name: true } },
           outstanding: true, overdue: true, due: true, running: true,
-          outstandingTillDate: true, runningTillDate: true, srCr: true, liveRecovery: true,
+          outstandingTillDate: true, runningTillDate: true, srCr: true, liveRecovery: true, noPlan: true,
+          ...(weekly ? { srCrDays: true } : {}),
           monthRecoveryPlan: true, monthRunningRecovery: true,
-          weekPlans: { select: { weekNo: true, weekRecoveryPlan: true, weekRunningRecovery: true } },
+          weekPlans: { select: { weekNo: true, weekRecoveryPlan: true, weekRunningRecovery: true, noPlan: true } },
         },
       },
     },
-  })) as { id: string; officerId: string; status: string; dealers: PlanDealerRow[] }[];
+  })) as { id: string; officerId: string; status: string; cutoffDate?: Date; dealers: PlanDealerRow[] }[];
 
   const approvedSeasonalDealers = new Set<string>();
   if (selected.has("approved") || includeUnplanned) {
+    const seasonalScope = {
+      seasonId, officerId: { in: [...officerName.keys()] }, status: "APPROVED" as const, planningType: "SEASONAL", lifecycleState: lifecycle,
+    };
     const [seasonalDealers, eff] = await Promise.all([
       prisma.planDealer.findMany({
         where: {
           noPlan: false, fromMonthlyPlan: false,
-          seasonPlan: inOpenPlanningPeriod<Prisma.SeasonPlanWhereInput>("seasonPlan", {
-            seasonId, officerId: { in: [...officerName.keys()] }, status: "APPROVED", planningType: "SEASONAL", lifecycleState: "ACTIVE",
-          }),
+          seasonPlan: historical ? seasonalScope : inOpenPlanningPeriod<Prisma.SeasonPlanWhereInput>("seasonPlan", seasonalScope),
           dealer: { isActive: true, deletedAt: null, status: { not: "DEFAULTER" } },
           lines: { some: { isAdditional: false, isAutoAdded: false } },
         },
@@ -181,18 +196,28 @@ export async function getGroupRecovery(ctx: AuthContext, groupId: string, season
   });
 
   // dueByWeek per (planId, dealerId): from each included plan's LATEST aging snapshot's DUE bills.
+  const balanceDateByDealer = new Map<string, string>();
   const dueByWeek = new Map<string, Record<number, number>>(); // key `${planId}:${dealerId}`
   if (included.length > 0) {
-    const snaps = (await prisma.agingSnapshot.findMany({
+    const snaps = await prisma.agingSnapshot.findMany({
       where: { recoveryPlanId: { in: included.map((p) => p.id) } },
-      orderBy: [{ weekNo: "desc" }],
-      select: { id: true, recoveryPlanId: true },
-    })) as { id: string; recoveryPlanId: string }[];
-    const latestSnapByPlan = new Map<string, string>(); // planId -> latest snapshot id (first seen = highest weekNo)
+      orderBy: [{ weekNo: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+      select: { id: true, recoveryPlanId: true, cutoffDate: true, dealers: { select: { dealerId: true } } },
+    });
+    const latestSnapByPlan = new Map<string, string>();
     const planBySnap = new Map<string, string>();
-    for (const s of snaps) if (!latestSnapByPlan.has(s.recoveryPlanId)) { latestSnapByPlan.set(s.recoveryPlanId, s.id); planBySnap.set(s.id, s.recoveryPlanId); }
+    for (const snapshot of snaps) {
+      if (!latestSnapByPlan.has(snapshot.recoveryPlanId)) {
+        latestSnapByPlan.set(snapshot.recoveryPlanId, snapshot.id);
+        planBySnap.set(snapshot.id, snapshot.recoveryPlanId);
+      }
+      for (const dealer of snapshot.dealers) {
+        const key = `${snapshot.recoveryPlanId}:${dealer.dealerId}`;
+        if (!balanceDateByDealer.has(key)) balanceDateByDealer.set(key, snapshot.cutoffDate.toISOString().slice(0, 10));
+      }
+    }
     const latestSnapIds = [...latestSnapByPlan.values()];
-    if (latestSnapIds.length > 0) {
+    if (weekly && latestSnapIds.length > 0) {
       const bills = (await prisma.agingSnapshotBill.findMany({
         where: { snapshotId: { in: latestSnapIds }, bucket: "DUE" },
         select: { snapshotId: true, dealerId: true, dueDate: true, amount: true },
@@ -214,24 +239,34 @@ export async function getGroupRecovery(ctx: AuthContext, groupId: string, season
     const dealers: TerritoryRecoveryDealer[] = p.dealers.map((d) => {
       const overdue = num(d.overdue);
       const due = num(d.due);
+      const outstanding = num(d.outstanding);
+      const running = num(d.running);
+      const balanceDate = balanceDateByDealer.get(`${p.id}:${d.dealerId}`);
+      const hasLegacyBalance = [outstanding, overdue, due, running].some(value => value !== 0);
       const srCr = num(d.srCr ?? 0);
       const liveRecovery = num(d.liveRecovery ?? 0);
-      const weeks: Record<number, { weekRecoveryPlan: number; weekRunningRecovery: number }> = {};
+      const weeks: TerritoryRecoveryDealer["weeks"] = {};
       const includePlan = p.bucket !== "unplanned";
-      if (includePlan) for (const w of d.weekPlans) weeks[w.weekNo] = { weekRecoveryPlan: num(w.weekRecoveryPlan ?? 0), weekRunningRecovery: num(w.weekRunningRecovery ?? 0) };
+      if (includePlan) for (const w of d.weekPlans) weeks[w.weekNo] = { weekRecoveryPlan: num(w.weekRecoveryPlan ?? 0), weekRunningRecovery: num(w.weekRunningRecovery ?? 0), weekNoPlan: w.noPlan };
       return {
         dealerId: d.dealerId,
         dealerName: d.dealer.name,
-        outstanding: num(d.outstanding),
+        outstanding,
         overdue,
         due,
-        running: num(d.running),
-        outstandingTillDate: num(d.outstandingTillDate ?? d.outstanding),
+        running,
+        outstandingTillDate: num(d.outstandingTillDate ?? 0),
+        hasOpeningBalance: d.outstandingTillDate != null,
+        balanceDate: balanceDate ?? (hasLegacyBalance ? p.cutoffDate?.toISOString().slice(0, 10) ?? null : null),
+        monthNoPlan: includePlan && !!d.noPlan,
+        ...(weekly && month?.calendarYear && month.calendarMonth
+          ? { srCrByWeek: srCrByBusinessWeek(d.srCrDays, month.calendarYear, month.calendarMonth - 1) }
+          : {}),
         runningTillDate: num(d.runningTillDate ?? d.running),
         srCr,
         liveRecovery,
         // Same derived formula as the per-officer Recovery table (service.server.ts): Live + SR/CR − (Due + Overdue).
-        actualRunningRecovery: liveRecovery + srCr - (due + overdue),
+        actualRunningRecovery: Math.max(0, liveRecovery + srCr - (due + overdue)),
         monthRecoveryPlan: includePlan ? num(d.monthRecoveryPlan ?? 0) : 0,
         monthRunningRecovery: includePlan ? num(d.monthRunningRecovery ?? 0) : 0,
         weeks,
@@ -271,6 +306,7 @@ export async function getGroupRecovery(ctx: AuthContext, groupId: string, season
       const liveRecovery = num(actual.liveRecovery), srCr = num(actual.srCr);
       row.dealers.push({
         dealerId: actual.dealerId, dealerName: actual.dealer.name,
+        balanceDate: null, hasOpeningBalance: false,
         outstanding: 0, outstandingTillDate: 0, overdue: 0, due: 0, running: 0, runningTillDate: 0,
         srCr, liveRecovery, actualRunningRecovery: liveRecovery + srCr,
         monthRecoveryPlan: 0, monthRunningRecovery: 0, weeks: {}, dueByWeek: {},
@@ -284,14 +320,22 @@ export async function getGroupRecovery(ctx: AuthContext, groupId: string, season
   // DISPLAY-only: alias-preferred dealer names for the Territory Recovery dealer rows (identity stays the id).
   const recoveryDealerIds = new Set<string>();
   for (const r of rows) for (const d of r.dealers) recoveryDealerIds.add(d.dealerId);
-  const recoveryAliasNames = await loadDealerAliasNameMap([...recoveryDealerIds]);
+  const [recoveryAliasNames, receipts] = await Promise.all([
+    loadDealerAliasNameMap([...recoveryDealerIds]),
+    weekly && month?.calendarYear && month.calendarMonth
+      ? recoveryReceiptsByWeek([...recoveryDealerIds], month.calendarYear, month.calendarMonth - 1)
+      : null,
+  ]);
+  if (receipts) for (const row of rows) for (const dealer of row.dealers) {
+    dealer.receiptsByWeek = receipts.get(dealer.dealerId) ?? {};
+  }
   if (recoveryAliasNames.size > 0) {
     for (const r of rows) for (const d of r.dealers) { const a = recoveryAliasNames.get(d.dealerId); if (a) d.dealerName = a; }
   }
 
   // Officer breakdown — same shape/logic as Territory Product Plan (buckets from the included rows).
   const byBucketSets: Record<StatusBucket, Set<string>> = { approved: new Set(), submitted: new Set(), draft: new Set() };
-  for (const r of rows) if (r.bucket !== "unplanned") byBucketSets[r.bucket].add(r.officerId);
+  for (const r of rows) if (r.bucket !== "unplanned" && r.bucket !== "season") byBucketSets[r.bucket].add(r.officerId);
   const includedIds = new Set(rows.map((r) => r.officerId));
   const refs = (ids: Set<string>): OfficerRef[] => [...ids].map((id) => ({ id, name: officerName.get(id) ?? id })).sort((a, b) => a.name.localeCompare(b.name));
   const officerBreakdown: GroupOfficerBreakdown = {
@@ -299,7 +343,7 @@ export async function getGroupRecovery(ctx: AuthContext, groupId: string, season
     includedCount: includedIds.size,
     byBucket: { approved: refs(byBucketSets.approved), submitted: refs(byBucketSets.submitted), draft: refs(byBucketSets.draft) },
     ...(includeUnplanned ? { withUnplannedRecovery: refs(unplannedOfficers) } : {}),
-    excluded: officers.filter((o) => !includedIds.has(o.id)).map((o) => ({ name: o.name, reason: "No recovery plan in the selected states" })),
+    excluded: officers.filter((o) => !includedIds.has(o.id)).map((o) => ({ id: o.id, name: o.name, reason: "No recovery plan in the selected states" })),
   };
 
   return { ...base, officers: officerBreakdown, rows };

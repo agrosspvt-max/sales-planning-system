@@ -1,6 +1,6 @@
 import type { GroupPlanFilter } from "./group-plan.server";
 
-export interface ReportMonth { id: string; name: string; order: number; calendarYear?: number | null; calendarMonth?: number | null }
+export interface ReportMonth { id: string; name: string; order: number; calendarYear?: number | null; calendarMonth?: number | null; status?: string }
 export interface ReportSeason { id: string; name: string; year: number; status: string; months: ReportMonth[] }
 export const monthKey = (m: ReportMonth) => m.calendarYear && m.calendarMonth ? `${m.calendarYear}-${String(m.calendarMonth).padStart(2, "0")}` : null;
 export function financialYearMonths(year: number): (ReportMonth & { calendarMonth: number; calendarYear: number })[] {

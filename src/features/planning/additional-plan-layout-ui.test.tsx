@@ -1,4 +1,4 @@
-/** Additional Plan layout: Dealer picker on the left, Season / Sales Officer and every action on the right, no dealer table (the real page, mocked data). No DB / browser. */
+/** Additional Plan layout: Dealer · Add Dealer · Remove on the left; autosave · Submit · Season / Sales Officer (right end) on the right; no table, History, View Seasonal Plan or Save Draft (the real page, mocked data). No DB / browser. */
 import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -30,16 +30,17 @@ const load = testLoader({
   "@/lib/api-client": { api: {} },
   "@/components/layout/page-header": { PageHeader: () => null },
   "@/components/ui/button": { Button: btn },
-  "@/components/ui/select": { NativeSelect: (p: { "aria-label": string; options: { label: string }[] }) => <select aria-label={p["aria-label"]}>{p.options.map(o => <option key={o.label}>{o.label}</option>)}</select> },
+  "@/components/ui/select": { NativeSelect: (p: { "aria-label": string; className?: string; options: { label: string }[] }) => <select aria-label={p["aria-label"]} className={p.className}>{p.options.map(o => <option key={o.label}>{o.label}</option>)}</select> },
   "@/components/ui/dialog": { Dialog: () => null, DialogContent: () => null, DialogHeader: () => null, DialogTitle: () => null, DialogFooter: () => null },
   "@/components/ui/searchable-select": { SearchableSelect: () => null },
   "@/components/ui/skeleton": { Skeleton: () => <div>loading</div> },
   "@/features/party-planning/monthly-planning-page": { VerifyAppointmentDialog: () => null },
   "./sales-planning": { PillNavLinks: () => null },
-  "./plan-grid": { PlanGrid: () => <div data-grid /> },
-  "./plan-edit-context": { PlanEditProvider: (p: { children: React.ReactNode }) => <>{p.children}</>, usePlanEdit: () => ({ flush: async () => undefined, saving: false, saveStatus: {} }) },
+  "./plan-grid": { PlanGrid: (p: { hideControls?: boolean }) => <div data-grid data-hide-controls={String(!!p.hideControls)} /> },
+  "./plan-edit-context": { PlanEditProvider: (p: { children: React.ReactNode }) => <>{p.children}</>, usePlanEdit: () => ({ flush: async () => undefined, saving: false, saveStatus: { failed: false, error: null, pending: 0 }, lastSaved: "2026-12-19T07:30:10Z" }) },
+  "./autosave-status": { AutosaveStatus: (p: { savedText: string }) => <span data-autosave>{p.savedText}</span> },
+  "@/features/labels/label-ui": { useLabel: () => "Saved" },
   "./plan-actions": { PlanActions: () => <button>Submit for approval</button> },
-  "./plan-history": { PlanHistory: () => null },
   "./status-badge": { StatusBadge: (p: { status: string }) => <span data-status>{p.status}</span> },
   "@/lib/utils": { formatDate: (v: string | null) => v ?? "—" },
 });
@@ -52,16 +53,22 @@ let html = render();
 assert.ok(!html.includes("<table") && !html.includes("Submission"), "the dealer / batch table is gone");
 const [left, right] = html.split('class="ml-auto');
 assert.ok(left!.includes('aria-label="Dealer"') && left!.includes("test · Batch 1"), "the Dealer picker lists added dealers, on the left");
+assert.ok(!html.includes("Dealer:"), "no 'Dealer:' text before the picker");
+const order = ['aria-label="Dealer"', "Add Dealer", "Remove"].map(t => left!.indexOf(t));
+assert.ok(order.every((n, i) => n >= 0 && (i === 0 || n > order[i - 1]!)), "left: Dealer picker → Add Dealer → Remove");
 assert.ok(left!.includes("data-status") && left!.includes("DRAFT"), "the selected dealer's status sits beside the picker");
 assert.ok(!left!.includes("Season / Sales Officer"), "Season / Sales Officer is no longer on the left");
-for (const label of ['aria-label="Season / Sales Officer"', "Rabi 2026 · Santosh Tripathi · UP", "View Seasonal Plan", "Add Dealer", "History", "Save Draft", "Remove", "Submit for approval"]) {
-  assert.ok(right!.includes(label), `${label} is in the right-hand toolbar`);
-}
+const rightOrder = ["data-autosave", "Submit for approval", 'aria-label="Season / Sales Officer"'].map(t => right!.indexOf(t));
+assert.ok(rightOrder.every((n, i) => n >= 0 && (i === 0 || n > rightOrder[i - 1]!)), "right: autosave → Submit → Season / Sales Officer at the right end");
+assert.ok(right!.includes("Rabi 2026 · Santosh Tripathi · UP") && /class="[^"]*w-44/.test(right!), "the Season / Sales Officer dropdown is compact");
+for (const gone of ["View Seasonal Plan", "History", "Save Draft"]) assert.ok(!html.includes(gone), `${gone} is removed`);
+assert.ok(html.includes('data-hide-controls="true"'), "the grid's own autosave row is hidden (shown in the toolbar instead)");
 assert.equal(html.split("Submit for approval").length - 1, 1, "actions render once (no second action row)");
 assert.ok(html.includes("data-grid"), "the first added dealer opens in the grid");
 
 detail = { ...base, dealers: [] };
 html = render();
 assert.ok(html.includes("No dealers added yet") && html.includes("Add Dealer") && html.includes("Add a verified converted dealer to begin."), "empty file: same toolbar, with Add Dealer");
+assert.ok(html.split('class="ml-auto')[1]!.includes('aria-label="Season / Sales Officer"'), "empty file: Season / Sales Officer still at the right");
 assert.ok(!html.includes("Submit for approval"), "no plan actions without a dealer");
-console.log("Additional Plan layout: Dealer picker left, Season / Sales Officer + all actions right, no dealer table: PASS");
+console.log("Additional Plan layout: Dealer · Add Dealer · Remove | autosave · Submit · Season (compact, right end): PASS");

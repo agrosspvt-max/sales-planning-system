@@ -51,7 +51,8 @@ const fmtNum = (n: number | null) => (n === null ? "—" : String(Math.round(n))
  * every keystroke instantly recomputes Product Plan and Dealer Summary (which read the same
  * live cells). Autosave and the mode-aware calc engine are reused unchanged.
  */
-export function PlanGrid({ selectedDealerId }: { selectedDealerId?: string } = {}) {
+/** hideControls: the host page shows the dealer picker and autosave status itself (Additional Plan). */
+export function PlanGrid({ selectedDealerId, hideControls = false }: { selectedDealerId?: string; hideControls?: boolean } = {}) {
   const savedPrefix = useLabel("sales_planning.autosave.saved");
   const { detail, mode, packMode, packColumns, editable, saving, saveStatus, lastSaved, setPack, setValue, cellAt, lineFig, dealerCompleted, flush,
     canAdminEdit, adminMode, adminSaving, adminError, enterAdminMode, cancelAdminMode, adminChanges, adminSave } =
@@ -185,7 +186,7 @@ export function PlanGrid({ selectedDealerId }: { selectedDealerId?: string } = {
       {/* Planning progress: Green Completed · Purple No Plan · Grey Remaining. */}
       {selectedDealerId === undefined && <DealerProgressBar counts={counts} />}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {!hideControls && <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           {selectedDealerId === undefined && <><span className="text-sm font-medium">Dealer:</span>
           {/* Native select so each option can carry its status colour. */}
@@ -234,7 +235,7 @@ export function PlanGrid({ selectedDealerId }: { selectedDealerId?: string } = {
             <AutosaveStatus saving={saving} {...saveStatus} savedText={`${savedPrefix} ${new Date(lastSaved).toLocaleTimeString()}`} />
           </div>
         )}
-      </div>
+      </div>}
 
       {dealer && (
         <NoPlanDialog

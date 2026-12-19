@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { Role } from "@prisma/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Save } from "lucide-react";
+import { Plus } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -17,7 +16,8 @@ import { PillNavLinks } from "./sales-planning";
 import { PlanGrid } from "./plan-grid";
 import { PlanEditProvider, usePlanEdit } from "./plan-edit-context";
 import { PlanActions } from "./plan-actions";
-import { PlanHistory } from "./plan-history";
+import { AutosaveStatus } from "./autosave-status";
+import { useLabel } from "@/features/labels/label-ui";
 import { StatusBadge } from "./status-badge";
 import { formatDate } from "@/lib/utils";
 import type { PlanDetail } from "./types";
@@ -36,7 +36,6 @@ export function AdditionalPlanPage({ role, userId, initialSeasonId, initialOffic
   const [selectedDealer, setSelectedDealer] = useState("");
   const [adding, setAdding] = useState(false);
   const [candidate, setCandidate] = useState("");
-  const [history, setHistory] = useState(false);
   const [verificationId, setVerificationId] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Detail["dealers"][number] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -66,7 +65,7 @@ export function AdditionalPlanPage({ role, userId, initialSeasonId, initialOffic
         qc.invalidateQueries({ queryKey: ["additional-plan", params] }),
         qc.invalidateQueries({ queryKey: ["plan", result.planId] }),
       ]);
-      setSelectedDealer(result.dealerId); setAdding(false); setCandidate(""); setHistory(false);
+      setSelectedDealer(result.dealerId); setAdding(false); setCandidate("");
     },
   });
 
@@ -88,22 +87,17 @@ export function AdditionalPlanPage({ role, userId, initialSeasonId, initialOffic
   const isOwner = file?.officerId === userId;
   // Toolbar parts shared by the loaded editor and the empty / loading state (seasonal plan layout:
   // Dealer picker + status on the left, every action on the right).
-  const dealerPicker = <label className="flex items-center gap-2 text-sm font-medium">Dealer:
-    <select aria-label="Dealer" className="h-9 w-64 rounded-md border border-input bg-background px-2 text-sm font-normal"
+  const dealerPicker = <select aria-label="Dealer" className="h-9 w-64 rounded-md border border-input bg-background px-2 text-sm"
       value={entry?.dealerId ?? ""} disabled={!dealers.length}
-      onChange={event => { const value = event.target.value; void afterSave(() => { setSelectedDealer(value); setHistory(false); }); }}>
+      onChange={event => { const value = event.target.value; void afterSave(() => setSelectedDealer(value)); }}>
       {!dealers.length && <option value="">No dealers added yet</option>}
       {dealers.map(dealer => <option key={dealer.dealerId} value={dealer.dealerId}>{dealer.name} · Batch {dealer.version}</option>)}
-    </select>
-  </label>;
-  const fileActions = <>
-    <NativeSelect aria-label="Season / Sales Officer" className="min-w-56" value={file ? fileKey(file) : ""} placeholder="Choose a plan"
+    </select>;
+  const addDealer = detail.data?.canAdd && <Button onClick={() => void afterSave(() => { setCandidate(""); setAdding(true); })}><Plus className="h-4 w-4" /> Add Dealer</Button>;
+  const fileSelect = <NativeSelect aria-label="Season / Sales Officer" title={file ? `${file.seasonName} · ${file.officerName}` : undefined} className="w-44 shrink-0 truncate" value={file ? fileKey(file) : ""} placeholder="Choose a plan"
       options={(files.data ?? []).map(item => ({ value: fileKey(item), label: `${item.seasonName} · ${item.officerName}${item.state ? ` · ${item.state}` : ""}` }))}
-      onChange={event => { const value = event.target.value; void afterSave(() => { setSelectedFile(value); setSelectedDealer(""); setHistory(false); }); }} />
-    {detail.data?.basePlanId && <Button asChild variant="outline"><Link href={`/planning/${detail.data.basePlanId}`}>View Seasonal Plan</Link></Button>}
-    {detail.data?.canAdd && <Button onClick={() => void afterSave(() => { setCandidate(""); setAdding(true); })}><Plus className="h-4 w-4" /> Add Dealer</Button>}
-  </>;
-  const emptyToolbar = <PlanToolbar left={<>{dealerPicker}{entry && <EntryStatus status={entry.status} approvedAt={entry.approvedAt} />}</>}>{fileActions}</PlanToolbar>;
+      onChange={event => { const value = event.target.value; void afterSave(() => { setSelectedFile(value); setSelectedDealer(""); }); }} />;
+  const emptyToolbar = <PlanToolbar left={<>{dealerPicker}{entry && <EntryStatus status={entry.status} approvedAt={entry.approvedAt} />}{addDealer}</>}>{fileSelect}</PlanToolbar>;
 
   return <div className="space-y-5">
     <PageHeader title="Sales Planning" crumbs={[{ label: "Planning" }, { label: "Sales Planning", href: "/planning/sales" }, { label: "Additional Plan" }]} />
@@ -115,7 +109,7 @@ export function AdditionalPlanPage({ role, userId, initialSeasonId, initialOffic
       <div className="space-y-4">
         {entry && plan.data && !plan.isError ? <PlanEditProvider key={entry.planId} detail={plan.data}>
           <AdditionalEditor dealerId={entry.dealerId} approvedAt={entry.approvedAt} detail={plan.data} role={role} userId={userId} flushRef={flush}
-            history={history} setHistory={setHistory} left={dealerPicker} fileActions={fileActions}
+            dealerPicker={dealerPicker} addDealer={addDealer} fileSelect={fileSelect}
             onRemove={isOwner ? () => void afterSave(() => setRemoving(entry)) : undefined}
             notice={<UnverifiedNotice detail={detail.data} onVerify={setVerificationId} />} />
         </PlanEditProvider> : <>
@@ -169,26 +163,24 @@ function UnverifiedNotice({ detail, onVerify }: { detail: Detail | undefined; on
 
 const EDITABLE_STATUSES = ["DRAFT", "RETURNED", "REJECTED"];
 
-function AdditionalEditor({ dealerId, approvedAt, detail, role, userId, flushRef, history, setHistory, left, fileActions, onRemove, notice }: {
+function AdditionalEditor({ dealerId, approvedAt, detail, role, userId, flushRef, dealerPicker, addDealer, fileSelect, onRemove, notice }: {
   dealerId: string; approvedAt: string | null; detail: PlanDetail; role: Role; userId: string;
-  flushRef: React.MutableRefObject<(() => Promise<void>) | null>; history: boolean; setHistory: (value: boolean) => void;
-  left: React.ReactNode; fileActions: React.ReactNode; onRemove?: () => void; notice: React.ReactNode;
+  flushRef: React.MutableRefObject<(() => Promise<void>) | null>;
+  dealerPicker: React.ReactNode; addDealer: React.ReactNode; fileSelect: React.ReactNode; onRemove?: () => void; notice: React.ReactNode;
 }) {
-  const { flush, saving, saveStatus } = usePlanEdit();
-  const [error, setError] = useState<string | null>(null);
+  const { flush, saving, saveStatus, lastSaved } = usePlanEdit();
+  const savedPrefix = useLabel("sales_planning.autosave.saved");
   useEffect(() => { flushRef.current = flush; return () => { if (flushRef.current === flush) flushRef.current = null; }; }, [flush, flushRef]);
   const removable = !!onRemove && detail.canEdit && EDITABLE_STATUSES.includes(detail.status);
+  // One row: Dealer · status · Add Dealer · Remove … autosave · Submit / Approve · Season / Sales Officer (right end).
   return <section className="space-y-3">
-    <PlanToolbar left={<>{left}<EntryStatus status={detail.status} approvedAt={approvedAt} /></>}>
-      {fileActions}
-      <Button variant="outline" onClick={() => setHistory(!history)}>{history ? "Dealer Plan" : "History"}</Button>
-      {detail.canEdit && <Button variant="outline" disabled={saving} onClick={() => { setError(null); void flush().catch(e => setError((e as Error).message)); }}><Save className="h-4 w-4" /> Save Draft</Button>}
-      {removable && <Button variant="outline" className="text-destructive" onClick={onRemove}>Remove</Button>}
+    <PlanToolbar left={<>{dealerPicker}<EntryStatus status={detail.status} approvedAt={approvedAt} />{addDealer}
+      {removable && <Button variant="outline" className="text-destructive" onClick={onRemove}>Remove</Button>}</>}>
+      {detail.canEdit && <AutosaveStatus className="text-sm text-muted-foreground" saving={saving} {...saveStatus} savedText={`${savedPrefix} ${new Date(lastSaved).toLocaleTimeString()}`} />}
       <PlanActions detail={detail} role={role} userId={userId} beforeSubmit={flush} />
+      {fileSelect}
     </PlanToolbar>
     {notice}
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    {saveStatus.failed && <p role="alert" className="text-sm text-destructive">Save pending. Retry Save Draft.</p>}
-    {history ? <PlanHistory planId={detail.id} /> : <div className="max-h-[70vh] overflow-auto"><PlanGrid selectedDealerId={dealerId} /></div>}
+    <div className="max-h-[70vh] overflow-auto"><PlanGrid selectedDealerId={dealerId} hideControls /></div>
   </section>;
 }

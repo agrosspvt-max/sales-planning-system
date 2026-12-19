@@ -17,6 +17,7 @@ import { StatusFilter, OfficersBadge, BUCKET_KEY, type StatusBucket } from "./gr
 import type { getGroupRecoveryReport } from "./group-recovery-report.server";
 import type { RecoveryOfficerRow } from "./group-recovery.server";
 import { TerritoryRecoverySummary, TerritoryRecoveryTable } from "./territory-recovery-table";
+import { liftedField, type RecoveryFilters } from "./territory-filter-state";
 
 type GroupRecoveryData = Awaited<ReturnType<typeof getGroupRecoveryReport>>;
 type View = "month" | "week";
@@ -27,7 +28,7 @@ const monthOptions = (months: GroupRecoveryData["months"]) => months.map(month =
   label: `${month.name}${month.status === "CLOSED" ? " · Closed" : ""}`,
 }));
 
-export function GroupRecovery({ stateIds = [], periodQuery, toolbarTarget, groupId, seasonId, officerId = "", showUnplanned = false }: {
+export function GroupRecovery({ stateIds = [], periodQuery, toolbarTarget, groupId, seasonId, officerId = "", showUnplanned = false, filters, setFilters }: {
   stateIds?: string[];
   periodQuery: ReportPeriodQuery;
   toolbarTarget: HTMLElement | null;
@@ -35,14 +36,17 @@ export function GroupRecovery({ stateIds = [], periodQuery, toolbarTarget, group
   seasonId: string;
   officerId?: string;
   showUnplanned?: boolean;
+  /** Owned by the Territory Plan page so they survive the Sales ↔ Recovery flip. */
+  filters: RecoveryFilters;
+  setFilters: React.Dispatch<React.SetStateAction<RecoveryFilters>>;
 }) {
   const periodKey = JSON.stringify(periodQuery);
-  const [monthSelection, setMonthSelection] = useState({ scope: "", id: "" });
+  const [monthSelection, setMonthSelection] = liftedField(filters, setFilters, "monthSelection");
   const month = periodQuery.view === "month" ? periodQuery.fromMonth : monthSelection.scope === periodKey ? monthSelection.id : "";
-  const [view, setView] = useState<View>("month");
-  const [weekNo, setWeekNo] = useState(1);
-  const [buckets, setBuckets] = useState(defaultBuckets);
-  const [includeUnplanned, setIncludeUnplanned] = useState(false);
+  const [view, setView] = liftedField(filters, setFilters, "view");
+  const [weekNo, setWeekNo] = liftedField(filters, setFilters, "weekNo");
+  const [buckets, setBuckets] = liftedField(filters, setFilters, "buckets");
+  const [includeUnplanned, setIncludeUnplanned] = liftedField(filters, setFilters, "includeUnplanned");
   const [drawer, setDrawer] = useState<{ row: RecoveryOfficerRow; scope: string } | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const label = useLabelResolver();

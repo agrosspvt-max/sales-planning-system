@@ -29,13 +29,13 @@ import { GroupDealerPlan } from "./group-dealer-plan";
 import { type ReportSeason } from "./group-report-period";
 import { GroupRecovery } from "./group-recovery-page";
 import { isNegativeTerritoryPlanMetric } from "./group-plan-metrics";
-import { downloadGroupPlan, getDealerSummaryColumns, type DealerSalesComparison, getProductPlanColumns, planViewColumnReview, productColumnTotals, productColumnReview } from "./group-plan-export";
+import { downloadGroupPlan, getDealerSummaryColumns, getProductPlanColumns, planViewColumnReview, productColumnTotals, productColumnReview } from "./group-plan-export";
 import { DealerSalesDrawer } from "./dealer-sales-drawer";
-import { DealerFinancialSummaryTable, type DealerSummarySort } from "./dealer-financial-summary-table";
+import { DealerFinancialSummaryTable } from "./dealer-financial-summary-table";
 import { productCreditSummary } from "./product-credit-summary";
 import { ProductCreditFooter } from "./product-credit-footer";
 import { ProductCreditDrawer } from "./product-credit-drawer";
-import { PLAN_VIEW_SCOPES, PRODUCT_PLAN_VIEWS, categoryViewRows, dealerSalesIndex, groupedPlanViewRows, viewTotal, type PlanViewScope, type ProductPlanView, type ViewGroup } from "./product-plan-views";
+import { PLAN_VIEW_SCOPES, PRODUCT_PLAN_VIEWS, categoryViewRows, dealerSalesIndex, groupedPlanViewRows, viewTotal, type ProductPlanView, type ViewGroup } from "./product-plan-views";
 import { ProductGroupDrawer, mixedUnitsTitle } from "./product-group-drawer";
 import { useLabelResolver } from "@/features/labels/label-ui";
 import type { LabelKey } from "@/features/labels/labels";
@@ -43,6 +43,7 @@ import { hasPlanningFigures } from "@/lib/product-row-order";
 import { ProductRows } from "./product-rows";
 import { ProductDealerDrawer } from "./product-dealer-drawer";
 import type { GroupProductPlan } from "./group-plan.server";
+import { DEFAULT_RECOVERY_FILTERS, DEFAULT_SALES_FILTERS, liftedField, qualityStateFor, territoryStatesFor, type RecoveryFilters, type SalesFilters } from "./territory-filter-state";
 
 /* ------------------------------- Shared types ----------------------------- */
 
@@ -87,12 +88,17 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
   // Each side of the flip remembers its own tab.
   const [modeTab, setModeTab] = useState<Record<Mode, Tab>>({ sales: "territory", recovery: "recovery" });
   const tab = modeTab[mode];
-  const setTab = (next: Tab) => setModeTab(current => ({ ...current, [mode]: next }));
+  const setTab = (next: Tab) => { setModeTab(current => ({ ...current, [mode]: next })); if (next === "quality") setQualityOpened(true); };
   const [period, setPeriod] = useState<ReportPeriod | null>(null);
   const [stateIds, setStateIds] = useState<string[]>([groupId]);
   const [officerState, setOfficerId] = useState("");
   const officerId = lockedOfficer?.id ?? officerState;
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
+  // Each view's own filters are kept here, so flipping Sales ↔ Recovery (or switching tabs) never resets them.
+  const [salesFilters, setSalesFilters] = useState<SalesFilters>(DEFAULT_SALES_FILTERS);
+  const [recoveryFilters, setRecoveryFilters] = useState<RecoveryFilters>(DEFAULT_RECOVERY_FILTERS);
+  // Recovery Quality stays mounted once opened (its Duration / Tag filters are kept); State and Sales Officer are shared.
+  const [qualityOpened, setQualityOpened] = useState(false);
   const t = useLabelResolver();
   // The header scrolls away with the page; scrolling back up shows a slim "where am I" bar instead.
   const headerRef = useRef<HTMLDivElement>(null);
@@ -119,6 +125,12 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
   const periodQuery = reportPeriodQuery(selection,seedSeason);
   const periodCaption = reportPeriodLabel(selection,seasons);
   const tabs = MODE_TABS[mode];
+  const officerName = lockedOfficer?.name ?? officers?.find(officer => officer.id === officerId)?.name;
+  const qualityShared = {
+    state: qualityStateFor(stateIds), officer: officerId, officerName, officerLocked: !!lockedOfficer,
+    onStateChange: (next: string) => setStateIds(territoryStatesFor(next, allStateIds, groupId)),
+    onOfficerChange: (next: string) => { if (!lockedOfficer) setOfficerId(next); },
+  };
   const activeTab = tabs.find(item => item.key === tab) ?? tabs[0];
   const activeMode = MODES.find(item => item.key === mode) ?? MODES[0];
   return <div className="space-y-4">
@@ -142,7 +154,8 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
       {tabs.map(item => <button key={item.key} id={`territory-tab-${item.key}`} type="button" aria-pressed={tab === item.key} onClick={() => setTab(item.key)} className={cn("border-b-2 px-3 py-2 text-sm font-medium transition-colors",tab === item.key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>{t(item.labelKey)}</button>)}
     </div>
     <section className="space-y-4" aria-labelledby={`territory-tab-${tab}`}>
-      {tab === "quality" ? <RecoveryQualityView key={groupId} initialState={groupId} /> : <>
+      {qualityOpened && <div hidden={tab !== "quality"}><RecoveryQualityView key={groupId} initialState={groupId} shared={qualityShared} /></div>}
+      {tab !== "quality" && <>
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Report filters">
         <details className="relative">
           <summary className="max-w-52 cursor-pointer truncate rounded-md border bg-background px-3 py-2 text-sm">{t("territory.action.states")}: {selectedStateLabel}</summary>
@@ -162,8 +175,8 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
         <ReportPeriodPicker value={selection} seasons={seasons} onChange={setPeriod}/>
         <div ref={setToolbarTarget} className="contents"/>
       </div>
-      {tab === "recovery" ? <GroupRecovery stateIds={stateIds} periodQuery={periodQuery} toolbarTarget={toolbarTarget} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} showUnplanned={recoveryUnplanned}/>
-        : <GroupSalesPlan stateIds={stateIds} periodQuery={periodQuery} periodCaption={periodCaption} toolbarTarget={toolbarTarget} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} officerLabel={lockedOfficer?.name ?? officers?.find(officer => officer.id === officerId)?.name ?? "All Team Members"} showUnplanned={showUnplanned} dealerView={tab === "territory"} canExport={access.isAdmin} canChooseSeasonMetrics={access.isAdmin} tallySales={!!access.tallySales}/>}
+      {tab === "recovery" ? <GroupRecovery stateIds={stateIds} periodQuery={periodQuery} toolbarTarget={toolbarTarget} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} showUnplanned={recoveryUnplanned} filters={recoveryFilters} setFilters={setRecoveryFilters}/>
+        : <GroupSalesPlan stateIds={stateIds} periodQuery={periodQuery} periodCaption={periodCaption} toolbarTarget={toolbarTarget} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} officerLabel={officerName ?? "All Team Members"} showUnplanned={showUnplanned} dealerView={tab === "territory"} canExport={access.isAdmin} canChooseSeasonMetrics={access.isAdmin} tallySales={!!access.tallySales} filters={salesFilters} setFilters={setSalesFilters}/>}
       </>}
     </section>
   </div>;
@@ -171,31 +184,33 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
 
 /* ----------------------------- Territory sales ---------------------------- */
 
-function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, dealerPlanView, groupId, seasonId, officerId = "", officerLabel, showUnplanned = false, dealerView, canExport, canChooseSeasonMetrics, tallySales }: {
+function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, dealerPlanView, groupId, seasonId, officerId = "", officerLabel, showUnplanned = false, dealerView, canExport, canChooseSeasonMetrics, tallySales, filters, setFilters }: {
   stateIds: string[]; periodQuery: ReportPeriodQuery; periodCaption: string; toolbarTarget: HTMLElement | null; dealerPlanView: boolean; groupId: string; seasonId: string; officerId?: string; officerLabel: string; showUnplanned?: boolean; dealerView: boolean; canExport: boolean; canChooseSeasonMetrics: boolean; tallySales: boolean;
+  /** Owned by the page so they survive the Sales ↔ Recovery flip. */
+  filters: SalesFilters; setFilters: React.Dispatch<React.SetStateAction<SalesFilters>>;
 }) {
-  const [planDealerId, setPlanDealerId] = useState("");
+  const [planDealerId, setPlanDealerId] = liftedField(filters, setFilters, "planDealerId");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
   const dealerName = useDealerNameResolver();
   const t = useLabelResolver();
   const orderDealers = useTaggedDealersFirst();
-  const [dealerSort, setDealerSort] = useState<DealerSummarySort>({ key: "dealer", tagsFirst: true });
-  const [salesComparison, setSalesComparison] = useState<DealerSalesComparison>("actual");
+  const [dealerSort, setDealerSort] = liftedField(filters, setFilters, "dealerSort");
+  const [salesComparison, setSalesComparison] = liftedField(filters, setFilters, "salesComparison");
   function sortDealersBy(key: string) {
     setDealerSort((previous) => key === "dealer"
       ? { key, tagsFirst: "tagsFirst" in previous && !previous.tagsFirst }
       : { key, direction: previous.key === key && "direction" in previous && previous.direction === "ascending"
         ? "descending" : "ascending" });
   }
-  const [includeUnplanned, setIncludeUnplanned] = useState(false);
+  const [includeUnplanned, setIncludeUnplanned] = liftedField(filters, setFilters, "includeUnplanned");
   const { view, financialYear } = periodQuery;
-  const [buckets, setBuckets] = useState<StatusBucket[]>(["approved"]);
+  const [buckets, setBuckets] = liftedField(filters, setFilters, "buckets");
   const [drawerProductId, setDrawerProductId] = useState<string | null>(null);
   const [drawerDealerId, setDrawerDealerId] = useState<string | null>(null);
   // Product Plan "View Type": Product (default), Category (NBV categories) or Plan (seasonal target split).
-  const [productView, setProductView] = useState<ProductPlanView>("product");
-  const [planViewScope, setPlanViewScope] = useState<PlanViewScope>("both");
+  const [productView, setProductView] = liftedField(filters, setFilters, "productView");
+  const [planViewScope, setPlanViewScope] = liftedField(filters, setFilters, "planViewScope");
   const [expandedPlanGroups, setExpandedPlanGroups] = useState<string[]>([]);
   const [drawerGroupKey, setDrawerGroupKey] = useState<string | null>(null);
   const productTab = !dealerView && !dealerPlanView;
@@ -215,9 +230,11 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
     else setDrawerDealerId(null);
   }, [dealerView]);
   const categories = useCategories();
-  const [categoryFilter, setCategoryFilter] = useState("");
+  const [categoryFilter, setCategoryFilter] = liftedField(filters, setFilters, "categoryFilter");
   // Season Baseline mode (default Approved). Show Amounts is a persisted per-user UI preference.
-  const [seasonMetrics, setSeasonMetrics] = useState<"approved" | "filters">("approved");
+  const [seasonMetricsChoice, setSeasonMetrics] = liftedField(filters, setFilters, "seasonMetrics");
+  // Season Metrics is chosen on Product Plan only, so it applies there only (never as a hidden filter on the other tabs).
+  const seasonMetrics = productTab ? seasonMetricsChoice : "approved";
   const [showAmounts, setShowAmounts] = useState(false);
   useEffect(() => {
     try { setShowAmounts(localStorage.getItem("territory-plan-show-amounts") === "1"); } catch { /* ignore */ }

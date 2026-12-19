@@ -26,7 +26,11 @@ export function RecoveryQualityPage({ navigation }: { navigation: ReactNode }) {
 
 /** The Recovery Quality report body (filters + table), shared by Reports and Territory Plan → Territory Recovery.
  * `initialState` preselects the State filter (Territory Plan opens on its own state). */
-export function RecoveryQualityView({ initialState = "" }: { initialState?: string }) {
+export function RecoveryQualityView({ initialState = "", shared }: {
+  initialState?: string;
+  /** Territory Plan: State and Sales Officer are the page's own filters, shared with its other tabs. */
+  shared?: { state: string; officer: string; officerName?: string; officerLocked?: boolean; onStateChange: (state: string) => void; onOfficerChange: (officer: string) => void };
+}) {
   const today = currentBusinessDate();
   const fiscalYear = Number(today.slice(0, 4)) - (Number(today.slice(5, 7)) < 4 ? 1 : 0);
   const [mode, setMode] = useState("year");
@@ -35,8 +39,12 @@ export function RecoveryQualityView({ initialState = "" }: { initialState?: stri
   const [from, setFrom] = useState(today.slice(0, 7));
   const [to, setTo] = useState(today.slice(0, 7));
   const [tags, setTags] = useState<RecoveryDealerFilter[]>([]);
-  const [state, setState] = useState(initialState);
-  const [officer, setOfficer] = useState("");
+  const [ownState, setOwnState] = useState(initialState);
+  const [ownOfficer, setOwnOfficer] = useState("");
+  const state = shared ? shared.state : ownState;
+  const officer = shared ? shared.officer : ownOfficer;
+  const setState = shared ? shared.onStateChange : setOwnState;
+  const setOfficer = shared ? shared.onOfficerChange : setOwnOfficer;
   const [page, setPage] = useState(1);
   const [explanation, setExplanation] = useState<QualityExplanation | null>(null);
   const explanationTrigger = useRef<HTMLButtonElement | null>(null);
@@ -64,7 +72,9 @@ export function RecoveryQualityView({ initialState = "" }: { initialState?: stri
   const data = result.data;
   const update = (setter: (value: string) => void, value: string) => { setter(value); setPage(1); };
   const filterOptions = options.data ?? report.data;
-  const officers = (filterOptions?.officers ?? []).filter((item) => !state || item.stateId === state);
+  const listed = (filterOptions?.officers ?? []).filter((item) => !state || item.stateId === state);
+  // A Territory team member outside this list (e.g. a Regional Manager) is still shown as the active choice.
+  const officers = officer && !listed.some((item) => item.id === officer) ? [...listed, { id: officer, name: shared?.officerName ?? officer, stateId: state }] : listed;
   const show = (target: HTMLButtonElement, selection: QualityExplanation) => {
     explanationTrigger.current = target;
     setExplanation(selection);
@@ -122,7 +132,7 @@ export function RecoveryQualityView({ initialState = "" }: { initialState?: stri
         </select>
       </label>
       <label className="flex flex-col gap-1 text-sm">Sales Officer
-        <select className={`${field} max-w-64`} value={officer} onChange={(e) => update(setOfficer, e.target.value)}>
+        <select className={`${field} max-w-64`} value={officer} disabled={shared?.officerLocked} onChange={(e) => update(setOfficer, e.target.value)}>
           <option value="">All sales officers</option>
           {officers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>

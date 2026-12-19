@@ -107,6 +107,7 @@ export function MonthlyPlanDetailPage({ role, sheetId, stage = "create" }: { rol
     closedNote: "party_planning.common.season_closed_note", status: "party_planning.monthly.col.status", history: "party_planning.common.history", partyOptionsFor: "party_planning.monthly.aria.party_options_for", changeStatus: "party_planning.monthly.aria.change_status",
     statusHistory: "party_planning.monthly.aria.status_history", daysFinal: "party_planning.monthly.tooltip.days_final", daysLive: "party_planning.monthly.tooltip.days_live", addMarket: "party_planning.action.add_market", submit: "party_planning.action.submit",
     approve: "party_planning.action.approve", reject: "party_planning.action.reject", emptySubmitted: "party_planning.monthly.empty_entries_submitted", emptyApproved: "party_planning.monthly.empty_entries_approved", emptyOlder: "party_planning.monthly.empty_entries_older" });
+  const V = useLabels({ verified: "party_planning.monthly.verify.verified", action: "party_planning.monthly.verify.action" });
   const st = useStatusText();
   const { data: cachedDetail, isLoading, error: loadError } = useQuery<MonthlySheetDetail>({ queryKey: ["party-monthly-sheet", sheetId, stage], queryFn: () => api.get<MonthlySheetDetail>(`/api/party-monthly-sheets/${sheetId}?stage=${stage}`) });
   const detail = (loadError as { status?: number } | null)?.status === 404 ? undefined : cachedDetail;
@@ -175,8 +176,8 @@ export function MonthlyPlanDetailPage({ role, sheetId, stage = "create" }: { rol
                         {p.allowedStatuses.length > 0
                           ? <button type="button" className="rounded hover:opacity-80" aria-label={fill(T.changeStatus, { market: p.marketName })} onClick={() => setStatusPlanId(p.id)}><Badge variant={STATUS_VARIANT[p.statusLabel] ?? "muted"}>{st(p.statusLabel)} ▾</Badge></button>
                           : <Badge variant={STATUS_VARIANT[p.statusLabel] ?? "muted"}>{st(p.statusLabel)}</Badge>}
-                        {p.appointmentVerified && <span className="text-xs text-success">Verified</span>}
-                        {p.canVerifyAppointment && <Button size="sm" variant="outline" onClick={() => setVerifyPlanId(p.id)}>Verify completion</Button>}
+                        {p.appointmentVerified && <span className="text-xs text-success">{V.verified}</span>}
+                        {p.canVerifyAppointment && <Button size="sm" variant="outline" onClick={() => setVerifyPlanId(p.id)}>{V.action}</Button>}
                         {p.statusEvents.length > 0 && <button type="button" className="text-xs text-muted-foreground underline hover:text-foreground" onClick={() => setTimelinePlanId(p.id)} aria-label={fill(T.statusHistory, { market: p.marketName })}>{T.history}</button>}
                       </div>
                     </TableCell>
@@ -628,23 +629,25 @@ export function StatusTimelineDialog({ plan, onClose }: { plan: Plan; onClose: (
 
 type AppointmentVerification = { documentsComplete: boolean; securityDepositCleared: boolean };
 function AppointmentConfirmFields({ value, onChange }: { value: AppointmentVerification; onChange: (value: AppointmentVerification) => void }) {
+  const T = useLabels({ legend: "party_planning.monthly.verify.legend", documents: "party_planning.monthly.verify.documents", deposit: "party_planning.monthly.verify.deposit", hint: "party_planning.monthly.verify.hint" });
   return <fieldset className="space-y-2 rounded-md border p-3 text-sm">
-    <legend className="px-1 font-medium">Appointment completion</legend>
-    <label className="flex items-center gap-2"><input type="checkbox" checked={value.documentsComplete} onChange={e => onChange({ ...value, documentsComplete: e.target.checked })} /> Documents complete</label>
-    <label className="flex items-center gap-2"><input type="checkbox" checked={value.securityDepositCleared} onChange={e => onChange({ ...value, securityDepositCleared: e.target.checked })} /> Security deposit cleared</label>
-    <p className="text-xs text-muted-foreground">Verified dealers become available in the SO’s Additional Plan.</p>
+    <legend className="px-1 font-medium">{T.legend}</legend>
+    <label className="flex items-center gap-2"><input type="checkbox" checked={value.documentsComplete} onChange={e => onChange({ ...value, documentsComplete: e.target.checked })} /> {T.documents}</label>
+    <label className="flex items-center gap-2"><input type="checkbox" checked={value.securityDepositCleared} onChange={e => onChange({ ...value, securityDepositCleared: e.target.checked })} /> {T.deposit}</label>
+    <p className="text-xs text-muted-foreground">{T.hint}</p>
   </fieldset>;
 }
 
 export function VerifyAppointmentDialog({ id, onClose, onSaved }: { id: string; onClose: () => void; onSaved: () => void }) {
+  const T = useLabels({ title: "party_planning.monthly.verify.title", cancel: "party_planning.monthly.verify.cancel", confirm: "party_planning.monthly.verify.confirm" });
   const [value, setValue] = useState<AppointmentVerification>({ documentsComplete: false, securityDepositCleared: false });
   const save = useMutation({ mutationFn: () => api.post(`/api/party-monthly-plans/${id}/verify-appointment`, value), onSuccess: onSaved });
   return <Dialog open onOpenChange={open => { if (!open && !save.isPending) onClose(); }}>
     <DialogContent>
-      <DialogHeader><DialogTitle>Verify dealer appointment</DialogTitle></DialogHeader>
+      <DialogHeader><DialogTitle>{T.title}</DialogTitle></DialogHeader>
       <AppointmentConfirmFields value={value} onChange={setValue} />
       {save.error && <p role="alert" className="text-sm text-destructive">{(save.error as Error).message}</p>}
-      <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={save.isPending || !value.documentsComplete || !value.securityDepositCleared} onClick={() => save.mutate()}>Confirm</Button></DialogFooter>
+      <DialogFooter><Button variant="outline" onClick={onClose}>{T.cancel}</Button><Button disabled={save.isPending || !value.documentsComplete || !value.securityDepositCleared} onClick={() => save.mutate()}>{T.confirm}</Button></DialogFooter>
     </DialogContent>
   </Dialog>;
 }

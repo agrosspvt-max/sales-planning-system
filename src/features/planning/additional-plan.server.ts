@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { Prisma, PlanStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { ApiError, type AuthContext } from "@/lib/http";
+import { type AuthContext } from "@/lib/http";
 import { getOfficerScope, isPlanOwner, assertOfficerInScope, getCurrentOwnerByDealer } from "@/lib/scope";
 import { planningProductsForOfficer } from "@/features/users/catalogue.server";
 import { loadDealerAliasNameMap } from "@/lib/dealer-display-name.server";
@@ -10,6 +10,7 @@ import { isAdministrativeRole, hasAdminPermission } from "@/features/accounts/pe
 import { salesSyncEnabled } from "@/features/tally/rollout";
 import { configuredSeasonMonths, monthKey } from "./group-report-period";
 import { lockSeasonPlan } from "@/lib/plan-row-lock.server";
+import { labeledError } from "@/features/labels/labeled-error";
 
 export const ADDITIONAL_TYPE = "ADDITIONAL";
 type Tx = Prisma.TransactionClient;
@@ -104,23 +105,23 @@ export async function getAdditionalFile(ctx: AuthContext, seasonId: string, offi
 }
 
 export async function addAdditionalDealer(ctx: AuthContext, seasonId: string, officerId: string, dealerId: string) {
-  if (!isPlanOwner(ctx, officerId)) throw new ApiError(403, "Only the owning Sales Officer can add a dealer");
+  if (!isPlanOwner(ctx, officerId)) throw labeledError(403, "sales_planning.additional.error.owner_only_add");
   return prisma.$transaction(async tx => {
     await lockAdditionalScope(tx, seasonId, officerId);
     const base = await tx.seasonPlan.findFirst({ where: activeSeasonal(seasonId, officerId), select: { id: true } });
     const lockedBase = base && await lockSeasonPlan(tx, base.id);
-    if (!base || !lockedBase || lockedBase.status !== "APPROVED" || lockedBase.lifecycleState !== "ACTIVE") throw new ApiError(409, "An active approved Seasonal Plan is required");
+    if (!base || !lockedBase || lockedBase.status !== "APPROVED" || lockedBase.lifecycleState !== "ACTIVE") throw labeledError(409, "sales_planning.additional.error.seasonal_required");
     if (!(await eligibleAppointments(tx, officerId)).some(dealer => dealer.id === dealerId)) {
-      throw new ApiError(422, "Select an assigned, fully verified Party Planning dealer");
+      throw labeledError(422, "sales_planning.additional.error.not_eligible");
     }
     const existing = await tx.planDealer.findUnique({ where: { seasonPlanId_dealerId: { seasonPlanId: base.id, dealerId } }, include: linesInclude });
-    if (existing && hasTarget(existing)) throw new ApiError(409, "This dealer already has a Seasonal Plan target");
+    if (existing && hasTarget(existing)) throw labeledError(409, "sales_planning.additional.error.has_target");
     const batches = await tx.seasonPlan.findMany({
       where: { ...baseScope(seasonId, officerId), planningType: ADDITIONAL_TYPE },
       include: { dealers: { select: { dealerId: true } } }, orderBy: { version: "desc" },
     });
     const duplicate = batches.find(batch => batch.dealers.some(dealer => dealer.dealerId === dealerId));
-    if (duplicate) throw new ApiError(409, "This dealer is already in Additional Plan");
+    if (duplicate) throw labeledError(409, "sales_planning.additional.error.duplicate");
     // A submitted batch can be reviewed while the officer builds another draft.
     let batchId: string | undefined;
     for (const candidate of batches) {
@@ -154,10 +155,10 @@ export async function addAdditionalDealer(ctx: AuthContext, seasonId: string, of
 export async function removeAdditionalDealer(ctx: AuthContext, planId: string, dealerId: string) {
   return prisma.$transaction(async tx => {
     const plan = await lockSeasonPlan(tx, planId);
-    if (!plan || plan.planningType !== ADDITIONAL_TYPE) throw new ApiError(404, "Additional Plan not found");
-    if (!isPlanOwner(ctx, plan.officerId)) throw new ApiError(403, "Only the plan owner can remove a draft dealer");
+    if (!plan || plan.planningType !== ADDITIONAL_TYPE) throw labeledError(404, "sales_planning.additional.error.not_found");
+    if (!isPlanOwner(ctx, plan.officerId)) throw labeledError(403, "sales_planning.additional.error.owner_only_remove");
     if (plan.lifecycleState !== "ACTIVE" || !editable.includes(plan.status)) {
-      throw new ApiError(409, "Only editable additional dealers can be removed");
+      throw labeledError(409, "sales_planning.additional.error.not_removable");
     }
     await tx.planDealer.deleteMany({ where: { seasonPlanId: planId, dealerId } });
     return { removed: true };
@@ -171,7 +172,7 @@ async function applyDealerTarget(tx: Tx, parentId: string, source: DealerPlan, p
   });
   if (existing && hasTarget(existing)) {
     if (preserveExisting) return;
-    throw new ApiError(409, "A dealer already has a Seasonal Plan target. Review the existing figures before approving.");
+    throw labeledError(409, "sales_planning.additional.error.target_conflict");
   }
   if (!existing) {
     await tx.planDealer.create({ data: {
@@ -278,7 +279,7 @@ export async function validateAdditionalDealers(tx: Tx, plan: { id: string; seas
   const dealers = await tx.planDealer.findMany({ where: { seasonPlanId: plan.id }, include: linesInclude });
   const eligible = new Set((await eligibleAppointments(tx, plan.officerId)).map(dealer => dealer.id));
   if (!dealers.length || dealers.some(dealer => !eligible.has(dealer.dealerId) || dealer.noPlan || !hasTarget(dealer))) {
-    throw new ApiError(422, "Every additional dealer must remain eligible and have a positive target");
+    throw labeledError(422, "sales_planning.additional.error.invalid_batch");
   }
   return dealers;
 }
@@ -286,7 +287,7 @@ export async function validateAdditionalDealers(tx: Tx, plan: { id: string; seas
 export async function applyAdditionalApproval(tx: Tx, plan: { id: string; seasonId: string; officerId: string }, ctx: AuthContext) {
   const base = await tx.seasonPlan.findFirst({ where: activeSeasonal(plan.seasonId, plan.officerId), select: { id: true } });
   const lockedBase = base && await lockSeasonPlan(tx, base.id);
-  if (!base || !lockedBase || lockedBase.status !== "APPROVED" || lockedBase.lifecycleState !== "ACTIVE") throw new ApiError(409, "An active approved Seasonal Plan is required");
+  if (!base || !lockedBase || lockedBase.status !== "APPROVED" || lockedBase.lifecycleState !== "ACTIVE") throw labeledError(409, "sales_planning.additional.error.seasonal_required");
   const dealers = await validateAdditionalDealers(tx, plan);
   for (const dealer of dealers) await applyDealerTarget(tx, base.id, dealer, false);
   await seedRecordedSales(tx, plan.seasonId, base.id, dealers.map(dealer => dealer.dealerId));

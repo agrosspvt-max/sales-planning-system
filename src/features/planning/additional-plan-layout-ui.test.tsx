@@ -4,8 +4,10 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Role } from "@prisma/client";
 import { testLoader } from "@/features/dealer-tags/test-loader";
+import { DEFAULT_LABELS, labelMeta, type LabelKey } from "@/features/labels/labels";
 
 const hooks: unknown[] = [];
+const overrides: Record<string, string> = {};
 let cursor = 0;
 const files = [{ seasonId: "rabi", officerId: "rm", seasonName: "Rabi 2026", officerName: "Santosh Tripathi", state: "UP" }];
 let detail: Record<string, unknown>;
@@ -39,7 +41,7 @@ const load = testLoader({
   "./plan-grid": { PlanGrid: (p: { hideControls?: boolean }) => <div data-grid data-hide-controls={String(!!p.hideControls)} /> },
   "./plan-edit-context": { PlanEditProvider: (p: { children: React.ReactNode }) => <>{p.children}</>, usePlanEdit: () => ({ flush: async () => undefined, saving: false, saveStatus: { failed: false, error: null, pending: 0 }, lastSaved: "2026-12-19T07:30:10Z" }) },
   "./autosave-status": { AutosaveStatus: (p: { savedText: string }) => <span data-autosave>{p.savedText}</span> },
-  "@/features/labels/label-ui": { useLabel: () => "Saved" },
+  "@/features/labels/label-ui": { useLabel: (k: string) => overrides[k] ?? (DEFAULT_LABELS as Record<string, string>)[k] ?? k },
   "./plan-actions": { PlanActions: () => <button>Submit for approval</button> },
   "./status-badge": { StatusBadge: (p: { status: string }) => <span data-status>{p.status}</span> },
   "@/lib/utils": { formatDate: (v: string | null) => v ?? "—" },
@@ -71,4 +73,11 @@ html = render();
 assert.ok(html.includes("No dealers added yet") && html.includes("Add Dealer") && html.includes("Add a verified converted dealer to begin."), "empty file: same toolbar, with Add Dealer");
 assert.ok(html.split('class="ml-auto')[1]!.includes('aria-label="Season / Sales Officer"'), "empty file: Season / Sales Officer still at the right");
 assert.ok(!html.includes("Submit for approval"), "no plan actions without a dealer");
+// Every wording comes from Labels: an edit made in Labels shows on the page.
+detail = { ...base, dealers: [{ dealerId: "d1", name: "test", planId: "batch1", version: 1, status: "DRAFT", approvedAt: null }] };
+Object.assign(overrides, { "sales_planning.additional.action.add_dealer": "New Dealer", "sales_planning.additional.action.remove": "Delete", "sales_planning.additional.field.batch": "Lot {n}" });
+html = render();
+assert.ok(html.includes("New Dealer") && html.includes("Delete") && html.includes("test · Lot 1") && !html.includes("Add Dealer"), "Labels edits apply to the Additional Plan");
+for (const k of Object.keys(overrides)) assert.equal(labelMeta(k as LabelKey).module, "Additional Plan", `${k} is listed under Additional Plan in Labels`);
+assert.equal(labelMeta("sales_planning.nav.additional").group, "Navigation / Flip Buttons");
 console.log("Additional Plan layout: Dealer · Add Dealer · Remove | autosave · Submit · Season (compact, right end): PASS");

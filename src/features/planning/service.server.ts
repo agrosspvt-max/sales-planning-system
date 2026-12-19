@@ -31,6 +31,7 @@ import {
   getSuperAdminIds,
 } from "@/features/notifications/service.server";
 import { assembleWorkbookLine, type PlanningMode, type WorkbookLine } from "@/lib/calc";
+import { labeledError } from "@/features/labels/labeled-error";
 import { ADDITIONAL_TYPE, applyAdditionalApproval, carryAdditionalTargets, lockAdditionalScope, validateAdditionalDealers } from "./additional-plan.server";
 import { assertLifecycleEditable, officerVisibilityWhere, isHiddenFromOfficer } from "./lifecycle.server";
 
@@ -261,7 +262,7 @@ export async function setDealerNoPlan(
     const isOwner = isPlanOwner(ctx, plan.officerId);
     if (!(isOwner || isAdministrativeRole(ctx.role))) throw new ApiError(403, "You cannot change this plan");
     if (!EDITABLE.includes(plan.status)) throw new ApiError(409, "This plan is not editable");
-    if (plan.planningType === ADDITIONAL_TYPE) throw new ApiError(422, "Additional dealers require a positive sales target");
+    if (plan.planningType === ADDITIONAL_TYPE) throw labeledError(422, "sales_planning.additional.error.no_plan");
     assertLifecycleEditable(plan.lifecycleState);
     const updated = await tx.planDealer.updateMany({ where: { seasonPlanId: planId, dealerId }, data: { noPlan, noPlanReason } });
     if (updated.count === 0) throw new ApiError(404, "Dealer is not part of this plan");
@@ -818,7 +819,7 @@ export async function recallPlan(ctx: AuthContext, planId: string) {
   if (plan.planningType === ADDITIONAL_TYPE) {
     await prisma.$transaction(async tx => {
       const changed = await tx.seasonPlan.updateMany({ where: { id: planId, status: plan.status, lifecycleState: "ACTIVE", season: { status: "OPEN" } }, data: { status: PlanStatus.DRAFT } });
-      if (!changed.count) throw new ApiError(409, "This Additional Plan has changed. Refresh and try again.");
+      if (!changed.count) throw labeledError(409, "sales_planning.additional.error.changed");
       await tx.approvalAction.create({ data: { seasonPlanId: planId, actorId: ctx.userId, action: ApprovalActionType.RECALL, fromStatus: plan.status, toStatus: PlanStatus.DRAFT } });
     });
   } else {
@@ -860,7 +861,7 @@ export async function approvePlan(ctx: AuthContext, planId: string) {
       await lockAdditionalScope(tx, plan.seasonId, plan.officerId);
       const locked = await lockSeasonPlan(tx, plan.id);
       if (!locked || locked.status !== plan.status || locked.lifecycleState !== "ACTIVE") {
-        throw new ApiError(409, "This Additional Plan has changed. Refresh and try again.");
+        throw labeledError(409, "sales_planning.additional.error.changed");
       }
       const next = locked.status === "PENDING_RM" && !isAdministrativeRole(ctx.role) ? PlanStatus.PENDING_ADMIN : PlanStatus.APPROVED;
       if (next === PlanStatus.APPROVED) await applyAdditionalApproval(tx, plan, ctx);
@@ -944,7 +945,7 @@ export async function returnPlan(ctx: AuthContext, planId: string, raw: unknown)
   if (plan.planningType === ADDITIONAL_TYPE) {
     await prisma.$transaction(async tx => {
       const changed = await tx.seasonPlan.updateMany({ where: { id: planId, status: plan.status, lifecycleState: "ACTIVE", season: { status: "OPEN" } }, data: { status: PlanStatus.RETURNED } });
-      if (!changed.count) throw new ApiError(409, "This Additional Plan has changed. Refresh and try again.");
+      if (!changed.count) throw labeledError(409, "sales_planning.additional.error.changed");
       await tx.approvalAction.create({ data: { seasonPlanId: planId, actorId: ctx.userId, action: ApprovalActionType.RETURN, fromStatus: plan.status, toStatus: PlanStatus.RETURNED, remarks } });
     });
   } else {
@@ -972,7 +973,7 @@ export async function rejectPlan(ctx: AuthContext, planId: string, raw: unknown)
   if (plan.planningType === ADDITIONAL_TYPE) {
     await prisma.$transaction(async tx => {
       const changed = await tx.seasonPlan.updateMany({ where: { id: planId, status: plan.status, lifecycleState: "ACTIVE", season: { status: "OPEN" } }, data: { status: PlanStatus.REJECTED } });
-      if (!changed.count) throw new ApiError(409, "This Additional Plan has changed. Refresh and try again.");
+      if (!changed.count) throw labeledError(409, "sales_planning.additional.error.changed");
       await tx.approvalAction.create({ data: { seasonPlanId: planId, actorId: ctx.userId, action: ApprovalActionType.REJECT, fromStatus: plan.status, toStatus: PlanStatus.REJECTED, remarks } });
     });
   } else {
@@ -1199,7 +1200,7 @@ export async function duplicateSalesPlan(ctx: AuthContext, planId: string): Prom
   });
   if (!plan) throw new ApiError(404, "Plan not found");
   if (!canManagePlan(ctx, plan)) throw new ApiError(403, "You cannot duplicate this plan");
-  if (plan.planningType === ADDITIONAL_TYPE) throw new ApiError(422, "Use Add Dealer in Additional Plan");
+  if (plan.planningType === ADDITIONAL_TYPE) throw labeledError(422, "sales_planning.additional.error.no_duplicate");
 
   const maxVersion = await prisma.seasonPlan.aggregate({
     where: { seasonId: plan.seasonId, officerId: plan.officerId, planningType: plan.planningType },

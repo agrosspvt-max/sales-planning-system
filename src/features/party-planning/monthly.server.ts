@@ -658,14 +658,14 @@ export async function appointRow(ctx: AuthContext, planId: string, raw: unknown)
 function readAppointmentVerification(raw: unknown) {
   const value = raw as { documentsComplete?: boolean; securityDepositCleared?: boolean } | undefined;
   if (value?.documentsComplete !== true || value.securityDepositCleared !== true) {
-    throw new ApiError(422, "Confirm that the documents are complete and security deposit has cleared");
+    throw labeledError(422, "party_planning.monthly.error.verify_required");
   }
   return { documents: true, checks: true, other: null, additionalPlanVerified: true, securityDepositCleared: true };
 }
 
 /** Historical Appointed records can be verified independently, without creating another dealer. */
 export async function verifyExistingAppointment(ctx: AuthContext, id: string, raw: unknown) {
-  if (!isAdministrativeRole(ctx.role)) throw new ApiError(403, "Only an Admin can verify an appointment");
+  if (!isAdministrativeRole(ctx.role)) throw labeledError(403, "party_planning.monthly.error.verify_admin_only");
   assertAdminPermission(ctx, "partyPlanning", "approve");
   const verification = readAppointmentVerification(raw);
   const actor = await actorOf(ctx);
@@ -676,7 +676,7 @@ export async function verifyExistingAppointment(ctx: AuthContext, id: string, ra
       include: { statusEvents: true },
     });
     if (!row || row.opStatus !== "APPOINTED" || row.approvalStatus !== "APPROVED" || !row.appointedDealerId) {
-      throw new ApiError(409, "An approved appointed dealer is required");
+      throw labeledError(409, "party_planning.monthly.error.verify_not_appointed");
     }
     // Claim the record before checking history again, so two confirmations cannot append duplicate evidence.
     await tx.partyMonthlyPlan.update({ where: { id }, data: { updatedAt: new Date() } });

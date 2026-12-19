@@ -382,11 +382,12 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
 
 /** [Create New Plan | View Plans] toggle rendered as links (each side is its own route). */
 export function PillNavLinks({ isCreate, createHref = "/planning/sales", viewHref = "/planning/sales/plans", additional = false }: { isCreate?: boolean; createHref?: string; viewHref?: string; additional?: boolean }) {
+  const L = { create: useLabel("sales_planning.nav.create"), view: useLabel("sales_planning.nav.view"), additional: useLabel("sales_planning.nav.additional") };
   return (
     <div className="inline-flex rounded-md border bg-background p-0.5 text-sm">
-      <Link href={createHref} className={`rounded px-3 py-1.5 font-medium ${isCreate && !additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>Create New Plan</Link>
-      <Link href={viewHref} className={`rounded px-3 py-1.5 font-medium ${!isCreate && !additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>View Plans</Link>
-      <Link href="/planning/sales/additional" className={`rounded px-3 py-1.5 font-medium ${additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>Additional Plan</Link>
+      <Link href={createHref} className={`rounded px-3 py-1.5 font-medium ${isCreate && !additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{L.create}</Link>
+      <Link href={viewHref} className={`rounded px-3 py-1.5 font-medium ${!isCreate && !additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{L.view}</Link>
+      <Link href="/planning/sales/additional" className={`rounded px-3 py-1.5 font-medium ${additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{L.additional}</Link>
     </div>
   );
 }

@@ -11,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { SearchableSelect } from "@/components/ui/searchable-select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
 import { VerifyAppointmentDialog } from "@/features/party-planning/monthly-planning-page";
 import { PillNavLinks } from "./sales-planning";
@@ -48,7 +47,8 @@ export function AdditionalPlanPage({ role, userId, initialSeasonId, initialOffic
   const detail = useQuery({
     queryKey: ["additional-plan", params], enabled: !!file, queryFn: () => api.get<Detail>(`${root}?${params}`),
   });
-  const entry = detail.data?.dealers.find(dealer => dealer.dealerId === selectedDealer);
+  // Like the seasonal plan's dealer picker; opens the first added dealer until one is chosen.
+  const entry = detail.data?.dealers.find(dealer => dealer.dealerId === selectedDealer) ?? (selectedDealer ? undefined : detail.data?.dealers[0]);
   const plan = useQuery({
     queryKey: ["plan", entry?.planId], enabled: !!entry, queryFn: () => api.get<PlanDetail>(`/api/planning/season-plans/${entry!.planId}`),
   });
@@ -84,49 +84,46 @@ export function AdditionalPlanPage({ role, userId, initialSeasonId, initialOffic
     },
   });
 
+  const dealers = detail.data?.dealers ?? [];
+  const isOwner = file?.officerId === userId;
+  // Toolbar parts shared by the loaded editor and the empty / loading state (seasonal plan layout:
+  // Dealer picker + status on the left, every action on the right).
+  const dealerPicker = <label className="flex items-center gap-2 text-sm font-medium">Dealer:
+    <select aria-label="Dealer" className="h-9 w-64 rounded-md border border-input bg-background px-2 text-sm font-normal"
+      value={entry?.dealerId ?? ""} disabled={!dealers.length}
+      onChange={event => { const value = event.target.value; void afterSave(() => { setSelectedDealer(value); setHistory(false); }); }}>
+      {!dealers.length && <option value="">No dealers added yet</option>}
+      {dealers.map(dealer => <option key={dealer.dealerId} value={dealer.dealerId}>{dealer.name} · Batch {dealer.version}</option>)}
+    </select>
+  </label>;
+  const fileActions = <>
+    <NativeSelect aria-label="Season / Sales Officer" className="min-w-56" value={file ? fileKey(file) : ""} placeholder="Choose a plan"
+      options={(files.data ?? []).map(item => ({ value: fileKey(item), label: `${item.seasonName} · ${item.officerName}${item.state ? ` · ${item.state}` : ""}` }))}
+      onChange={event => { const value = event.target.value; void afterSave(() => { setSelectedFile(value); setSelectedDealer(""); setHistory(false); }); }} />
+    {detail.data?.basePlanId && <Button asChild variant="outline"><Link href={`/planning/${detail.data.basePlanId}`}>View Seasonal Plan</Link></Button>}
+    {detail.data?.canAdd && <Button onClick={() => void afterSave(() => { setCandidate(""); setAdding(true); })}><Plus className="h-4 w-4" /> Add Dealer</Button>}
+  </>;
+  const emptyToolbar = <PlanToolbar left={<>{dealerPicker}{entry && <EntryStatus status={entry.status} approvedAt={entry.approvedAt} />}</>}>{fileActions}</PlanToolbar>;
+
   return <div className="space-y-5">
     <PageHeader title="Sales Planning" crumbs={[{ label: "Planning" }, { label: "Sales Planning", href: "/planning/sales" }, { label: "Additional Plan" }]} />
     <PillNavLinks additional />
-    <div className="flex flex-wrap items-end gap-3">
-      <label className="space-y-1 text-sm"><span>Season / Sales Officer</span>
-        <NativeSelect className="min-w-64" value={file ? fileKey(file) : ""} placeholder="Choose a plan"
-          options={(files.data ?? []).map(item => ({ value: fileKey(item), label: `${item.seasonName} · ${item.officerName}${item.state ? ` · ${item.state}` : ""}` }))}
-          onChange={event => { const value = event.target.value; void afterSave(() => { setSelectedFile(value); setSelectedDealer(""); setHistory(false); }); }} />
-      </label>
-      {detail.data?.canAdd && <Button onClick={() => void afterSave(() => { setCandidate(""); setAdding(true); })}><Plus className="h-4 w-4" /> Add Dealer</Button>}
-      {detail.data?.basePlanId && <Button asChild variant="outline"><Link href={`/planning/${detail.data.basePlanId}`}>View Seasonal Plan</Link></Button>}
-    </div>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {files.isLoading || detail.isLoading ? <Skeleton className="h-48" /> :
       files.isError || detail.isError ? <p role="alert" className="text-destructive">Unable to load Additional Plan. <Button variant="link" onClick={() => { void files.refetch(); void detail.refetch(); }}>Retry</Button></p> :
       !file ? <p className="text-sm text-muted-foreground">An approved Seasonal Plan is required to start Additional Planning.</p> :
       <div className="space-y-4">
-        {!!detail.data?.unverified.length && <details className="rounded-lg border bg-background p-3">
-          <summary className="cursor-pointer text-sm font-medium">Appointments awaiting completion verification ({detail.data.unverified.length})</summary>
-          <ul className="mt-2 space-y-2">{detail.data.unverified.map(dealer => <li key={dealer.id} className="flex items-center justify-between gap-2 text-sm">
-            {dealer.name}<Button variant="outline" size="sm" onClick={() => setVerificationId(dealer.appointmentId)}>Verify completion</Button>
-          </li>)}</ul>
-        </details>}
-        <div className="overflow-auto rounded-lg border bg-background">
-          <Table>
-            <TableHeader><TableRow><TableHead>Dealer</TableHead><TableHead>Submission</TableHead><TableHead>Status</TableHead><TableHead>Approved on</TableHead><TableHead /></TableRow></TableHeader>
-            <TableBody>
-              {detail.data?.dealers.map(dealer => <TableRow key={dealer.dealerId} className={selectedDealer === dealer.dealerId ? "bg-muted/40" : ""}>
-                <TableCell>{dealer.name}</TableCell><TableCell>Batch {dealer.version}</TableCell><TableCell><StatusBadge status={dealer.status} /></TableCell>
-                <TableCell>{formatDate(dealer.approvedAt)}</TableCell>
-                <TableCell className="text-right"><Button size="sm" variant="outline" onClick={() => void afterSave(() => { setSelectedDealer(dealer.dealerId); setHistory(false); })}>Open</Button>
-                  {file.officerId === userId && ["DRAFT", "RETURNED", "REJECTED"].includes(dealer.status) &&
-                    <Button size="sm" variant="ghost" className="text-destructive" onClick={() => void afterSave(() => setRemoving(dealer))}>Remove</Button>}
-                </TableCell>
-              </TableRow>)}
-              {!detail.data?.dealers.length && <TableRow><TableCell colSpan={5} className="py-8 text-center text-muted-foreground">Add a verified converted dealer to begin.</TableCell></TableRow>}
-            </TableBody>
-          </Table>
-        </div>
-        {entry && (plan.isLoading ? <Skeleton className="h-64" /> : plan.isError ? <p role="alert" className="text-destructive">Unable to load the selected dealer. <Button variant="link" onClick={() => void plan.refetch()}>Retry</Button></p> :
-          plan.data && <PlanEditProvider key={entry.planId} detail={plan.data}>
-            <AdditionalEditor dealerId={entry.dealerId} detail={plan.data} role={role} userId={userId} flushRef={flush} history={history} setHistory={setHistory} />
-          </PlanEditProvider>)}
+        {entry && plan.data && !plan.isError ? <PlanEditProvider key={entry.planId} detail={plan.data}>
+          <AdditionalEditor dealerId={entry.dealerId} approvedAt={entry.approvedAt} detail={plan.data} role={role} userId={userId} flushRef={flush}
+            history={history} setHistory={setHistory} left={dealerPicker} fileActions={fileActions}
+            onRemove={isOwner ? () => void afterSave(() => setRemoving(entry)) : undefined}
+            notice={<UnverifiedNotice detail={detail.data} onVerify={setVerificationId} />} />
+        </PlanEditProvider> : <>
+          {emptyToolbar}
+          <UnverifiedNotice detail={detail.data} onVerify={setVerificationId} />
+          {entry ? (plan.isError ? <p role="alert" className="text-destructive">Unable to load the selected dealer. <Button variant="link" onClick={() => void plan.refetch()}>Retry</Button></p> : <Skeleton className="h-64" />) :
+            <p className="py-8 text-center text-sm text-muted-foreground">Add a verified converted dealer to begin.</p>}
+        </>}
       </div>}
     {removing && <Dialog open onOpenChange={open => { if (!open && !remove.isPending) setRemoving(null); }}>
       <DialogContent><DialogHeader><DialogTitle>Remove draft dealer?</DialogTitle></DialogHeader>
@@ -149,22 +146,47 @@ export function AdditionalPlanPage({ role, userId, initialSeasonId, initialOffic
   </div>;
 }
 
-function AdditionalEditor({ dealerId, detail, role, userId, flushRef, history, setHistory }: {
-  dealerId: string; detail: PlanDetail; role: Role; userId: string;
+function PlanToolbar({ left, children }: { left: React.ReactNode; children: React.ReactNode }) {
+  return <div className="flex flex-wrap items-center gap-2 border-b pb-3">
+    <div className="flex flex-wrap items-center gap-2">{left}</div>
+    <div className="ml-auto flex flex-wrap items-center gap-2">{children}</div>
+  </div>;
+}
+
+function EntryStatus({ status, approvedAt }: { status: string; approvedAt: string | null }) {
+  return <><StatusBadge status={status as PlanDetail["status"]} />{approvedAt && <span className="text-xs text-muted-foreground">Approved {formatDate(approvedAt)}</span>}</>;
+}
+
+function UnverifiedNotice({ detail, onVerify }: { detail: Detail | undefined; onVerify: (appointmentId: string) => void }) {
+  if (!detail?.unverified.length) return null;
+  return <details className="rounded-lg border bg-background p-3">
+    <summary className="cursor-pointer text-sm font-medium">Appointments awaiting completion verification ({detail.unverified.length})</summary>
+    <ul className="mt-2 space-y-2">{detail.unverified.map(dealer => <li key={dealer.id} className="flex items-center justify-between gap-2 text-sm">
+      {dealer.name}<Button variant="outline" size="sm" onClick={() => onVerify(dealer.appointmentId)}>Verify completion</Button>
+    </li>)}</ul>
+  </details>;
+}
+
+const EDITABLE_STATUSES = ["DRAFT", "RETURNED", "REJECTED"];
+
+function AdditionalEditor({ dealerId, approvedAt, detail, role, userId, flushRef, history, setHistory, left, fileActions, onRemove, notice }: {
+  dealerId: string; approvedAt: string | null; detail: PlanDetail; role: Role; userId: string;
   flushRef: React.MutableRefObject<(() => Promise<void>) | null>; history: boolean; setHistory: (value: boolean) => void;
+  left: React.ReactNode; fileActions: React.ReactNode; onRemove?: () => void; notice: React.ReactNode;
 }) {
   const { flush, saving, saveStatus } = usePlanEdit();
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { flushRef.current = flush; return () => { if (flushRef.current === flush) flushRef.current = null; }; }, [flush, flushRef]);
+  const removable = !!onRemove && detail.canEdit && EDITABLE_STATUSES.includes(detail.status);
   return <section className="space-y-3">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="font-medium">{detail.dealers.find(dealer => dealer.dealerId === dealerId)?.dealerName} <StatusBadge status={detail.status} /></div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" onClick={() => setHistory(!history)}>{history ? "Dealer Plan" : "History"}</Button>
-        {detail.canEdit && <Button variant="outline" size="sm" disabled={saving} onClick={() => { setError(null); void flush().catch(e => setError((e as Error).message)); }}><Save className="h-4 w-4" /> Save Draft</Button>}
-        <PlanActions detail={detail} role={role} userId={userId} beforeSubmit={flush} />
-      </div>
-    </div>
+    <PlanToolbar left={<>{left}<EntryStatus status={detail.status} approvedAt={approvedAt} /></>}>
+      {fileActions}
+      <Button variant="outline" onClick={() => setHistory(!history)}>{history ? "Dealer Plan" : "History"}</Button>
+      {detail.canEdit && <Button variant="outline" disabled={saving} onClick={() => { setError(null); void flush().catch(e => setError((e as Error).message)); }}><Save className="h-4 w-4" /> Save Draft</Button>}
+      {removable && <Button variant="outline" className="text-destructive" onClick={onRemove}>Remove</Button>}
+      <PlanActions detail={detail} role={role} userId={userId} beforeSubmit={flush} />
+    </PlanToolbar>
+    {notice}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {saveStatus.failed && <p role="alert" className="text-sm text-destructive">Save pending. Retry Save Draft.</p>}
     {history ? <PlanHistory planId={detail.id} /> : <div className="max-h-[70vh] overflow-auto"><PlanGrid selectedDealerId={dealerId} /></div>}

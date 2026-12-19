@@ -39,7 +39,10 @@ const tx = {
     },
     update: async ({ where, data }: { where: { id: string }; data: Partial<Batch> }) => Object.assign(byId(where.id), data),
   },
-  partyMonthlyPlan: { findMany: async () => verified.map(id => ({ id: `appointment-${id}`, appointedDealer: { id, name: id } })) },
+  // dealer1 was appointed in an earlier season's Party Planning; a season filter would hide it.
+  partyMonthlyPlan: { findMany: async ({ where }: { where: { seasonId?: string } }) => verified
+    .map(id => ({ id: `appointment-${id}`, seasonId: id === "dealer1" ? "earlier-season" : "season", appointedDealer: { id, name: id } }))
+    .filter(row => !where.seasonId || row.seasonId === where.seasonId) },
   planDealer: {
     findUnique: async ({ where }: { where: { seasonPlanId_dealerId: { seasonPlanId: string; dealerId: string } } }) =>
       byId(where.seasonPlanId_dealerId.seasonPlanId).dealers.find(dealer => dealer.dealerId === where.seasonPlanId_dealerId.dealerId) ?? null,
@@ -99,6 +102,8 @@ const rm = { userId: "rm", role: "REGIONAL_MANAGER", groupId: "mp", username: "r
 async function main() {
   await assert.rejects(() => add("unverified"), /fully verified/);
   await assert.rejects(() => svc.addAdditionalDealer(admin, "season", "so", "dealer1"), /owning Sales Officer/);
+  const eligible = (await svc.getAdditionalFile(so, "season", "so")).eligible.map(d => d.id);
+  assert.ok(eligible.includes("dealer1"), "a verified appointment from an earlier season is offered");
   const first = await add("dealer1");
   const second = await add("dealer2");
   assert.equal(first.planId, second.planId, "new dealers share the editable submission");
@@ -137,6 +142,6 @@ async function main() {
   await svc.carryAdditionalTargets(tx as never, revision);
   await svc.carryAdditionalTargets(tx as never, revision);
   assert.equal(total(revision), 28, "a new seasonal version retains approved supplements once");
-  console.log("Additional Plan: verified dealers, scope, concurrent batches, approval-only integration, retry, reassignment, one file and seasonal revision: PASS");
+  console.log("Additional Plan: verified dealers (any season), scope, concurrent batches, approval-only integration, retry, reassignment, one file and seasonal revision: PASS");
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

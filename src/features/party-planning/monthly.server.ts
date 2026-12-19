@@ -670,8 +670,9 @@ export async function verifyExistingAppointment(ctx: AuthContext, id: string, ra
   const verification = readAppointmentVerification(raw);
   const actor = await actorOf(ctx);
   await prisma.$transaction(async tx => {
+    // Not limited to open seasons: Additional Plan accepts appointments from earlier seasons too.
     const row = await tx.partyMonthlyPlan.findUnique({
-      where: { id, season: { status: "OPEN" } },
+      where: { id },
       include: { statusEvents: true },
     });
     if (!row || row.opStatus !== "APPOINTED" || row.approvalStatus !== "APPROVED" || !row.appointedDealerId) {

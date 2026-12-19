@@ -41,9 +41,14 @@ export async function lockAdditionalScope(tx: Tx, seasonId: string, officerId: s
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"additional-plan:" + seasonId}), hashtext(${officerId}))`;
 }
 
-async function eligibleAppointments(db: Tx, seasonId: string, officerId: string, verified = true) {
+/**
+ * Appointments from ANY season qualify (e.g. a dealer appointed in Kharif Party Planning can join the
+ * Rabi Additional Plan). The appointment is a one-time event; the season-specific guards are the
+ * caller's: no target yet in this season's Seasonal Plan, and not already in this season's batches.
+ */
+async function eligibleAppointments(db: Tx, officerId: string, verified = true) {
   const rows = await db.partyMonthlyPlan.findMany({
-    where: { ...verifiedAppointment, ...(verified ? {} : { statusEvents: { none: verifiedAppointment.statusEvents!.some } }), seasonId, ownerId: officerId,
+    where: { ...verifiedAppointment, ...(verified ? {} : { statusEvents: { none: verifiedAppointment.statusEvents!.some } }), ownerId: officerId,
       appointedDealer: { status: "ACTIVE", isActive: true, deletedAt: null } },
     select: { id: true, appointedDealer: { select: { id: true, name: true } } },
   });
@@ -80,8 +85,8 @@ export async function getAdditionalFile(ctx: AuthContext, seasonId: string, offi
       select: { id: true, version: true, status: true, approvedAt: true, dealers: { select: { dealerId: true, dealer: { select: { name: true } } } } },
       orderBy: { version: "asc" },
     }),
-    isPlanOwner(ctx, officerId) ? eligibleAppointments(prisma, seasonId, officerId) : [],
-    isAdministrativeRole(ctx.role) && hasAdminPermission(ctx, "partyPlanning", "approve") ? eligibleAppointments(prisma, seasonId, officerId, false) : [],
+    isPlanOwner(ctx, officerId) ? eligibleAppointments(prisma, officerId) : [],
+    isAdministrativeRole(ctx.role) && hasAdminPermission(ctx, "partyPlanning", "approve") ? eligibleAppointments(prisma, officerId, false) : [],
   ]);
   const used = new Set(batches.flatMap(batch => batch.dealers.map(dealer => dealer.dealerId)));
   const alreadyPlanned = new Set(base?.dealers.filter(hasTarget).map(dealer => dealer.dealerId));
@@ -105,8 +110,8 @@ export async function addAdditionalDealer(ctx: AuthContext, seasonId: string, of
     const base = await tx.seasonPlan.findFirst({ where: activeSeasonal(seasonId, officerId), select: { id: true } });
     const lockedBase = base && await lockSeasonPlan(tx, base.id);
     if (!base || !lockedBase || lockedBase.status !== "APPROVED" || lockedBase.lifecycleState !== "ACTIVE") throw new ApiError(409, "An active approved Seasonal Plan is required");
-    if (!(await eligibleAppointments(tx, seasonId, officerId)).some(dealer => dealer.id === dealerId)) {
-      throw new ApiError(422, "Select an assigned, fully verified Party Planning dealer for this season");
+    if (!(await eligibleAppointments(tx, officerId)).some(dealer => dealer.id === dealerId)) {
+      throw new ApiError(422, "Select an assigned, fully verified Party Planning dealer");
     }
     const existing = await tx.planDealer.findUnique({ where: { seasonPlanId_dealerId: { seasonPlanId: base.id, dealerId } }, include: linesInclude });
     if (existing && hasTarget(existing)) throw new ApiError(409, "This dealer already has a Seasonal Plan target");
@@ -271,7 +276,7 @@ async function seedRecordedSales(tx: Tx, seasonId: string, parentId: string, dea
 /** Final approval and integration run in the same transaction, so a retry never adds quantities twice. */
 export async function validateAdditionalDealers(tx: Tx, plan: { id: string; seasonId: string; officerId: string }) {
   const dealers = await tx.planDealer.findMany({ where: { seasonPlanId: plan.id }, include: linesInclude });
-  const eligible = new Set((await eligibleAppointments(tx, plan.seasonId, plan.officerId)).map(dealer => dealer.id));
+  const eligible = new Set((await eligibleAppointments(tx, plan.officerId)).map(dealer => dealer.id));
   if (!dealers.length || dealers.some(dealer => !eligible.has(dealer.dealerId) || dealer.noPlan || !hasTarget(dealer))) {
     throw new ApiError(422, "Every additional dealer must remain eligible and have a positive target");
   }

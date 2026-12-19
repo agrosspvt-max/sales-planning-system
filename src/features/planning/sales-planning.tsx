@@ -381,11 +381,12 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
 }
 
 /** [Create New Plan | View Plans] toggle rendered as links (each side is its own route). */
-function PillNavLinks({ isCreate, createHref, viewHref }: { isCreate: boolean; createHref: string; viewHref: string }) {
+export function PillNavLinks({ isCreate, createHref = "/planning/sales", viewHref = "/planning/sales/plans", additional = false }: { isCreate?: boolean; createHref?: string; viewHref?: string; additional?: boolean }) {
   return (
     <div className="inline-flex rounded-md border bg-background p-0.5 text-sm">
-      <Link href={createHref} className={`rounded px-3 py-1.5 font-medium ${isCreate ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>Create New Plan</Link>
-      <Link href={viewHref} className={`rounded px-3 py-1.5 font-medium ${!isCreate ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>View Plans</Link>
+      <Link href={createHref} className={`rounded px-3 py-1.5 font-medium ${isCreate && !additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>Create New Plan</Link>
+      <Link href={viewHref} className={`rounded px-3 py-1.5 font-medium ${!isCreate && !additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>View Plans</Link>
+      <Link href="/planning/sales/additional" className={`rounded px-3 py-1.5 font-medium ${additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>Additional Plan</Link>
     </div>
   );
 }
@@ -431,7 +432,7 @@ function PlanSection({ title, showTitle, rows, isOfficer, loading, filterKeys, f
                   </TableCell>
                   <TableCell><PlanStateBadge status={p.status} lifecycleState={p.lifecycleState} /></TableCell>
                   <TableCell className="text-muted-foreground">{formatDate(p.lastSavedAt)}</TableCell>
-                  <TableCell className="text-right"><div className="flex items-center justify-end gap-1"><Button asChild variant="outline" size="sm"><Link href={`/planning/${p.id}`}>Open</Link></Button><PlanDetailsMenu plan={{ ...p, kind: p.planningType }} /></div></TableCell>
+                  <TableCell className="text-right"><div className="flex items-center justify-end gap-1"><Button asChild variant="outline" size="sm"><Link href={`/planning/${p.id}`}>Open</Link></Button>{p.planningType !== "ADDITIONAL" && <PlanDetailsMenu plan={{ ...p, kind: p.planningType }} />}</div></TableCell>
                 </TableRow>
               ))
             )}

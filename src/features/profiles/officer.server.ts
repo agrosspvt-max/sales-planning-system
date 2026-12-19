@@ -89,7 +89,7 @@ export async function getOfficerProfile(
       include: { manager: { select: { name: true } } },
     }),
     prisma.seasonPlan.findMany({
-      where: inOpenPlanningPeriod("seasonPlan", { seasonId: season.id, officerId }),
+      where: inOpenPlanningPeriod("seasonPlan", { seasonId: season.id, officerId, planningType: { not: "ADDITIONAL" } }),
       select: { id: true, status: true, version: true, versionName: true, source: true, isActiveVersion: true, lifecycleState: true, createdAt: true },
       orderBy: { version: "desc" },
     }),

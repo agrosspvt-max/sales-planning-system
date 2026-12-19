@@ -43,7 +43,7 @@ const STATUS_OPTIONS: { value: DealerStatus; label: string; note?: string }[] = 
  * service); Edit reuses PATCH /api/dealers/[id] (the Dealers module `editDealer`) for name/territory/
  * officer/status, and DELETE /api/dealer-alias/[id] to remove an alias. Controlled by the caller.
  */
-export function DealerDialog({ open, onOpenChange, edit, prefill, submitCreate, onCreated, allowAssignExisting = true, title }: {
+export function DealerDialog({ open, onOpenChange, edit, prefill, submitCreate, onCreated, allowAssignExisting = true, title, excludeSeasonalAdd = false, confirmationFields, confirmationReady = true }: {
   open: boolean; onOpenChange: (o: boolean) => void; edit?: EditDealer | null;
   /** Create mode only — start the form with these values (Party Planning's Appointed step prefills the candidate party / owner). */
   prefill?: { name?: string; aliasName?: string; groupId?: string; officerId?: string };
@@ -54,6 +54,9 @@ export function DealerDialog({ open, onOpenChange, edit, prefill, submitCreate, 
   /** Hide the "Assign this dealer" shortcut of the duplicate warning (default: shown, as in Dealer Alias). */
   allowAssignExisting?: boolean;
   title?: string;
+  excludeSeasonalAdd?: boolean;
+  confirmationFields?: React.ReactNode;
+  confirmationReady?: boolean;
 }) {
   const qc = useQueryClient();
   const isEdit = !!edit;
@@ -107,7 +110,7 @@ export function DealerDialog({ open, onOpenChange, edit, prefill, submitCreate, 
           name: name.trim(), alias: aliasName.trim() || undefined, officerId, groupId, town: town.trim() || undefined, status, addToSeasonalPlan: addToPlan,
         });
       }
-      const body = { name: name.trim(), aliasName: aliasName.trim(), officerId, groupId, town: town.trim() || undefined, addToSeasonalPlan: addToPlan, force };
+      const body = { name: name.trim(), aliasName: aliasName.trim(), officerId, groupId, town: town.trim() || undefined, addToSeasonalPlan: !excludeSeasonalAdd && addToPlan, force };
       return submitCreate ? submitCreate(body) : api.post<CreateResult>("/api/dealers", body);
     },
     onSuccess: (r) => {
@@ -130,7 +133,7 @@ export function DealerDialog({ open, onOpenChange, edit, prefill, submitCreate, 
   });
 
   // Create requires an alias; Edit does not (alias is optional / removable).
-  const canSubmit = name.trim() && groupId && officerId && (isEdit || aliasName.trim()) && !submit.isPending;
+  const canSubmit = confirmationReady && name.trim() && groupId && officerId && (isEdit || aliasName.trim()) && !submit.isPending;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -202,7 +205,7 @@ export function DealerDialog({ open, onOpenChange, edit, prefill, submitCreate, 
             {/* Active Seasonal Plan membership. Create: default ON. Edit: reflects current membership and
                 is DISABLED once already included (removal is a separate workflow) or when the dealer is not
                 Active (only Active dealers are plan-eligible). */}
-            <label className="flex items-start gap-2 text-sm">
+            {!excludeSeasonalAdd && <label className="flex items-start gap-2 text-sm">
               <input
                 type="checkbox"
                 className="mt-0.5 h-4 w-4"
@@ -215,7 +218,8 @@ export function DealerDialog({ open, onOpenChange, edit, prefill, submitCreate, 
                 {isEdit && edit?.inActivePlan && <span className="mt-0.5 block text-xs text-muted-foreground">Already included in the Active Seasonal Plan.</span>}
                 {isEdit && !edit?.inActivePlan && status !== "ACTIVE" && <span className="mt-0.5 block text-xs text-muted-foreground">Only Active dealers can be added to a plan.</span>}
               </span>
-            </label>
+            </label>}
+            {confirmationFields}
 
             {error && <p className="text-sm text-destructive">{error}</p>}
             <DialogFooter>
@@ -242,7 +246,7 @@ export function DealerDialog({ open, onOpenChange, edit, prefill, submitCreate, 
             {error && <p className="text-sm text-destructive">{error}</p>}
             <DialogFooter>
               <Button variant="outline" onClick={() => setPhase("form")}>Back</Button>
-              <Button variant="destructive" onClick={() => { setError(null); submit.mutate(true); }} disabled={submit.isPending}>
+              <Button variant="destructive" onClick={() => { setError(null); submit.mutate(true); }} disabled={submit.isPending || !confirmationReady}>
                 {submit.isPending ? <><Loader2 className="h-4 w-4 animate-spin" /> Creating…</> : "Create anyway"}
               </Button>
             </DialogFooter>

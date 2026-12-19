@@ -14,13 +14,13 @@ import { Prisma, type PlanStatus } from "@prisma/client";
  */
 type Db = Pick<Prisma.TransactionClient, "$queryRaw">;
 
-export interface LockedSeasonPlan { id: string; status: PlanStatus; lifecycleState: string; officerId: string; seasonId: string; seasonStatus: string }
+export interface LockedSeasonPlan { id: string; planningType: string; status: PlanStatus; lifecycleState: string; officerId: string; seasonId: string; seasonStatus: string }
 export interface LockedMonthlyPlan { id: string; status: PlanStatus; lifecycleState: string; officerId: string; seasonPlanId: string; seasonMonthId: string; parentLifecycleState: string; monthlyMode: string }
 export interface LockedRecoveryPlan { id: string; status: PlanStatus; lifecycleState: string; officerId: string; weeklyEditEnabled: boolean; parentLifecycleState: string | null }
 
 export async function lockSeasonPlan(db: Db, id: string): Promise<LockedSeasonPlan | null> {
   const rows = await db.$queryRaw<LockedSeasonPlan[]>(Prisma.sql`
-    SELECT p."id", p."status"::text AS "status", p."lifecycleState", p."officerId", p."seasonId", s."status"::text AS "seasonStatus"
+    SELECT p."id", p."planningType", p."status"::text AS "status", p."lifecycleState", p."officerId", p."seasonId", s."status"::text AS "seasonStatus"
     FROM "SeasonPlan" p JOIN "Season" s ON s."id" = p."seasonId"
     WHERE p."id" = ${id} AND s."status" = 'OPEN'
     FOR UPDATE OF p`);

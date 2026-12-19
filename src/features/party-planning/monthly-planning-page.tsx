@@ -42,6 +42,7 @@ interface DateChange { id: string; previousDate: string | null; newDate: string 
 interface Plan {
   id: string; monthLabel: string; monthKey: string; ownerId: string; ownerGroupId: string | null; appointedDealerId: string | null; appointedDealerName: string | null; ownerName: string; marketName: string; marketPotential: string | null; planDate: string | null; canManage: boolean; options: Option[];
   opStatus: RowStatus; statusLabel: string; statusChangedAt: string | null; approvalStatus: string; canEditEntry: boolean; canReview: boolean; allowedStatuses: { to: RowStatus; label: string }[]; sentInfo: StoredSentInfo | null; receivedInfo: DocInfo | null; statusEvents: StatusEvent[];
+  appointmentVerified?: boolean; canVerifyAppointment?: boolean;
   canEditDate: boolean; dateChangeCount: number; seasonalAddedOn: string; days: number; daysFinal: boolean; dateHistory: DateChange[];
 }
 
@@ -94,6 +95,7 @@ export function MonthlyPlanDetailPage({ role, sheetId, stage = "create" }: { rol
   const [statusPlanId, setStatusPlanId] = useState<string | null>(null);
   const [timelinePlanId, setTimelinePlanId] = useState<string | null>(null);
   const [historyPlanId, setHistoryPlanId] = useState<string | null>(null);
+  const [verifyPlanId, setVerifyPlanId] = useState<string | null>(null);
   const L = {
     title: useLabel("party_planning.title"), nav: useLabel("party_planning.nav.monthly"),
     market: useLabel("party_planning.monthly.col.market"), partyOptions: useLabel("party_planning.monthly.col.party_options"), days: useLabel("party_planning.monthly.col.days"),
@@ -173,6 +175,8 @@ export function MonthlyPlanDetailPage({ role, sheetId, stage = "create" }: { rol
                         {p.allowedStatuses.length > 0
                           ? <button type="button" className="rounded hover:opacity-80" aria-label={fill(T.changeStatus, { market: p.marketName })} onClick={() => setStatusPlanId(p.id)}><Badge variant={STATUS_VARIANT[p.statusLabel] ?? "muted"}>{st(p.statusLabel)} ▾</Badge></button>
                           : <Badge variant={STATUS_VARIANT[p.statusLabel] ?? "muted"}>{st(p.statusLabel)}</Badge>}
+                        {p.appointmentVerified && <span className="text-xs text-success">Verified</span>}
+                        {p.canVerifyAppointment && <Button size="sm" variant="outline" onClick={() => setVerifyPlanId(p.id)}>Verify completion</Button>}
                         {p.statusEvents.length > 0 && <button type="button" className="text-xs text-muted-foreground underline hover:text-foreground" onClick={() => setTimelinePlanId(p.id)} aria-label={fill(T.statusHistory, { market: p.marketName })}>{T.history}</button>}
                       </div>
                     </TableCell>
@@ -199,6 +203,7 @@ export function MonthlyPlanDetailPage({ role, sheetId, stage = "create" }: { rol
       {rejecting && <RejectSheetDialog pending={act.isPending} error={error} onCancel={() => setRejecting(false)} onConfirm={(reason) => act.mutate({ action: "reject", reason })} />}
       {editOptionsPlan && <EditOptionsDialog plan={editOptionsPlan} onClose={() => setEditOptionsId(null)} onSaved={() => { setEditOptionsId(null); refresh(); }} />}
       {drawerPlan && <PartyOptionsDrawer plan={drawerPlan} onClose={() => setDrawerPlanId(null)} onShowTimeline={() => { setTimelinePlanId(drawerPlan.id); setDrawerPlanId(null); }} />}
+      {verifyPlanId && <VerifyAppointmentDialog id={verifyPlanId} onClose={() => setVerifyPlanId(null)} onSaved={() => { setVerifyPlanId(null); refresh(); }} />}
       {statusPlan && <StatusDialog plan={statusPlan} onClose={() => setStatusPlanId(null)} onChanged={() => { setStatusPlanId(null); refresh(); }} />}
       {timelinePlan && <StatusTimelineDialog plan={timelinePlan} onClose={() => setTimelinePlanId(null)} />}
       {historyPlan && <DateHistoryDialog plan={historyPlan} onClose={() => setHistoryPlanId(null)} />}
@@ -491,6 +496,7 @@ export function StatusDialog({ plan, onClose, onChanged, submit }: { plan: Plan;
   const [dealerOpen, setDealerOpen] = useState(to === "APPOINTED");
   // The owner's "Doc Send By SO" answers. Nothing is preselected: Document and Cheque each start unanswered (null).
   const [sent, setSent] = useState<SentForm>(EMPTY_SENT_FORM);
+  const [verification, setVerification] = useState({ documentsComplete: false, securityDepositCleared: false });
   const isSend = to === "DOC_SENT";
   const isDoc = isSend || to === "DOC_RECEIVED";
   const sentBody = sentFormBody(sent);
@@ -518,9 +524,11 @@ export function StatusDialog({ plan, onClose, onChanged, submit }: { plan: Plan;
     <>
     {/* Appointed does NOT save by itself: it opens the existing Dealer Alias "Create Dealer" form; the row becomes Appointed only when the dealer was created (one transaction). Cancel / failure leave the row untouched. */}
     {dealerOpen && (
-      <DealerDialog open onOpenChange={(o) => { if (!o) { setDealerOpen(false); setTo(null); } }} title={T.dealerTitle} allowAssignExisting={false}
+      <DealerDialog open onOpenChange={(o) => { if (!o) { setDealerOpen(false); setTo(null); } }} title={T.dealerTitle} allowAssignExisting={false} excludeSeasonalAdd
+        confirmationFields={<AppointmentConfirmFields value={verification} onChange={setVerification} />}
+        confirmationReady={verification.documentsComplete && verification.securityDepositCleared}
         prefill={{ groupId: plan.ownerGroupId ?? undefined, officerId: plan.ownerId }}
-        submitCreate={(body) => api.post(`/api/party-monthly-plans/${plan.id}/appoint`, { dealer: body })} onCreated={() => onChanged()} />
+        submitCreate={(body) => api.post(`/api/party-monthly-plans/${plan.id}/appoint`, { dealer: body, verification })} onCreated={() => onChanged()} />
     )}
     <Dialog open={!dealerOpen} onOpenChange={(o) => !o && !save.isPending && onClose()}>
       <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
@@ -616,4 +624,27 @@ export function StatusTimelineDialog({ plan, onClose }: { plan: Plan; onClose: (
       </DialogContent>
     </Dialog>
   );
+}
+
+type AppointmentVerification = { documentsComplete: boolean; securityDepositCleared: boolean };
+function AppointmentConfirmFields({ value, onChange }: { value: AppointmentVerification; onChange: (value: AppointmentVerification) => void }) {
+  return <fieldset className="space-y-2 rounded-md border p-3 text-sm">
+    <legend className="px-1 font-medium">Appointment completion</legend>
+    <label className="flex items-center gap-2"><input type="checkbox" checked={value.documentsComplete} onChange={e => onChange({ ...value, documentsComplete: e.target.checked })} /> Documents complete</label>
+    <label className="flex items-center gap-2"><input type="checkbox" checked={value.securityDepositCleared} onChange={e => onChange({ ...value, securityDepositCleared: e.target.checked })} /> Security deposit cleared</label>
+    <p className="text-xs text-muted-foreground">Verified dealers become available in the SO’s Additional Plan.</p>
+  </fieldset>;
+}
+
+export function VerifyAppointmentDialog({ id, onClose, onSaved }: { id: string; onClose: () => void; onSaved: () => void }) {
+  const [value, setValue] = useState<AppointmentVerification>({ documentsComplete: false, securityDepositCleared: false });
+  const save = useMutation({ mutationFn: () => api.post(`/api/party-monthly-plans/${id}/verify-appointment`, value), onSuccess: onSaved });
+  return <Dialog open onOpenChange={open => { if (!open && !save.isPending) onClose(); }}>
+    <DialogContent>
+      <DialogHeader><DialogTitle>Verify dealer appointment</DialogTitle></DialogHeader>
+      <AppointmentConfirmFields value={value} onChange={setValue} />
+      {save.error && <p role="alert" className="text-sm text-destructive">{(save.error as Error).message}</p>}
+      <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={save.isPending || !value.documentsComplete || !value.securityDepositCleared} onClick={() => save.mutate()}>Confirm</Button></DialogFooter>
+    </DialogContent>
+  </Dialog>;
 }

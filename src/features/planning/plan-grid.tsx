@@ -51,7 +51,7 @@ const fmtNum = (n: number | null) => (n === null ? "—" : String(Math.round(n))
  * every keystroke instantly recomputes Product Plan and Dealer Summary (which read the same
  * live cells). Autosave and the mode-aware calc engine are reused unchanged.
  */
-export function PlanGrid() {
+export function PlanGrid({ selectedDealerId }: { selectedDealerId?: string } = {}) {
   const savedPrefix = useLabel("sales_planning.autosave.saved");
   const { detail, mode, packMode, packColumns, editable, saving, saveStatus, lastSaved, setPack, setValue, cellAt, lineFig, dealerCompleted, flush,
     canAdminEdit, adminMode, adminSaving, adminError, enterAdminMode, cancelAdminMode, adminChanges, adminSave } =
@@ -63,7 +63,9 @@ export function PlanGrid() {
   const [reviewOpen, setReviewOpen] = useState(false);
 
   // Default to "Choose Dealer" (no auto-select of the first dealer).
-  const [dealerId, setDealerId] = useState("");
+  const [localDealerId, setDealerId] = useState("");
+  const dealerId = selectedDealerId ?? localDealerId;
+  const additional = detail.planningType === "ADDITIONAL";
   // Month View filter: "" = Seasonal (default, unchanged). A month id → read-only monthly VIEW.
   const [monthId, setMonthId] = useState("");
   const [noPlanOpen, setNoPlanOpen] = useState(false);
@@ -74,7 +76,7 @@ export function PlanGrid() {
   const { data: monthsData } = useQuery<{ months: { id: string; name: string }[] }>({
     queryKey: ["season-months", detail.id],
     queryFn: () => api.get(`/api/planning/season-plans/${detail.id}/months`),
-    enabled: detail.status === "APPROVED",
+    enabled: detail.status === "APPROVED" && !additional,
   });
   const monthOptions = monthsData?.months ?? [];
   const monthName = monthOptions.find((m) => m.id === monthId)?.name ?? "";
@@ -181,11 +183,11 @@ export function PlanGrid() {
       />
 
       {/* Planning progress: Green Completed · Purple No Plan · Grey Remaining. */}
-      <DealerProgressBar counts={counts} />
+      {selectedDealerId === undefined && <DealerProgressBar counts={counts} />}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-medium">Dealer:</span>
+          {selectedDealerId === undefined && <><span className="text-sm font-medium">Dealer:</span>
           {/* Native select so each option can carry its status colour. */}
           <select
             className="h-9 w-64 rounded-md border border-input bg-background px-2 text-sm"
@@ -199,19 +201,19 @@ export function PlanGrid() {
                 {statusByDealer.get(d.dealerId) === DealerPlanningStatus.COMPLETED ? " ✓" : statusByDealer.get(d.dealerId) === DealerPlanningStatus.NO_PLAN ? " ⦸" : ""}
               </option>
             ))}
-          </select>
-          {!monthId && editable && dealer && selectedStatus !== DealerPlanningStatus.NO_PLAN && (
+          </select></>}
+          {!additional && !monthId && editable && dealer && selectedStatus !== DealerPlanningStatus.NO_PLAN && (
             <Button variant="outline" size="sm" onClick={() => setNoPlanOpen(true)} className="text-noplan">
               <Ban className="h-4 w-4" /> No Plan
             </Button>
           )}
-          {!monthId && editable && dealer && selectedStatus === DealerPlanningStatus.NO_PLAN && (
+          {!additional && !monthId && editable && dealer && selectedStatus === DealerPlanningStatus.NO_PLAN && (
             <Button variant="outline" size="sm" onClick={() => noPlanMut.mutate({ noPlan: false })} disabled={noPlanMut.isPending}>
               Undo No Plan
             </Button>
           )}
           {/* Month View filter — a VIEW only; changing it never modifies Seasonal Planning. */}
-          {detail.status === "APPROVED" && monthOptions.length > 0 && (
+          {!additional && detail.status === "APPROVED" && monthOptions.length > 0 && (
             <>
               <span className="ml-2 text-sm font-medium">Month:</span>
               <select
@@ -250,8 +252,7 @@ export function PlanGrid() {
 
       {editable && !dealer && (
         <p className="rounded-md border border-dashed bg-muted/20 p-3 text-sm text-muted-foreground">
-          Choose a dealer to enter their plan, or mark a dealer as <span className="text-noplan">No Plan</span>. Every dealer must be
-          Completed or No Plan before you can submit.
+          {additional ? "Choose a dealer to enter their sales target. Every additional dealer needs a target before submission." : <>Choose a dealer to enter their plan, or mark a dealer as <span className="text-noplan">No Plan</span>. Every dealer must be Completed or No Plan before you can submit.</>}
         </p>
       )}
 

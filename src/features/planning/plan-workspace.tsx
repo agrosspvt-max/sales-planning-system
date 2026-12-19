@@ -65,6 +65,7 @@ export function PlanWorkspace({
   if (isLoading || !detail) return <Skeleton className="h-64 w-full" />;
 
   const isYearly = detail.planningType === "YEARLY";
+  const additional = detail.planningType === "ADDITIONAL";
   const dealerLabel = isYearly ? "Yearly Target" : "Dealer Plan";
   const tabs: { key: Tab; label: string }[] = [
     { key: "dealer", label: dealerLabel },
@@ -78,7 +79,7 @@ export function PlanWorkspace({
     <>
       {/* Monthly Planning is a separate, post-approval lifecycle. Opens a "Select
           Monthly Plan" dialog (Draft / Approved) → first-class Monthly Plan. */}
-      {detail.status === "APPROVED" && detail.isActiveVersion && detail.planningType !== "YEARLY" && (
+      {detail.status === "APPROVED" && detail.isActiveVersion && detail.planningType !== "YEARLY" && !additional && (
         <Button variant="outline" onClick={() => setMonthlyOpen(true)}>
           <CalendarClock className="h-4 w-4" /> Monthly Planning
         </Button>
@@ -97,8 +98,8 @@ export function PlanWorkspace({
       <div className={cn("space-y-4", tab !== "history" && "sticky left-0 z-10 bg-background")}>
       {/* One slim row: Back · Officer · status · actions · ⓘ (season, plan type, version…). */}
       <WorkspaceHeader
-        backTo={detail.status === "APPROVED" ? "/planning/sales/plans" : "/planning/sales"}
-        kind="Sales Planning"
+        backTo={additional ? `/planning/sales/additional?seasonId=${detail.seasonId}&officerId=${detail.officerId}` : detail.status === "APPROVED" ? "/planning/sales/plans" : "/planning/sales"}
+        kind={additional ? "Additional Plan" : "Sales Planning"}
         title={detail.officerName}
         status={<StatusBadge status={detail.status} />}
         actions={<div className="hidden flex-wrap items-center gap-2 sm:flex">{workspaceActions}</div>}

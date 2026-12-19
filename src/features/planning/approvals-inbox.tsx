@@ -123,7 +123,7 @@ export function ApprovalsInbox({ role, userId }: { role: Role; userId: string })
                 <TableRow key={p.id}>
                   <TableCell className="font-medium">{p.seasonName}</TableCell>
                   <TableCell>{p.officerName}</TableCell>
-                  <TableCell>v{p.version}</TableCell>
+                  <TableCell>{p.planningType === "ADDITIONAL" ? `Additional Plan · Batch ${p.version}` : `v${p.version}`}</TableCell>
                   <TableCell>
                     {p.revisionRequested ? (
                       <Badge variant="default">Revision requested</Badge>

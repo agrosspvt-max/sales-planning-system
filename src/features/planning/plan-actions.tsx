@@ -26,6 +26,7 @@ interface Props {
   detail: PlanDetail;
   role: Role;
   userId: string;
+  beforeSubmit?: () => Promise<void>;
 }
 
 /**
@@ -35,9 +36,12 @@ interface Props {
  * PENDING_ADMIN) so the approval lifecycle can still progress. Draft/Returned/Rejected stay editable and
  * can be Submitted by the owning officer (unchanged workflow). Underlying approval endpoints are intact.
  */
-export function PlanActions({ detail, role, userId }: Props) {
+export function PlanActions({ detail, role, userId, beforeSubmit }: Props) {
   const planApprove = useAdminPermission("salesPlanning", "approve");
   const queueApprove = useAdminPermission("approvals", "approve");
+  const planReject = useAdminPermission("salesPlanning", "reject");
+  const queueReject = useAdminPermission("approvals", "reject");
+  const additional = detail.planningType === "ADDITIONAL";
   const planReturn = useAdminPermission("salesPlanning", "return");
   const queueReturn = useAdminPermission("approvals", "return");
   const allowApprove = planApprove && queueApprove;
@@ -47,6 +51,7 @@ export function PlanActions({ detail, role, userId }: Props) {
   const [confirmNoPlan, setConfirmNoPlan] = useState(false);
   const [returnOpen, setReturnOpen] = useState(false);
   const [returnReason, setReturnReason] = useState("");
+  const [reviewAction, setReviewAction] = useState<"return" | "reject">("return");
 
   const isOwner = (role === Role.SALES_OFFICER || role === Role.REGIONAL_MANAGER) && detail.officerId === userId;
   const base = `/api/planning/season-plans/${detail.id}`;
@@ -64,17 +69,23 @@ export function PlanActions({ detail, role, userId }: Props) {
     qc.invalidateQueries({ queryKey: ["plan", detail.id] });
     qc.invalidateQueries({ queryKey: ["plans"] });
     qc.invalidateQueries({ queryKey: ["approvals"] });
+    if (additional) {
+      for (const key of ["additional-plan", "plan", "monthly-plan", "group-product-plan", "group-recovery", "reports"]) qc.invalidateQueries({ queryKey: [key] });
+    }
   }
 
   const act = useMutation({
-    mutationFn: (path: string) => api.post(`${base}/${path}`, {}),
+    mutationFn: async (path: string) => {
+      if (path === "submit") await beforeSubmit?.();
+      return api.post(`${base}/${path}`, {});
+    },
     onSuccess: refresh,
     onError: (e) => setError((e as Error).message),
   });
 
   // Return-to-officer with a mandatory reason (Super Admin, on PENDING_ADMIN). RM flow is unchanged.
   const returnMut = useMutation({
-    mutationFn: () => api.post(`${base}/return`, { remarks: returnReason.trim() }),
+    mutationFn: () => api.post(`${base}/${reviewAction}`, { remarks: returnReason.trim() }),
     onSuccess: () => { setReturnOpen(false); setReturnReason(""); refresh(); },
     onError: (e) => setError((e as Error).message),
   });
@@ -109,10 +120,14 @@ export function PlanActions({ detail, role, userId }: Props) {
   }
   if (isAdminApprover && allowReturn) {
     buttons.push(
-      <Button key="return" variant="outline" onClick={() => { setError(null); setReturnOpen(true); }} disabled={act.isPending}>
+      <Button key="return" variant="outline" onClick={() => { setError(null); setReviewAction("return"); setReturnOpen(true); }} disabled={act.isPending}>
         Return
       </Button>,
     );
+  }
+
+  if (additional && (isRmApprover || isAdminApprover) && planReject && queueReject) {
+    buttons.push(<Button key="reject" variant="outline" onClick={() => { setError(null); setReviewAction("reject"); setReturnOpen(true); }}>Reject</Button>);
   }
 
   return (
@@ -148,10 +163,10 @@ export function PlanActions({ detail, role, userId }: Props) {
       <Dialog open={returnOpen} onOpenChange={(o) => { setReturnOpen(o); if (!o) setReturnReason(""); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Return plan to Sales Officer</DialogTitle>
+            <DialogTitle>{reviewAction === "reject" ? "Reject Additional Plan" : "Return plan to Sales Officer"}</DialogTitle>
           </DialogHeader>
           <div className="space-y-2">
-            <Label>Return reason *</Label>
+            <Label>{reviewAction === "reject" ? "Rejection reason" : "Return reason"} *</Label>
             <Textarea
               value={returnReason}
               onChange={(e) => setReturnReason(e.target.value)}
@@ -164,7 +179,7 @@ export function PlanActions({ detail, role, userId }: Props) {
           <DialogFooter>
             <Button variant="outline" onClick={() => setReturnOpen(false)}>Cancel</Button>
             <Button onClick={() => { setError(null); returnMut.mutate(); }} disabled={!returnReason.trim() || returnMut.isPending}>
-              {returnMut.isPending ? "Returning…" : "Return plan"}
+              {returnMut.isPending ? "Saving…" : reviewAction === "reject" ? "Reject plan" : "Return plan"}
             </Button>
           </DialogFooter>
         </DialogContent>

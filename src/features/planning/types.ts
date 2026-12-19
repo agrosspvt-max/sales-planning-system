@@ -19,12 +19,13 @@ import type { MonthStatus } from "./planning-state";
 
 export type PlanningMode = "PACK_SIZE" | "TOTAL_QUANTITY" | "AMOUNT" | "NBV";
 
-export type PlanningType = "SEASONAL" | "MONTHLY" | "YEARLY";
+export type PlanningType = "SEASONAL" | "MONTHLY" | "YEARLY" | "ADDITIONAL";
 
 export const PLANNING_TYPE_LABELS: Record<PlanningType, string> = {
   SEASONAL: "Seasonal",
   MONTHLY: "Monthly",
   YEARLY: "Yearly",
+  ADDITIONAL: "Additional Plan",
 };
 
 export interface PackSizeColumn {
@@ -120,6 +121,7 @@ export interface PlanListItem {
 }
 
 export interface InboxItem {
+  planningType?: PlanningType;
   id: string;
   seasonName: string;
   officerName: string;

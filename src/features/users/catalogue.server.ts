@@ -22,7 +22,7 @@ function assertAdmin(ctx: AuthContext) {
 }
 
 /** A Prisma client or an interactive transaction client — the seeders call this inside a tx. */
-type PrismaLike = typeof prisma;
+type PrismaLike = Prisma.TransactionClient;
 
 export interface PlanningProduct {
   productId: string;

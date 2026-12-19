@@ -72,7 +72,7 @@ export async function getDashboard(ctx: AuthContext): Promise<DashboardData> {
   if (ctx.role === Role.SALES_OFFICER) {
     const dealerIds = await getCurrentDealerIds(ctx.userId);
     const plan = await prisma.seasonPlan.findFirst({
-      where: inOpenPlanningPeriod("seasonPlan", { seasonId: season.id, officerId: ctx.userId }),
+      where: inOpenPlanningPeriod("seasonPlan", { seasonId: season.id, officerId: ctx.userId, planningType: { not: "ADDITIONAL" } }),
       orderBy: { version: "desc" },
     });
     return {

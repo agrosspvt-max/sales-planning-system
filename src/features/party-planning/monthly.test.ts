@@ -186,7 +186,7 @@ const approveSheetOf = (service: Svc, plan: { id: string }) => { TABLES.get(serv
 const DEALER = { name: "ABC Traders", aliasName: "ABC TRADERS (TALLY)", officerId: "so1", groupId: "g1", town: "Pipariya", addToSeasonalPlan: true };
 const appoint = (service: Svc, ctx: AuthContext, plan: { id: string; sheetId?: string }, body: Row = {}, opts: { approve?: boolean } = {}) => {
   if (opts.approve !== false) approveSheetOf(service, plan);
-  return service.appointRow(ctx, plan.id, { dealer: DEALER, ...body });
+  return service.appointRow(ctx, plan.id, { dealer: DEALER, verification: { documentsComplete: true, securityDepositCleared: true }, ...body });
 };
 const move = (service: Svc, ctx: AuthContext, plan: { id: string; sheetId?: string }, body: Row, opts: { approve?: boolean } = {}) => {
   if (opts.approve !== false) approveSheetOf(service, plan);
@@ -389,6 +389,9 @@ async function main() {
     // plan must be approved
     TABLES.get(service)!.plans.find((x) => x.id === plan.id)!.approvalStatus = "PENDING_ADMIN"; // submitted, not yet approved
     assert.equal(await status(() => appoint(service, ADMIN, plan, {}, { approve: false })), 409);
+    approveSheetOf(service, plan);
+    assert.equal(await status(() => appoint(service, ADMIN, plan, { verification: { documentsComplete: true, securityDepositCleared: false } })), 422);
+    assert.equal(t.dealerCalls.length, 0, "unverified appointment cannot create a dealer");
     // backend failure (e.g. duplicate alias) → NOT appointed, nothing left behind, can be retried
     t.failDealer = true;
     assert.equal(await status(() => appoint(service, ADMIN, plan)), 409, "a dealer-creation error is reported");
@@ -405,12 +408,14 @@ async function main() {
     assert.deepEqual([ok.opStatus, ok.statusLabel, ok.daysFinal, ok.allowedStatuses.length, ok.planDate], ["APPOINTED", "Appointed", true, 0, currentBusinessDate()]);
     assert.equal(t.dealers.length, 2);
     const created = t.dealers[1]!;
-    assert.deepEqual([created.name, created.officerId, created.groupId, created.aliasName, created.town, created.addToSeasonalPlan], ["ABC Traders", "so1", "g1", "ABC TRADERS (TALLY)", "Pipariya", true], "dealer created with the form's officer, group, alias, territory and seasonal-plan choice");
+    assert.deepEqual([created.name, created.officerId, created.groupId, created.aliasName, created.town, created.addToSeasonalPlan], ["ABC Traders", "so1", "g1", "ABC TRADERS (TALLY)", "Pipariya", false], "dealer created with the form's officer, group, alias, territory and seasonal-plan choice");
     assert.equal(t.dealerCalls[0]!.usedCallerTx, true, "created inside the SAME transaction as the status change");
     assert.equal(t.dealerCalls[0]!.ctx.userId, "admin");
     assert.deepEqual([ok.appointedDealerId, ok.appointedDealerName], [created.id, "ABC Traders"], "the row references the created dealer");
     const ev = t.statusEvents.at(-1)!;
     assert.deepEqual([ev.previousStatus, ev.newStatus, ev.dealerId, ev.actorId, ev.actorRole, ev.remarks, ev.createdAt instanceof Date], ["DOC_RECEIVED", "APPOINTED", created.id, "admin", "SUPER_ADMIN", "welcome", true], "history: transition, acting Admin, time and the dealer reference");
+    assert.equal(ok.appointmentVerified, true);
+    assert.equal(ev.receivedInfo.additionalPlanVerified, true);
     assert.equal(t.dateChanges.at(-1)!.automatic, true);
     assert.deepEqual([t.seasonalPlans.find((x) => x.id === "sp-so1")!.appointmentStatus], ["APPOINTED"], "existing Seasonal appointment bookkeeping still happens");
     // no duplicate dealers on retry / double submit
@@ -427,7 +432,7 @@ async function main() {
     assert.equal(t.dealers.length, dealersBefore, "no orphan dealer after a lost race");
     // wiring
     const src = readFileSync("src/features/party-planning/monthly.server.ts", "utf8");
-    assert.ok(src.includes("createDealerForOfficer(ctx, r.dealer, { tx })") && !/tx\.dealer\.create/.test(src), "the existing Dealer Alias service creates the dealer; Party Planning inserts no dealer / seasonal / recovery records itself");
+    assert.ok(src.includes("createDealerForOfficer(ctx, { ...r.dealer as Record<string, unknown>, addToSeasonalPlan: false }, { tx })") && !/tx\.dealer\.create/.test(src), "the existing Dealer Alias service creates the dealer; Party Planning inserts no dealer / seasonal / recovery records itself");
     assert.ok(readFileSync("prisma/migrations/20261009010000_monthly_appointed_dealer/migration.sql", "utf8").includes("appointedDealerId"));
     assert.ok(readFileSync("src/features/accounts/route-permissions.ts", "utf8").includes('p.endsWith("/appoint")'));
   }

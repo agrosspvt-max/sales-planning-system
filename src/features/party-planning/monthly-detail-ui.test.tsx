@@ -257,10 +257,15 @@ async function main() {
   assert.ok(!d.includes("Which candidate was appointed?") && !d.includes("Continue to Create Dealer") && !d.includes("Remarks (optional)"), "no candidate choice, no remarks, no intermediate Continue");
   assert.deepEqual(JSON.parse(JSON.stringify(dp().prefill)), { groupId: "g1", officerId: "so1" }, "only the owner / group are prefilled; the Admin enters the dealer (Options stay visible in the drawer)");
   assert.equal(dp().allowAssignExisting, false); assert.equal(dp().open, true);
+  assert.equal(dp().excludeSeasonalAdd, true);
+  assert.equal(dp().confirmationReady, false);
+  dp().confirmationFields.props.onChange({ documentsComplete: true, securityDepositCleared: true });
+  d = showDlg();
+  assert.equal(dp().confirmationReady, true);
   assert.equal(posts.length, 0, "nothing saved yet");
   const created = invalidations;
   await dp().submitCreate({ name: "Real Dealer", aliasName: "REAL DEALER", officerId: "so1", groupId: "g1", addToSeasonalPlan: true }); await tick();
-  assert.deepEqual(JSON.parse(JSON.stringify(posts)), [{ url: "/api/party-monthly-plans/p1/appoint", body: { dealer: { name: "Real Dealer", aliasName: "REAL DEALER", officerId: "so1", groupId: "g1", addToSeasonalPlan: true } } }], "the form's body goes to the Appointed endpoint (dealer + status in one transaction)");
+  assert.deepEqual(JSON.parse(JSON.stringify(posts)), [{ url: "/api/party-monthly-plans/p1/appoint", body: { dealer: { name: "Real Dealer", aliasName: "REAL DEALER", officerId: "so1", groupId: "g1", addToSeasonalPlan: true }, verification: { documentsComplete: true, securityDepositCleared: true } } }], "the form's body goes to the Appointed endpoint (dealer + status in one transaction)");
   dp().onCreated({}); assert.equal(invalidations, created + 1000, "only a successful creation completes the status change");
   // Cancel / close the dealer form → back to the status dialog, nothing saved, previous status intact, can retry
   posts.length = 0; dp().onOpenChange(false);

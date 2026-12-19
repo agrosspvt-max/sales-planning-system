@@ -17,7 +17,7 @@ interface SeasonalPlan { id: string; seasonName: string; planningType: string; v
 interface MonthlyPlan { id: string; seasonName: string; monthName: string; status: PlanStatus; submittedAt: string | null; updatedAt: string }
 interface RecoveryPlan { id: string; seasonName: string; monthName: string; status: PlanStatus; updatedAt: string }
 
-type PlanKind = "Seasonal" | "Monthly" | "Recovery";
+type PlanKind = "Seasonal" | "Monthly" | "Recovery" | "Additional Plan";
 interface Row {
   key: string;
   href: string;
@@ -50,7 +50,7 @@ export function MyApprovals({ category = "sales" }: { category?: "sales" | "reco
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = [];
     if (category === "sales") {
-      for (const p of seasonalQ.data ?? []) out.push({ key: `s-${p.id}`, href: `/planning/${p.id}`, kind: "Seasonal", seasonName: p.seasonName, monthName: null, status: p.status, date: p.submittedAt ?? null });
+      for (const p of seasonalQ.data ?? []) out.push({ key: `s-${p.id}`, href: `/planning/${p.id}`, kind: p.planningType === "ADDITIONAL" ? "Additional Plan" : "Seasonal", seasonName: p.seasonName, monthName: null, status: p.status, date: p.submittedAt ?? null });
       for (const p of monthlyQ.data ?? []) out.push({ key: `m-${p.id}`, href: `/planning/monthly/${p.id}`, kind: "Monthly", seasonName: p.seasonName, monthName: p.monthName, status: p.status, date: p.submittedAt ?? null });
     }
     if (category === "recovery") for (const p of recoveryQ.data ?? []) out.push({ key: `r-${p.id}`, href: `/planning/recovery/${p.id}`, kind: "Recovery", seasonName: p.seasonName, monthName: p.monthName, status: p.status, date: null });

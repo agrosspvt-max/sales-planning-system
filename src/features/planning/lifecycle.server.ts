@@ -146,6 +146,7 @@ export async function setSeasonalPlanLifecycle(
   });
   if (!plan) throw new ApiError(404, "Plan not found");
 
+  if (plan.planningType === "ADDITIONAL") throw new ApiError(409, "Additional Plan batches retain their approval history");
   const patch = lifecyclePatch(action);
   await prisma.$transaction(async (tx) => {
     await tx.seasonPlan.update({ where: { id: planId }, data: patch });
@@ -393,8 +394,9 @@ export async function replaceSeasonalPlan(
   planId: string,
 ): Promise<{ archived: number; officerId: string; seasonId: string }> {
   assertAdmin(ctx);
-  const plan = await prisma.seasonPlan.findUnique({ where: inOpenPlanningPeriod("seasonPlan", { id: planId }), select: { officerId: true, seasonId: true } });
+  const plan = await prisma.seasonPlan.findUnique({ where: inOpenPlanningPeriod("seasonPlan", { id: planId }), select: { officerId: true, seasonId: true, planningType: true } });
   if (!plan) throw new ApiError(404, "Plan not found");
+  if (plan.planningType === "ADDITIONAL") throw new ApiError(422, "Additional Plan batches retain their approval history");
   const { archived } = await archiveActiveSeasonalForReplace(ctx, plan.officerId, plan.seasonId);
   return { archived, officerId: plan.officerId, seasonId: plan.seasonId };
 }

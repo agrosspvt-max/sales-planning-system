@@ -1,3 +1,4 @@
+export const maxDuration = 60;
 import { type NextRequest } from "next/server";
 import { handle, ok, requireAuth } from "@/lib/http";
 import { approvePlan } from "@/features/planning/service.server";

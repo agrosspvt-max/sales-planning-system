@@ -209,6 +209,7 @@ export interface MonthlyPlanDto {
   planDate: string | null; createdAt: string; canManage: boolean; options: OptionDto[];
   /** The dealer created when the row was marked Appointed. */
   appointedDealerId: string | null; appointedDealerName: string | null;
+  appointmentVerified: boolean; canVerifyAppointment: boolean;
   /** The ONE operational status of the row (and what the Status column shows: Draft / Submitted / Approved until the workflow begins). */
   opStatus: RowStatus; statusLabel: string; statusChangedAt: string | null;
   /** Entry-level approval (separate from the operational status): which batch section the entry is in, and why it was rejected. */
@@ -255,7 +256,11 @@ async function toDtos(ctx: AuthContext, rows: PlanRow[], teamIds: readonly strin
       id: e.id, dealerId: e.dealerId ?? null, previousStatus: e.previousStatus, newStatus: e.newStatus, previousLabel: displayRowStatus(e.previousStatus, "APPROVED"), newLabel: displayRowStatus(e.newStatus, "APPROVED"),
       actorName: e.actorName, actorRole: e.actorRole, remarks: e.remarks, sentInfo: (e.sentInfo ?? null) as StoredSentInfo | null, receivedInfo: (e.receivedInfo ?? null) as DocInfo | null, createdAt: e.createdAt.toISOString(),
     }));
+    const verified = r.statusEvents.some(event => event.newStatus === "APPOINTED" &&
+      (event.receivedInfo as { additionalPlanVerified?: boolean } | null)?.additionalPlanVerified === true);
     return {
+      appointmentVerified: verified,
+      canVerifyAppointment: admin && open && opStatus === "APPOINTED" && !!r.appointedDealerId && !verified && hasAdminPermission(ctx, "partyPlanning", "approve"),
       id: r.id, sheetId: r.sheetId, seasonalPlanId: r.seasonalPlanId, seasonId: r.seasonId, seasonMonthId: r.seasonMonthId,
       monthLabel: monthLabel({ ...r.seasonMonth }), monthKey: monthKey(r.seasonMonth) ?? "", ownerId: r.ownerId, ownerName: r.owner.name, ownerGroupId: r.owner.groupId ?? null,
       appointedDealerId: r.appointedDealerId ?? null, appointedDealerName: r.appointedDealer?.name ?? null,
@@ -582,7 +587,7 @@ export async function changeRowStatus(ctx: AuthContext, planId: string, raw: unk
  * Conversion Date to today (history kept), run the Seasonal-appointment side effect, and append the status event. `dealerId` = the Dealer created
  * by the Appointed step in the SAME transaction.
  */
-async function applyRowStatus(tx: Prisma.TransactionClient, ctx: AuthContext, actor: { name: string; role: string }, plan: PlanRow, from: RowStatus, move: TransitionInput, dealerId?: string): Promise<PlanRow> {
+async function applyRowStatus(tx: Prisma.TransactionClient, ctx: AuthContext, actor: { name: string; role: string }, plan: PlanRow, from: RowStatus, move: TransitionInput, dealerId?: string, appointmentVerification?: Prisma.InputJsonValue): Promise<PlanRow> {
   const now = new Date();
   const today = currentBusinessDate(now); // Asia/Kolkata
   const admin = isAdministrativeRole(ctx.role);
@@ -599,7 +604,7 @@ async function applyRowStatus(tx: Prisma.TransactionClient, ctx: AuthContext, ac
   }
   await tx.partyMonthlyStatusEvent.create({ data: {
     monthlyPlanId: plan.id, previousStatus: from, newStatus: move.to, actorId: ctx.userId, actorName: actor.name, actorRole: actor.role, dealerId: dealerId ?? null,
-    remarks: "remarks" in move ? move.remarks : null, sentInfo: move.to === "DOC_SENT" || move.to === "DOC_NOT_SENT" ? (move.sent as unknown as Prisma.InputJsonValue) : undefined, receivedInfo: move.to === "DOC_RECEIVED" ? (move.received as unknown as Prisma.InputJsonValue) : undefined,
+    remarks: "remarks" in move ? move.remarks : null, sentInfo: move.to === "DOC_SENT" || move.to === "DOC_NOT_SENT" ? (move.sent as unknown as Prisma.InputJsonValue) : undefined, receivedInfo: move.to === "DOC_RECEIVED" ? (move.received as unknown as Prisma.InputJsonValue) : move.to === "APPOINTED" ? appointmentVerification : undefined,
   } });
   await writeAudit({ userId: ctx.userId, actorDesignation: ctx.designation, action: "UPDATE", entity: "partyMonthlyPlan", entityId: plan.id, summary: `Monthly Plan status · ${plan.marketNameAtPlanning} · ${displayRowStatus(from, "APPROVED")} → ${ROW_STATUS_LABEL[move.to]}${dealerId ? " (dealer created)" : ""}` }, tx);
   return (await tx.partyMonthlyPlan.findUnique({ where: inOpenPlanningPeriod("partyMonthlyPlan", { id: plan.id }), include }))!;
@@ -628,6 +633,7 @@ export async function appointRow(ctx: AuthContext, planId: string, raw: unknown)
   const from = (isRowStatus(plan.opStatus) ? plan.opStatus : "NONE") as RowStatus;
   if (transitionActor(from, "APPOINTED") !== "ADMIN") throw new ApiError(409, `A ${displayRowStatus(from, "APPROVED")} row cannot move to Appointed`);
   if (plan.appointedDealerId) throw new ApiError(409, "A dealer was already created for this row");
+  const verification = readAppointmentVerification(r.verification);
 
   const actor = await actorOf(ctx);
   class Duplicates extends Error { constructor(readonly found: NonNullable<Awaited<ReturnType<typeof createDealerForOfficer>>["duplicates"]>) { super("duplicates"); } }
@@ -636,14 +642,54 @@ export async function appointRow(ctx: AuthContext, planId: string, raw: unknown)
       // Claim FIRST (a second submission fails here, before any dealer exists), then create the dealer in this same transaction, then link it.
       const claimed = await tx.partyMonthlyPlan.updateMany({ where: { id: planId, opStatus: from, appointedDealerId: null }, data: { updatedAt: new Date() } });
       if (claimed.count === 0) throw new ApiError(409, "This row was just changed by someone else — reload and try again");
-      const outcome = await createDealerForOfficer(ctx, r.dealer, { tx });
+      const outcome = await createDealerForOfficer(ctx, { ...r.dealer as Record<string, unknown>, addToSeasonalPlan: false }, { tx });
       if (outcome.duplicates) throw new Duplicates(outcome.duplicates);
       if (!outcome.dealerId) throw new ApiError(500, "The dealer could not be created");
-      return applyRowStatus(tx, ctx, actor, plan, from, { to: "APPOINTED", remarks: remarks || null }, outcome.dealerId);
+      return applyRowStatus(tx, ctx, actor, plan, from, { to: "APPOINTED", remarks: remarks || null }, outcome.dealerId, verification);
     }, { timeout: 60_000, maxWait: 10_000 });
     return (await toDtos(ctx, [updated]))[0]!;
   } catch (e) {
     if (e instanceof Duplicates) return { duplicates: e.found };
     throw e;
   }
+}
+
+/** Admin attests to actual completion. A cheque received earlier is not proof of clearance. */
+function readAppointmentVerification(raw: unknown) {
+  const value = raw as { documentsComplete?: boolean; securityDepositCleared?: boolean } | undefined;
+  if (value?.documentsComplete !== true || value.securityDepositCleared !== true) {
+    throw new ApiError(422, "Confirm that the documents are complete and security deposit has cleared");
+  }
+  return { documents: true, checks: true, other: null, additionalPlanVerified: true, securityDepositCleared: true };
+}
+
+/** Historical Appointed records can be verified independently, without creating another dealer. */
+export async function verifyExistingAppointment(ctx: AuthContext, id: string, raw: unknown) {
+  if (!isAdministrativeRole(ctx.role)) throw new ApiError(403, "Only an Admin can verify an appointment");
+  assertAdminPermission(ctx, "partyPlanning", "approve");
+  const verification = readAppointmentVerification(raw);
+  const actor = await actorOf(ctx);
+  await prisma.$transaction(async tx => {
+    const row = await tx.partyMonthlyPlan.findUnique({
+      where: { id, season: { status: "OPEN" } },
+      include: { statusEvents: true },
+    });
+    if (!row || row.opStatus !== "APPOINTED" || row.approvalStatus !== "APPROVED" || !row.appointedDealerId) {
+      throw new ApiError(409, "An approved appointed dealer is required");
+    }
+    // Claim the record before checking history again, so two confirmations cannot append duplicate evidence.
+    await tx.partyMonthlyPlan.update({ where: { id }, data: { updatedAt: new Date() } });
+    const verified = await tx.partyMonthlyStatusEvent.findFirst({ where: {
+      monthlyPlanId: id, newStatus: "APPOINTED", receivedInfo: { path: ["additionalPlanVerified"], equals: true },
+    } });
+    if (verified) return;
+    await tx.partyMonthlyStatusEvent.create({ data: {
+      monthlyPlanId: id, previousStatus: "APPOINTED", newStatus: "APPOINTED", dealerId: row.appointedDealerId,
+      actorId: ctx.userId, actorName: actor.name, actorRole: actor.role,
+      receivedInfo: verification, remarks: "Admin verified completed documents and cleared security deposit for Additional Plan.",
+    } });
+    await writeAudit({ userId: ctx.userId, action: "UPDATE", entity: "partyMonthlyPlan", entityId: id,
+      summary: "Verified completed dealer appointment for Additional Plan" }, tx);
+  });
+  return { verified: true };
 }

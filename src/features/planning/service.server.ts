@@ -503,7 +503,7 @@ export async function getPlanDetail(ctx: AuthContext, planId: string) {
               // An addition to an approved line is valued at that line's own price.
               rate: official?.rate ?? num((l as { rateSnapshot?: unknown }).rateSnapshot ?? l.product.rate),
               nbvPercent: official?.nbvPercent ?? num((l as { nbvPercentSnapshot?: unknown }).nbvPercentSnapshot ?? l.product.nbvPercent),
-              approved: additional ? { current: official?.current ?? 0, packs: official?.packs ?? {}, month: official && "month" in official ? official.month : undefined } : undefined,
+              approved: additional ? { current: official ? official.current : 0, packs: official?.packs ?? {}, month: official && "month" in official ? official.month : undefined } : undefined,
               // Planning Configuration: how this line was stored (null => PACK_SIZE).
               inputMode: (l.inputMode as PlanningMode | null) ?? null,
               inputValue: l.inputValue !== null ? num(l.inputValue) : null,

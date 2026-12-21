@@ -35,6 +35,7 @@ const load = testLoader({
 const { AdditionalPlanPage, CreateRequestDialog } = load("src/features/planning/additional-plan-page.tsx") as { AdditionalPlanPage: React.ComponentType<{ role: Role; userId: string; initialTab?: string }>; CreateRequestDialog: React.ComponentType<{ onClose: () => void }> };
 const { AdditionalRequestView } = load("src/features/planning/additional-request-view.tsx") as { AdditionalRequestView: React.ComponentType<{ detail: unknown; role: Role; userId: string }> };
 const { AdditionalRequestGrid } = load("src/features/planning/additional-request-grid.tsx") as { AdditionalRequestGrid: React.ComponentType<{ dealerId: string }> };
+const { AdditionInput } = load("src/features/planning/addition-input.tsx") as { AdditionInput: React.ComponentType<Record<string, unknown>> };
 const render = (el: React.ReactElement, states: unknown[] = []) => { cursor = 0; preset = states; return renderToStaticMarkup(el); };
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
@@ -104,6 +105,28 @@ mount(kept);
 const history = render(<AdditionalRequestGrid dealerId="d1" />);
 assert.ok(!text(history).includes("Season And Sales") && cellsOf(history, "Alpha").length === 10);
 assert.deepEqual([1, 4, 7].map(i => cellsOf(history, "Alpha")[i]), ["30", "10", "40"]);
+
+// Old Total is the second column, beside the product, whatever the season is planned in; the inputs say what they do.
+const headings = (html: string) => [...html.split("data-sections")[1]!.split("</tr>")[1]!.matchAll(/<th[^>]*>(.*?)<\/th>/g)].map(m => m[1]);
+const gridIn = (mode: string, over: Record<string, unknown> = {}) => { const d = detail(); mount(d); edit = { ...edit, mode, ...over }; return render(<AdditionalRequestGrid dealerId="d1" />); };
+for (const [mode, inputName, second] of [["TOTAL_QUANTITY", "Quantity to Add", "30"], ["AMOUNT", "Amount to Add", "30"], ["NBV", "NBV to Add", "30"]] as const) {
+  const html = gridIn(mode);
+  assert.deepEqual(headings(html).slice(0, 2), ["Product", "Old Total"], mode);
+  assert.ok(cellsOf(html, "Alpha")[1]!.endsWith(second), `${mode}: ${cellsOf(html, "Alpha")[1]}`);
+  assert.ok(headings(html).includes(inputName) && html.includes(`aria-label="${inputName}: Alpha"`), mode);
+  assert.equal(cellsOf(html, "Alpha").length, headings(html).length, `${mode}: every value sits under its heading`);
+}
+assert.equal(cellsOf(gridIn("TOTAL_QUANTITY"), "Beta")[1], "0", "0 when nothing is approved");
+const packs = gridIn("PACK_SIZE", { packMode: true, packColumns: [{ id: "s", name: "250 ml" }, { id: "l", name: "1 L" }] });
+assert.deepEqual(headings(packs).slice(0, 6), ["Product", "Old Total", "Amount", "NBV", "250 ml", "1 L"]);
+assert.ok(text(packs).includes("Quantity to Add") && packs.includes('aria-label="Quantity to Add: Alpha 250 ml"'));
+assert.equal(cellsOf(packs, "Alpha").length, headings(packs).length);
+const other = detail(); other.dealers[0]!.lines[0]!.approved.current = null as never; mount(other);
+const noUnit = render(<AdditionalRequestGrid dealerId="d1" />);
+assert.deepEqual([cellsOf(noUnit, "Alpha")[1], cellsOf(noUnit, "Alpha")[7], cellsOf(noUnit, "Dealer Total")[1]], ["—", "—", "—"], "an approved target without a quantity never reads as 0");
+const input = (states: unknown[]) => render(<AdditionInput label="Quantity to Add: Alpha" value={7} whole disabled={false} negativeText="Cannot be negative" onValue={() => undefined} />, states);
+assert.ok(input(["-5", true]).includes("Cannot be negative") && input(["-5", true]).includes('aria-invalid="true"'));
+assert.ok(input([]).includes('value="7"') && !input([]).includes("Cannot be negative"));
 
 /* ---- 4. the page around it ---- */
 data = { dealers: [{ id: "d1", name: "Old Dealer" }, { id: "d2", name: "Another" }] };

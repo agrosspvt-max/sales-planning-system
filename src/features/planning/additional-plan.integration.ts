@@ -101,7 +101,7 @@ const shown = async (ctx: AuthContext, planId: string, dealerId: string, product
   const detail = await planning.getPlanDetail(ctx, planId);
   const line = detail.dealers.find(d => d.dealerId === dealerId)!.lines.find(l => l.productId === productId)!;
   const addition = line.inputMode ? num(line.inputValue) : Object.values(line.packs).reduce((a, b) => a + b, 0);
-  return { current: line.approved!.current, addition, total: line.approved!.current + addition, rate: line.rate, month: line.approved!.month, detail };
+  return { current: line.approved!.current, addition, total: line.approved!.current! + addition, rate: line.rate, month: line.approved!.month, detail };
 };
 
 let checks = 0;
@@ -156,6 +156,32 @@ async function main() {
     const s = await shown(so, id, "old");
     same([s.current, s.addition, s.total], [30, 10, 40], "the first request still reads as it was approved");
     assert.ok(s.detail.additional!.approvedAt);
+  });
+
+  await scenario("Old total 100 + quantity to add 20 = 120, on top of whatever is approved by then", async () => {
+    await db.monthlyEntry.update({ where: { planLineId_seasonMonthId: { planLineId: "old-p1", seasonMonthId: "dec" } }, data: { planQty: 100 } });
+    const planId = await create({ dealerType: "EXISTING", planType: "MONTHLY", month: "dec" });
+    await requests.addAdditionalDealer(so, planId, "old");
+    // Refused by the server too, and nothing of that save is kept.
+    for (const n of [-20, { s: -5 }, { s: 5, l: -1 }] as (number | Record<string, number>)[]) await assert.rejects(enter(planId, "old", "p1", n), /negative/);
+    assert.equal((await shown(so, planId, "old")).addition, 0);
+    await assert.rejects(planning.submitPlan(so, planId), /at least one addition/, "zero adds nothing");
+    await enter(planId, "old", "p1", 20);
+    const s = await shown(so, planId, "old");
+    assert.deepEqual([s.current, s.addition, s.total], [100, 20, 120]);
+    // Another request for the same row is approved while this one is open.
+    await approveBoth(await submitted({ dealerType: "EXISTING", planType: "MONTHLY", month: "dec" }, "old", "p1", 5));
+    await planning.submitPlan(so, planId);
+    assert.equal((await official("old")).dec, 105, "unchanged by this request during review");
+    assert.equal((await shown(admin, planId, "old")).current, 105, "the approver sees the current approved quantity");
+    await approveBoth(planId);
+    const after = await official("old");
+    assert.deepEqual([after.dec, after.jan, after.season], [125, 20, 100], "105 + 20, only in December");
+    await db.monthlyEntry.update({ where: { planLineId_seasonMonthId: { planLineId: "old-p1", seasonMonthId: "dec" } }, data: { planQty: 100 } });
+    const plain = await submitted({ dealerType: "EXISTING", planType: "MONTHLY", month: "dec" }, "old", "p1", 20);
+    assert.equal((await official("old")).dec, 100);
+    await approveBoth(plain);
+    assert.deepEqual([(await official("old")).dec, (await official("old")).jan, (await official("old")).season], [120, 20, 100]);
   });
 
   await scenario("Existing · Monthly: a product new to the plan, for that month only", async () => {

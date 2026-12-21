@@ -228,7 +228,7 @@ async function evaluate(db: Tx, plan: Plan, meta: RequestMeta, complete: boolean
   for (const dealer of requested) for (const line of asked(dealer)) {
     const current = official.get(dealer.dealerId)?.get(line.productId);
     // An increase of a product already planned stays possible after it leaves the catalogue; a new product must be in it.
-    if (!catalogue.has(line.productId) && !(current?.productActive && current.current)) unavailable.add(line.product.name);
+    if (!catalogue.has(line.productId) && !(current?.productActive && current.current !== 0)) unavailable.add(line.product.name);
     if (meta.planType === "MONTHLY") { if ((line.inputMode ?? "PACK_SIZE") !== target.mode) modeChanged = true; }
     else if (!seasonalChange(current?.stored ?? null, addition(line))) mismatched.add(line.product.name);
   }
@@ -398,7 +398,7 @@ export async function removeAdditionalDealer(ctx: AuthContext, planId: string, d
 /* ------------------------------- Request detail ---------------------------- */
 
 /** What an approved request was added to, kept so its figures still read as they were approved after the plan changes again. */
-type ApprovedFrom = Record<string, { current: number; packs: Record<string, number>; rate: number; nbvPercent: number }>;
+type ApprovedFrom = Record<string, { current: number | null; packs: Record<string, number>; rate: number; nbvPercent: number }>;
 const figureKey = (dealerId: string, productId: string) => `${dealerId}|${productId}`;
 
 /** The current approved figures and reasons beside each requested addition, for the officer and the approver. */
@@ -431,8 +431,8 @@ export async function additionalRequestView(plan: Plan & { status: PlanStatus; a
     lineOf: (dealerId: string, productId: string) => {
       const line = official.get(dealerId)?.get(productId);
       if (!line) return null;
-      const priced = !!line.current || line.seasonTarget > 0 || meta.planType === "MONTHLY";
-      return { current: line.current ?? 0, packs: line.packs, ...(priced ? { rate: line.stored.rate, nbvPercent: line.stored.nbvPercent } : {}),
+      const priced = line.current !== 0 || line.seasonTarget > 0 || meta.planType === "MONTHLY";
+      return { current: line.current, packs: line.packs, ...(priced ? { rate: line.stored.rate, nbvPercent: line.stored.nbvPercent } : {}),
         month: target?.monthId ? { seasonTarget: line.seasonTarget, plannedAllMonths: line.plannedAllMonths, seasonSales: line.seasonSales, monthSales: line.monthSales } : undefined };
     },
   };
@@ -609,9 +609,9 @@ export async function applyAdditionalApproval(tx: Tx, plan: Plan & { version: nu
   const from: ApprovedFrom = {};
   for (const dealer of dealers) for (const line of dealer.lines) {
     const current = official.get(dealer.dealerId)?.get(line.productId);
-    if (!current?.current && !storedValue(addition(line))) continue;
-    const official_ = current && (current.current || current.seasonTarget > 0 || target.monthId) ? current.stored : null;
-    from[figureKey(dealer.dealerId, line.productId)] = { current: current?.current ?? 0, packs: current?.packs ?? {},
+    if ((!current || current.current === 0) && !storedValue(addition(line))) continue;
+    const official_ = current && (current.current !== 0 || current.seasonTarget > 0 || target.monthId) ? current.stored : null;
+    from[figureKey(dealer.dealerId, line.productId)] = { current: current ? current.current : 0, packs: current?.packs ?? {},
       rate: official_?.rate ?? num(line.rateSnapshot), nbvPercent: official_?.nbvPercent ?? num(line.nbvPercentSnapshot) };
   }
 

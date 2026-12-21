@@ -59,12 +59,25 @@ export function seasonalChange(official: StoredSeasonalLine | null, addition: St
   return null;
 }
 
-/** Current approved · Requested addition · Total after approval for one line, all in the request's unit and at the line's rate. */
-export function changeFigures(mode: PlanningMode, current: number, addition: number, rate: number, nbvPercent: number) {
+/** What was typed as an addition. Blank adds nothing; a negative is refused; "ignore" is text that is not a number yet (a lone "-"). */
+export function readAddition(text: string, badInput: boolean, whole: boolean): number | "negative" | "ignore" {
+  if (badInput) return "ignore";
+  const n = text.trim() === "" ? 0 : Number(text);
+  if (!Number.isFinite(n)) return "ignore";
+  if (n < 0) return "negative";
+  return whole ? Math.floor(n) : n;
+}
+
+const UNKNOWN: FlexFigures = { totalQty: null, amount: null, nbv: null };
+/**
+ * Old total · Requested addition · Total after approval for one line, all in the request's unit and at the line's rate. `current` is null when
+ * there is an approved target but it is stored in a unit that cannot give this one; that is unknown, never zero.
+ */
+export function changeFigures(mode: PlanningMode, current: number | null, addition: number, rate: number, nbvPercent: number) {
   return {
-    current: figuresForMode(mode, current, rate, nbvPercent),
+    current: current === null ? UNKNOWN : figuresForMode(mode, current, rate, nbvPercent),
     addition: figuresForMode(mode, addition, rate, nbvPercent),
-    total: figuresForMode(mode, round4(current + addition), rate, nbvPercent),
+    total: current === null ? UNKNOWN : figuresForMode(mode, round4(current + addition), rate, nbvPercent),
   };
 }
 

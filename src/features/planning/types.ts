@@ -59,8 +59,8 @@ export interface PlanLineDetail {
   actualQty: number;
   /** Σ actual SALES VALUE from the uploaded Tally sheet (saleValue); not qty × rate. */
   actualAmount: number;
-  /** Additional Plan request only: the approved figure this line's addition goes onto (in the request's unit), and the month's context. */
-  approved?: { current: number; packs: Record<string, number>; month?: { seasonTarget: number; plannedAllMonths: number; seasonSales: number; monthSales: number } };
+  /** Additional Plan request only: the approved figure this line's addition goes onto (in the request's unit; null when its stored unit cannot give it), and the month's context. */
+  approved?: { current: number | null; packs: Record<string, number>; month?: { seasonTarget: number; plannedAllMonths: number; seasonSales: number; monthSales: number } };
 }
 
 /** Additional Plan request: what it asks for, why it was sent back, and anything that stops it now. */

@@ -1,6 +1,6 @@
 /** Additional Plan rules (pure). The database behaviour is covered by additional-plan.integration.ts. */
 import assert from "node:assert/strict";
-import { changeFigures, monthState, requestMode, round4, seasonalChange, storedValue, valueInMode } from "@/lib/additional-plan";
+import { changeFigures, monthState, readAddition, requestMode, round4, seasonalChange, storedValue, valueInMode } from "@/lib/additional-plan";
 import type { StoredSeasonalLine } from "@/lib/seasonal-line";
 
 const line = (over: Partial<StoredSeasonalLine>): StoredSeasonalLine => ({ inputMode: null, inputValue: null, packs: {}, rate: 100, nbvPercent: 0.5, ...over } as StoredSeasonalLine);
@@ -28,4 +28,11 @@ assert.equal(seasonalChange(line({ inputMode: "AMOUNT", inputValue: 100, rate: 0
 const f = changeFigures("TOTAL_QUANTITY", 30, 10, 90, 0.5);
 assert.deepEqual([f.current.totalQty, f.addition.totalQty, f.total.totalQty], [30, 10, 40]);
 assert.deepEqual([f.current.amount, f.addition.amount, f.total.amount, f.addition.nbv], [2700, 900, 3600, 450]);
+const unknown = changeFigures("TOTAL_QUANTITY", null, 10, 90, 0.5);
+assert.deepEqual([unknown.current.totalQty, unknown.addition.totalQty, unknown.total.totalQty], [null, 10, null], "a target with no quantity is unknown, not zero");
+
+assert.deepEqual(["", "0", "20", "2.7"].map(t => readAddition(t, false, true)), [0, 0, 20, 2], "blank or zero adds nothing");
+assert.equal(readAddition("2.75", false, false), 2.75);
+assert.deepEqual(["-1", "-0.5"].map(t => readAddition(t, false, true)), ["negative", "negative"]);
+assert.equal(readAddition("", true, true), "ignore", "a lone minus sign is not a blank");
 console.log("Additional Plan rules: PASS");

@@ -275,6 +275,11 @@ export function pruneReportFilters(rows: readonly ReportFilterable[], filters: R
   return kept;
 }
 
+/** The selections in `requested` that `applied` left out (the server's pruned copy), in column order. */
+export function droppedReportFilters(requested: ReportFilters, applied: ReportFilters): { key: ReportFilterKey; value: string }[] {
+  return REPORT_FILTER_KEYS.flatMap((key) => (requested[key] ?? []).filter((value) => !(applied[key] ?? []).includes(value)).map((value) => ({ key, value })));
+}
+
 /**
  * Option lists for the four dropdowns, each derived from the authorized rows that match every OTHER active filter (its own
  * column is not constrained, so more values can still be added — OR within a column). Nothing is hard-coded; with no active

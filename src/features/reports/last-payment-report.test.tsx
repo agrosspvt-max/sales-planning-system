@@ -542,9 +542,12 @@ async function cascading() {
     const rmSum = (await run(rm, { pageSize: 200 })).summary;
     assert.equal(rmSum.total, 4, "scope: an RM's summary counts only their team");
   }
-  // Page wiring: all four filters stay visible; the page adopts the server's applied (pruned) selections.
+  // Page wiring: all four filters stay visible. After a change made in this tab the page adopts the server's applied (pruned) selections and
+  // names what it removed; selections brought from another tab are kept (for the other tabs) and listed as not applied here.
   const page = readFileSync("src/features/reports/last-payment-report-page.tsx", "utf8");
-  assert.ok(page.includes("sameReportFilters(cleaned, filters)") && page.includes("setFilters(cleaned)") && page.includes("!optionsQuery.isPlaceholderData"), "an invalid child selection is cleared from the selection");
+  assert.ok(page.includes("sameReportFilters(cleanedNow, filters)") && page.includes("setFilters(cleanedNow)") && page.includes("!optionsQuery.isPlaceholderData"), "an invalid child selection is cleared from the selection");
+  assert.ok(page.includes("if (!userChanged.current) return;") && page.includes("setRemovedNote(droppedReportFilters(filters, cleanedNow))") && page.includes('data-testid="filters-removed"'), "a removed selection is named, never silently dropped");
+  assert.ok(page.includes('data-testid="filters-not-applied"') && page.includes("userChanged.current = true;"), "selections from another tab are kept and shown as not applied here");
   assert.equal((page.match(/<ColumnFilterHeader/g) ?? []).length, 3, "the mapped column filters plus the Billing Status and Authorized By header filters (same component), never hidden");
 }
 

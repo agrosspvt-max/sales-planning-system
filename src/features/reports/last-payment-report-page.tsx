@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { useSearchParams } from "next/navigation";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Download, Loader2 } from "lucide-react";
@@ -23,8 +23,8 @@ import { BillingExceptionActionDialog, BillingExceptionInfoDialog, BillingStatus
 import { EMPTY_EXCEPTION_SUMMARY, type BillingExceptionRow, type ExceptionRankEntry, type ExceptionRanking, type ExceptionSummary, type ExceptionView } from "@/lib/billing-exception";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  AUTH_FILTER_OPTIONS, BILLING_FILTER_OPTIONS, DAY_BUCKETS, DEFAULT_DAYS_SORT, bucketOfAging, dayBucketAsAging, NO_EXPORT_DATA_MESSAGE, SEARCH_APPLY_DELAY_MS, changeFilterStep, formatLastUpdate, parseLastPaymentReportParams, paymentAgingToParams, sameReportFilters, REPORT_DEFAULT_PAGE_SIZE, REPORT_FILTER_KEYS,
-  type DayBucketKey, type DaySummary, type DaysSort, type LastPaymentReportRow, type PaymentAgingFilter, type ReportFilterOptions, type ReportFilters,
+  AUTH_FILTER_OPTIONS, BILLING_FILTER_OPTIONS, DAY_BUCKETS, DEFAULT_DAYS_SORT, bucketOfAging, dayBucketAsAging, NO_EXPORT_DATA_MESSAGE, SEARCH_APPLY_DELAY_MS, changeFilterStep, droppedReportFilters, formatLastUpdate, parseLastPaymentReportParams, paymentAgingToParams, sameReportFilters, REPORT_DEFAULT_PAGE_SIZE, REPORT_FILTER_KEYS,
+  type DayBucketKey, type DaySummary, type DaysSort, type LastPaymentReportRow, type PaymentAgingFilter, type ReportFilterKey, type ReportFilterOptions, type ReportFilters,
 } from "@/lib/last-payment-report";
 
 /** The three tables of the page: the Last Payment report itself, and Billing Exception → Current / History (one row per exception). */
@@ -173,22 +173,38 @@ function DaySummaryPanel({ summary, selected, onSelect, onAll }: { summary: DayS
  * One table of the page. Scope, search, Days sorting, filters and paging are all applied by the server; the three views share this
  * component (and the same search / filter / Payment Aging / export controls) and differ only in endpoint, extra column and row identity.
  */
-function ReportView({ view }: { view: ReportViewKey }) {
+/**
+ * What the report remembers while the page is open, so switching Last Payment ↔ Billing Exception (Current / History) keeps the
+ * selections: search, column filters and Payment Aging are shared by every tab; the Days sort, page and quick filter are per tab.
+ */
+export interface ReportMemory {
+  shared?: { search: string; appliedSearch: string; filters: ReportFilters; aging: PaymentAgingFilter | null };
+  views: Partial<Record<ReportViewKey, { sort: DaysSort; page: number; bucket: DayBucketKey | null }>>;
+}
+
+function ReportView({ view, memory }: { view: ReportViewKey; memory: MutableRefObject<ReportMemory> }) {
   const exceptionView = view !== "last-payment";
-  const [search, setSearch] = useState("");
-  const [sort, setSort] = useState<DaysSort>(DEFAULT_DAYS_SORT);
-  const [page, setPage] = useState(1);
+  const remembered = memory.current.shared;
+  const rememberedView = memory.current.views[view];
+  const [search, setSearch] = useState(remembered?.search ?? "");
+  const [sort, setSort] = useState<DaysSort>(rememberedView?.sort ?? DEFAULT_DAYS_SORT);
+  const [page, setPage] = useState(rememberedView?.page ?? 1);
   // Column filters (Party / Status / State / Territory / Sales Officer / Billing Status / Authorized By) apply AUTOMATICALLY: every tick / untick
   // makes the complete latest selection the filter, so the table, totals, summaries, rankings, options, URL and export always agree.
   // They start from the filters in the URL (if any). Search applies after a short typing delay; the Days filter once its value is valid.
   const urlFilters = parseLastPaymentReportParams(new URLSearchParams(useSearchParams()?.toString() ?? "")).filters;
-  const [filters, setFilters] = useState<ReportFilters>(urlFilters);
+  const [filters, setFilters] = useState<ReportFilters>(remembered?.filters ?? urlFilters);
   // Payment Aging (Days) filter: separate from the Days sort — setting it never touches the sort, and vice versa.
-  const [aging, setAging] = useState<PaymentAgingFilter | null>(null);
+  const [aging, setAging] = useState<PaymentAgingFilter | null>(remembered?.aging ?? null);
   // What the search box has been applied as (the box itself updates on every keystroke).
-  const [appliedSearch, setAppliedSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState(remembered?.appliedSearch ?? "");
   // Summary panel quick filter (one selected day range, or none). It is a separate layer ON TOP of the manual Days filter: counts are taken before it, the table after it.
-  const [bucket, setBucket] = useState<DayBucketKey | null>(null);
+  const [bucket, setBucket] = useState<DayBucketKey | null>(rememberedView?.bucket ?? null);
+  // Kept on the page (not in this tab), so the next tab opens with the same selections.
+  useEffect(() => {
+    memory.current.shared = { search, appliedSearch, filters, aging };
+    memory.current.views[view] = { sort, page, bucket };
+  }, [memory, view, search, appliedSearch, filters, aging, sort, page, bucket]);
   // Billing Exception: the dealer whose status was clicked (action popup → form) and the exception whose Info is open.
   const [target, setTarget] = useState<{ dealerId: string; party: string } | null>(null);
   // A Billing Exception notification opens straight on its details: /reports/last-payment?exception=<id> (the details API still enforces the caller's scope).
@@ -196,6 +212,9 @@ function ReportView({ view }: { view: ReportViewKey }) {
   const [infoId, setInfoId] = useState<string | null>(linkedException);
   const T = useReportText();
   const loadingLabel = useLabel("last_payment.filter.loading");
+  const removedLabel = useLabel("last_payment.msg.filters_removed");
+  const notAppliedLabel = useLabel("last_payment.msg.filters_not_applied");
+  const dismissLabel = useLabel("last_payment.action.dismiss");
   const failedLabel = useLabel("last_payment.filter.error");
   const daysLabels = { frozen: useLabel("billing_exception.days.frozen"), running: useLabel("billing_exception.days.running") };
   const canCreate = useCanCreateBillingException(); // Super Admin / a Custom Admin granted create — never SO / RM
@@ -264,18 +283,32 @@ function ReportView({ view }: { view: ReportViewKey }) {
     placeholderData: keepPreviousData,
   });
   const options = optionsQuery.data?.options ?? shown?.options ?? NO_OPTIONS;
+  // The server's cleaned copy of the selection (it never widens it). After a change made in THIS tab, selections that no longer fit are
+  // removed — and named in a note, never silently. Selections brought from another tab (or the link) are kept for the other tabs; the
+  // ones this tab cannot apply are listed as "not applied here".
+  const userChanged = useRef(false);
+  const [removedNote, setRemovedNote] = useState<{ key: ReportFilterKey; value: string }[]>([]);
+  const cleanedNow = (!optionsQuery.isPlaceholderData ? optionsQuery.data?.appliedFilters : undefined) ?? (fetched && !isPlaceholderData ? fetched.appliedFilters : undefined);
   useEffect(() => {
-    const cleaned = optionsQuery.data?.appliedFilters;
-    if (cleaned && !optionsQuery.isPlaceholderData && !sameReportFilters(cleaned, filters)) setFilters(cleaned);
-  }, [optionsQuery.data, optionsQuery.isPlaceholderData, filters]);
-  // The server's cleaned copy of the selection (it never widens it) is adopted defensively.
-  useEffect(() => {
-    if (fetched && !isPlaceholderData && fetched.appliedFilters && !sameReportFilters(fetched.appliedFilters, filters)) setFilters(fetched.appliedFilters);
-  }, [fetched, isPlaceholderData, filters]);
+    if (!cleanedNow) return;
+    if (sameReportFilters(cleanedNow, filters)) { userChanged.current = false; return; }
+    if (!userChanged.current) return;
+    userChanged.current = false;
+    setRemovedNote(droppedReportFilters(filters, cleanedNow));
+    setFilters(cleanedNow);
+  }, [cleanedNow, filters]);
+  const notApplied = cleanedNow && !userChanged.current ? droppedReportFilters(filters, cleanedNow) : [];
+  // Names for the note: every option label seen so far (a removed choice is no longer in the narrowed options).
+  const optionLabels = useRef(new Map<string, string>());
+  for (const key of REPORT_FILTER_KEYS) for (const option of options[key] ?? []) optionLabels.current.set(`${key}:${option.value}`, option.label);
+  const describe = (items: { key: ReportFilterKey; value: string }[]) => items.map(({ key, value }) =>
+    `${key in T.col ? T.col[key as keyof typeof T.col] : key}: ${optionLabels.current.get(`${key}:${value}`) ?? value}`).join(", ");
   // A tick / untick: the complete latest selection applies immediately and the table returns to page 1.
   const changeFilters = (patch: Partial<ReportFilters>) => {
     const step = changeFilterStep({ filters, page }, { ...filters, ...patch });
     if (!step.changed) return;
+    userChanged.current = true;
+    setRemovedNote([]);
     setFilters(step.filters);
     setPage(step.page);
   };
@@ -326,6 +359,17 @@ function ReportView({ view }: { view: ReportViewKey }) {
       {failed && (
         <p className="text-sm text-destructive" role="alert" data-testid="filter-error">
           {failedLabel}{((error ?? optionsQuery.error) as Error | null)?.message ? ` (${((error ?? optionsQuery.error) as Error).message})` : ""}
+        </p>
+      )}
+      {removedNote.length > 0 && (
+        <p className="flex flex-wrap items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm" role="status" data-testid="filters-removed">
+          {removedLabel.replace("{filters}", describe(removedNote))}
+          <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setRemovedNote([])}>{dismissLabel}</Button>
+        </p>
+      )}
+      {notApplied.length > 0 && (
+        <p className="rounded-md border border-info/40 bg-info/10 px-3 py-2 text-sm" role="status" data-testid="filters-not-applied">
+          {notAppliedLabel.replace("{filters}", describe(notApplied))}
         </p>
       )}
       {exceptionView && <ExceptionSummaryPanel summary={data?.summary as ExceptionSummary | undefined} />}
@@ -475,6 +519,8 @@ export function LastPaymentReportPage() {
   const [main, setMain] = useState<"last-payment" | "billing-exception">("last-payment");
   const [sub, setSub] = useState<ExceptionView>("current");
   const view: ReportViewKey = main === "last-payment" ? "last-payment" : sub;
+  // Selections survive switching tabs (each tab is rebuilt, and reads them back from here).
+  const memory = useRef<ReportMemory>({ views: {} });
   return (
     <div className="space-y-5">
       <PageHeader
@@ -486,7 +532,7 @@ export function LastPaymentReportPage() {
       <PillNav value={main} onChange={setMain} items={[{ value: "last-payment", label: T.tabLastPayment }, { value: "billing-exception", label: T.tabException }]} />
       {/* Own line below the main switch, above search / filters: the SAME underlined text tabs as Sales Planning's Seasonal / Monthly / Yearly. */}
       {main === "billing-exception" && <UnderlineTabs value={sub} onChange={setSub} items={[{ value: "current", label: T.tabCurrent }, { value: "history", label: T.tabHistory }]} />}
-      <ReportView key={view} view={view} />
+      <ReportView key={view} view={view} memory={memory} />
     </div>
   );
 }

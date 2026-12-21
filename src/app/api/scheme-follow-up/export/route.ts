@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { requireAuth, ApiError } from "@/lib/http";
+import { assertMayExport } from "@/features/accounts/permissions";
 import { buildReportXlsx } from "@/lib/export/report-xlsx";
 import type { ReportColumn, ReportPayload, ReportRow } from "@/features/reports/types";
 import {
@@ -60,6 +61,7 @@ const totalsOf = (f: FollowUpFigures): Record<string, number> => ({
 export async function GET(req: NextRequest) {
   try {
     const ctx = await requireAuth();
+    assertMayExport(ctx);
     const q = parseFollowUpQuery(req.nextUrl.searchParams);
     const view = req.nextUrl.searchParams.get("view") === "scheme" ? "scheme" : "dealer";
 

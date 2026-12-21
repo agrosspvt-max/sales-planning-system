@@ -9,6 +9,7 @@ import { Role } from "@prisma/client";
 import { Upload } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { formatDate } from "@/lib/utils";
+import { formatDateTimeDMY } from "@/lib/date-format";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/layout/page-header";
@@ -39,6 +40,8 @@ interface RecoveryPlanRow {
   status: PlanStatus;
   lifecycleState: string;
   cutoffDate: string;
+  /** When Tally last supplied this plan's balances (null = the uploaded Aging report's cutoff applies). */
+  tallyObservedAt?: string | null;
   updatedAt: string;
 }
 
@@ -199,7 +202,7 @@ export function RecoveryPlanning({ role, userId, mode }: { role: Role; userId: s
                         {!isOfficer && <TableCell>{p.officerName}</TableCell>}
                         <TableCell>{p.groupName ? <Badge variant="secondary">{p.groupName}</Badge> : <span className="text-muted-foreground">—</span>}</TableCell>
                         <TableCell>{p.territory ?? <span className="text-muted-foreground">—</span>}</TableCell>
-                        <TableCell className="text-muted-foreground">{formatDate(p.cutoffDate)}</TableCell>
+                        <TableCell className="text-muted-foreground">{p.tallyObservedAt ? formatDateTimeDMY(p.tallyObservedAt) : formatDate(p.cutoffDate)}</TableCell>
                         <TableCell><StatusBadge status={p.status} /></TableCell>
                         <TableCell className="text-right"><div className="flex items-center justify-end gap-1"><Button asChild variant="outline" size="sm"><Link href={`/planning/recovery/${p.id}`}>Open</Link></Button><PlanDetailsMenu plan={{ ...p, kind: "RECOVERY" }} /></div></TableCell>
                       </TableRow>

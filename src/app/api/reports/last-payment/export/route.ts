@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { requireAuth, ApiError } from "@/lib/http";
+import { assertMayExport } from "@/features/accounts/permissions";
 import { getLastPaymentReportExport } from "@/features/reports/last-payment-report.server";
 import { EXPORT_COLUMNS, NO_EXPORT_DATA_MESSAGE, formatLastUpdate, parseLastPaymentReportParams, toExportRows } from "@/lib/last-payment-report";
 import { buildReportXlsx } from "@/lib/export/report-xlsx";
@@ -13,6 +14,7 @@ import { buildReportXlsx } from "@/lib/export/report-xlsx";
 export async function GET(req: NextRequest) {
   try {
     const ctx = await requireAuth();
+    assertMayExport(ctx);
     const params = parseLastPaymentReportParams(req.nextUrl.searchParams);
     const { rows, lastUpdate } = await getLastPaymentReportExport(ctx, params);
     if (rows.length === 0) return NextResponse.json({ error: NO_EXPORT_DATA_MESSAGE }, { status: 422 });

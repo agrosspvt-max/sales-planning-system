@@ -4,6 +4,8 @@
  * "Days" column from it, orders rows, and parses the report's (deliberately tiny) query parameters.
  */
 
+import { formatDateTimeDMY } from "./date-format";
+
 export type DaysSort = "days_asc" | "days_desc";
 export const DEFAULT_DAYS_SORT: DaysSort = "days_desc"; // longest since last payment first
 export const REPORT_DEFAULT_PAGE_SIZE = 50;
@@ -331,18 +333,18 @@ export function sameReportFilters(a: ReportFilters, b: ReportFilters): boolean {
 /* ------------------------------ "Last Update" indicator ------------------------------ */
 
 /**
- * "Last Update" = when the most recent Day Book was successfully uploaded. It is read from the EXISTING upload records
- * (nothing new is stored): the audit entry the monthly Day Book commit writes only AFTER it succeeds (it also covers an
- * identical re-upload), and the Last Payment import history (monthly + Historical Day Book). Failed uploads write neither.
+ * "Last Update" = when the payments were last brought up to date: the newest of the last successful Day Book Excel upload and the last successful Tally
+ * Daybook sync (see loadLastDayBookUpdate). Uploads are read from the EXISTING records (nothing new is stored): the audit entry the monthly Day Book commit
+ * writes only AFTER it succeeds (it also covers an identical re-upload), and the Last Payment import history (monthly + Historical Day Book).
  * The audit entry's identity is fixed here so the loader and the Day Book commit cannot drift apart (a test pins it).
  */
 export const DAYBOOK_UPLOAD_AUDIT_ENTITY = "recoveryPlan";
 export const DAYBOOK_UPLOAD_AUDIT_PREFIX = "Day Book upload for ";
 
-/** "YYYY-MM-DD" → "DD/MM/YYYY" (no Date object → no timezone can shift the day). Null/invalid → null. */
-export function formatLastUpdate(isoDate: string | null | undefined): string | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate ?? "");
-  return m ? `${m[3]}/${m[2]}/${m[1]}` : null;
+/** An instant → "DD/MM/YYYY, 3:45 pm" in India time (the app's shared rule, whatever the browser's zone). Null / unreadable → null. */
+export function formatLastUpdate(at: string | null | undefined): string | null {
+  const text = formatDateTimeDMY(at);
+  return text === "—" ? null : text;
 }
 
 /* ------------------------------ Excel export (same columns, same order, same display values as the table) ------------------------------ */

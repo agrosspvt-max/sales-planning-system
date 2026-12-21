@@ -8,7 +8,7 @@ import { formatCurrency, formatDate } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { dealerStatusLabel } from "@/lib/dealer-status";
-import { useAdminPermission, useCanCreateBillingException } from "@/features/accounts/permission-ui";
+import { useCanCreateBillingException, useCanExport } from "@/features/accounts/permission-ui";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ColumnFilterHeader } from "@/components/ui/column-filter-header";
@@ -228,7 +228,7 @@ function ReportView({ view, memory }: { view: ReportViewKey; memory: MutableRefO
     if (bucket && !exceptionView) query.set("bucket", bucket);
     return query;
   };
-  const canExport = useAdminPermission("reports", "export");
+  const canExport = useCanExport("reports");
   const [exporting, setExporting] = useState(false);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const exportReport = async () => {

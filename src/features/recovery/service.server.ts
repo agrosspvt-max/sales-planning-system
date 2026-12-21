@@ -30,7 +30,7 @@ import { aggregateDaybookByDealer, srCrDaysByDealer, type ClassifiedDaybookRow }
 import { recoveryPaymentDetailsByDealer } from "@/lib/last-payment.server";
 import { recoveryReceiptsByWeek } from "@/lib/weekly-receipts.server";
 import { srCrByBusinessWeek } from "@/lib/weekly-receipts";
-import { lastPaymentMonthEnd } from "@/lib/last-payment";
+import { lastPaymentMonthEnd, paymentsThrough } from "@/lib/last-payment";
 import { preserveBeforeDaybookCommit, processLastPaymentJob, processPendingLastPaymentJobs, type LastPaymentJobPayload, type PaymentReceiptInput, type RegularReceipt } from "@/features/historical-daybook/service.server";
 import { reconcileBillingExceptionsSafely } from "@/features/reports/billing-exception.server";
 import { zeroPopulationDealers } from "@/lib/recovery-population";
@@ -627,6 +627,15 @@ export function recoveryMonthSortKey(month: { order: number; calendarMonth: numb
   return month.calendarYear && month.calendarMonth ? month.calendarYear * 12 + month.calendarMonth : seasonYear * 12 + month.order;
 }
 
+/** For each plan whose LATEST balances came from Tally: when Tally was read. Plans on an uploaded Aging report are absent (their own cutoffDate applies). */
+async function tallyBalancesByPlan(planIds: string[]): Promise<Map<string, Date>> {
+  if (!planIds.length) return new Map();
+  const rows = await prisma.$queryRaw<{ recoveryPlanId: string; source: string; readAt: Date }[]>`
+    SELECT DISTINCT ON ("recoveryPlanId") "recoveryPlanId", "source", coalesce("sourceObservedAt", "createdAt") AS "readAt"
+    FROM "AgingSnapshot" WHERE "recoveryPlanId" = ANY(${planIds}) ORDER BY "recoveryPlanId", "weekNo" DESC`;
+  return new Map(rows.filter((r) => r.source === "TALLY").map((r) => [r.recoveryPlanId, r.readAt]));
+}
+
 export async function listRecoveryPlans(ctx: AuthContext, statuses?: PlanStatus[], mine = false) {
   const scope = await getOfficerScope(ctx);
   // "My Plans" narrows to the caller's own recovery plans (used by RMs).
@@ -649,6 +658,7 @@ export async function listRecoveryPlans(ctx: AuthContext, statuses?: PlanStatus[
   if (ctx.role === Role.SALES_OFFICER) {
     console.log(`[approvals-debug:recovery] sessionUserId=${ctx.userId} username=${ctx.username} mine=${mine} scopeIds=${JSON.stringify(scope.ids)} resultCount=${rows.length}`);
   }
+  const balances = await tallyBalancesByPlan(rows.map((r) => r.id));
   return rows.map((r) => ({
     id: r.id,
     seasonName: `${r.season.name} ${r.season.year}`,
@@ -662,6 +672,7 @@ export async function listRecoveryPlans(ctx: AuthContext, statuses?: PlanStatus[
     status: r.status as PlanStatus,
     lifecycleState: (r as { lifecycleState?: string }).lifecycleState ?? "ACTIVE",
     cutoffDate: r.cutoffDate,
+    tallyObservedAt: balances.get(r.id) ?? null, // the balances' real cutoff once Tally supplies them (cutoffDate stays the uploaded Aging report's)
     lastSavedAt: r.lastSavedAt,
     updatedAt: r.updatedAt,
   }));
@@ -824,7 +835,7 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
     weekLocks,
     weekSubmissions,
     agingAsOf: latestSnapshot?.source === "TALLY" ? latestSnapshot.cutoffDate : plan.cutoffDate,
-    tallyObservedAt: latestSnapshot?.source === "TALLY" ? latestSnapshot.sourceObservedAt : null,
+    tallyObservedAt: latestSnapshot?.source === "TALLY" ? latestSnapshot.sourceObservedAt ?? latestSnapshot.createdAt : null,
     tallySyncAvailable: process.env.TALLY_SYNC_ENABLED === "true" && isLive && plan.seasonMonth.calendarMonth === Number(indiaDay().slice(5, 7)) && plan.seasonMonth.calendarYear === Number(indiaDay().slice(0, 4)),
     tallySync: process.env.TALLY_SYNC_ENABLED === "true" && isLive && plan.seasonMonth.calendarMonth === Number(indiaDay().slice(5, 7)) && plan.seasonMonth.calendarYear === Number(indiaDay().slice(0, 4)) ? await syncProgress() : null,
     dueValidation,
@@ -865,7 +876,7 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
         receiptsByWeek: receiptsByWeek.get(d.dealerId) ?? {},
         // Day Book SR/CR credit notes per business week of this month (Week View "SR/CN").
         srCrByWeek: srCrByBusinessWeek((d as { srCrDays?: unknown }).srCrDays, cal.year, cal.month0),
-        paymentHistoryThroughDate: lastPaymentEnd?.toISOString().slice(0, 10) ?? null,
+        paymentHistoryThroughDate: paymentsThrough(lastPaymentEnd, currentBusinessDate()),
         lastPaymentUnavailableReason,
         // DERIVED (Part 5): Actual Running Recovery = Live Recovery + SR/CR − (Due + Overdue). Computed
         // at read time so it auto-refreshes from EITHER a Daybook or an Aging change; never stored.
@@ -1465,8 +1476,8 @@ export async function getRecoveryTimeline(ctx: AuthContext, id: string) {
   const snaps = (await prisma.agingSnapshot.findMany({
     where: { recoveryPlanId: id },
     orderBy: [{ weekNo: "asc" }],
-    select: { id: true, weekNo: true, cutoffDate: true, workbookName: true, summary: true, createdAt: true, uploadedBy: { select: { name: true } } },
-  })) as { id: string; weekNo: number; cutoffDate: Date; workbookName: string; summary: string | null; createdAt: Date; uploadedBy: { name: string } }[];
+    select: { id: true, weekNo: true, cutoffDate: true, workbookName: true, summary: true, createdAt: true, source: true, sourceObservedAt: true, uploadedBy: { select: { name: true } } },
+  })) as { id: string; weekNo: number; cutoffDate: Date; workbookName: string; summary: string | null; createdAt: Date; source: string; sourceObservedAt: Date | null; uploadedBy: { name: string } }[];
   return {
     items: snaps.map((s) => ({
       id: s.id,
@@ -1475,6 +1486,7 @@ export async function getRecoveryTimeline(ctx: AuthContext, id: string) {
       businessWeek: s.weekNo + 1,
       initial: s.weekNo === 0,
       cutoffDate: s.cutoffDate,
+      tallyObservedAt: s.source === "TALLY" ? s.sourceObservedAt ?? s.createdAt : null, // Tally refreshes many times a day: the time tells them apart
       workbookName: s.workbookName,
       uploadedBy: s.uploadedBy.name,
       createdAt: s.createdAt,

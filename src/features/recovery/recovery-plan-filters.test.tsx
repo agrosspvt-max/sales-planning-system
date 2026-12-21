@@ -37,7 +37,9 @@ const admin = ctx("admin", Role.SUPER_ADMIN), rm = ctx("rm-1", Role.REGIONAL_MAN
 
 /* ---------------------------------- the real listRecoveryPlans, over a fake DB ---------------------------------- */
 let lastWhere: { officerId?: unknown } = {};
+let snapshots: { recoveryPlanId: string; source: string; readAt: Date }[] = []; // the latest aging snapshot of each plan
 const prisma = {
+  $queryRaw: async () => snapshots,
   recoveryPlan: {
     findMany: async ({ where }: { where: { officerId?: string | { in: string[] } } }) => {
       lastWhere = where;
@@ -148,6 +150,14 @@ async function main() {
   assert.deepEqual(plain(recoveryFilterOptions(rmPlans, "officer").map((o) => o.value)).sort(), ["arjun", "chhitranjan", "rm-1", "sunil"], "RM Sales Officer options only from RM scope");
   assert.ok(!recoveryFilterOptions(rmPlans, "officer").some((o) => o.value === "other-so"));
   assert.ok(!recoveryFilterOptions(soPlans, "month").some((o) => o.value === "October"), "SO month options only from their own plans");
+  // Cutoff: once Tally supplies a plan's balances the list says when Tally was read; a plan on an uploaded Aging report keeps its own cutoff date.
+  snapshots = [{ recoveryPlanId: "p1", source: "TALLY", readAt: new Date("2026-12-21T04:15:00Z") }, { recoveryPlanId: "p2", source: "AGING_UPLOAD", readAt: new Date("2026-12-20T04:15:00Z") }];
+  const dated = await listFor(admin) as unknown as { id: string; tallyObservedAt: string | null }[]; snapshots = [];
+  assert.equal(dated.find((p) => p.id === "p1")!.tallyObservedAt, "2026-12-21T04:15:00.000Z");
+  assert.ok(dated.filter((p) => p.id !== "p1").every((p) => p.tallyObservedAt === null));
+  (ALL_PLANS.find((p) => p.id === "p1") as { tallyObservedAt?: string }).tallyObservedAt = "2026-12-21T04:15:00.000Z";
+  ALL_PLANS.find((p) => p.id === "p1")!.status = "DRAFT";
+  assert.ok(render("SUPER_ADMIN" as Role, "admin", "create").includes("21/12/2026, 9:45 am"), "date and time, India");
   // The plans API accepts no filter parameters of its own, so there is nothing to manipulate server-side.
   const route = readFileSync("src/app/api/recovery/plans/route.ts", "utf8");
   assert.ok(!/salesOfficerId|officerId|state|month/i.test(route.replace(/listRecoveryPlans/g, "")), "plans route has no filter parameters");

@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Role } from "@prisma/client";
 import { ChevronDown, ChevronRight, Copy, Download, MessageCircle } from "lucide-react";
+import { useCanExport } from "@/features/accounts/permission-ui";
 import { api } from "@/lib/api-client";
 import { cn, formatSchemeCurrency as formatCurrency, formatSchemeDate as formatDate } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -492,6 +493,7 @@ function FollowUpWorkspace({ officerId }: { officerId?: string } = {}) {
   }, [meta, month]);
 
   const onMonth = (v: string) => { setMonth(v); if (v === "all") setWeek("all"); }; // a week only means something inside a month
+  const canExport = useCanExport(); // administrators only
   const exportHref = `/api/scheme-follow-up/export?view=${tab}&${params}`;
 
   return (
@@ -523,11 +525,13 @@ function FollowUpWorkspace({ officerId }: { officerId?: string } = {}) {
                 Total Due is cumulative up to {formatDate(period.dueCutoff)}; Month/Week columns show that period only.
               </p>
             )}
-            <div className="ml-auto pb-1">
-              <Button asChild variant="outline" size="sm">
-                <a href={exportHref}><Download className="h-4 w-4" /> Export to Excel</a>
-              </Button>
-            </div>
+            {canExport && (
+              <div className="ml-auto pb-1">
+                <Button asChild variant="outline" size="sm">
+                  <a href={exportHref}><Download className="h-4 w-4" /> Export to Excel</a>
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </div>

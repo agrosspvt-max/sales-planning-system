@@ -37,7 +37,7 @@ const load = testLoader({
   "@/components/layout/page-header": { PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> },
   "@/features/dealers/dealer-name-ui": { DealerName: ({ name }: { name: string }) => <>{name}</>, useDealerMarkers: () => ({}) },
   "@/features/dealers/dealer-table-ui": { DealerTableBody: ({ children }: { children: React.ReactNode }) => <tbody>{children}</tbody> },
-  "@/features/accounts/permission-ui": { useAdminPermission: () => true, useCanCreateBillingException: () => true },
+  "@/features/accounts/permission-ui": { useCanExport: () => true, useCanCreateBillingException: () => true },
 });
 const { LastPaymentReportPage } = load<typeof import("./last-payment-report-page")>("src/features/reports/last-payment-report-page.tsx");
 const draw = () => { requests.length = 0; return renderToStaticMarkup(<LastPaymentReportPage />); };

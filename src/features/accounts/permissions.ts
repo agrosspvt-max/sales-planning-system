@@ -76,6 +76,16 @@ export function assertAdminPermission(identity: PermissionIdentity, module: Admi
   }
 }
 /**
+ * Downloading data (Excel) is for administrators only: a Sales Officer or Regional Manager never exports, whatever they can read on screen. An
+ * administrative account's own export grants are checked separately. Used by every export route and (as presentation only) the UI.
+ */
+export function mayExport(identity: Pick<PermissionIdentity, "role">): boolean {
+  return isAdministrativeRole(identity.role);
+}
+export function assertMayExport(identity: Pick<PermissionIdentity, "role">): void {
+  if (!mayExport(identity)) throw new ApiError(403, "Only an administrator can export data.");
+}
+/**
  * Who may RECORD a Billing Exception (Last Payment Report → Billing Status). Decided only from the authenticated role + stored permissions — never from a
  * designation or display name: Super Admin, or a Custom Admin explicitly granted Last Payment Report "read" AND "create". Sales Officers, Regional Managers and
  * every other role are always denied; a view / export grant or the generic Reports module never implies it. Used by the API service and (as presentation only) the UI.

@@ -257,7 +257,7 @@ const pageLoad = testLoader({
   "@/components/layout/page-header": { PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> },
   "@/features/dealers/dealer-name-ui": { DealerName: ({ name }: { name: string }) => <>{name}</>, useDealerMarkers: () => ({}) },
   "@/features/dealers/dealer-table-ui": { DealerTableBody: ({ children }: { children: React.ReactNode }) => <tbody>{children}</tbody> },
-  "@/features/accounts/permission-ui": { useAdminPermission: (module: string, action: string) => permissions.role !== "CUSTOM_ADMIN" || (permissions.permissions?.[module] ?? []).includes(action), useCanCreateBillingException: () => canCreateBillingException(permissions as never) },
+  "@/features/accounts/permission-ui": { useCanExport: (module: string) => permissions.role === "SUPER_ADMIN" || (permissions.role === "CUSTOM_ADMIN" && (permissions.permissions?.[module] ?? []).includes("export")), useCanCreateBillingException: () => canCreateBillingException(permissions as never) },
 });
 const { LastPaymentReportPage } = pageLoad<typeof import("./last-payment-report-page")>("src/features/reports/last-payment-report-page.tsx");
 const ui = pageLoad<typeof import("./billing-exception-ui")>("src/features/reports/billing-exception-ui.tsx");

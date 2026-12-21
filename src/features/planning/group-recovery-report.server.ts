@@ -2,7 +2,7 @@ import "server-only";
 import type { AuthContext } from "@/lib/http";
 import { ApiError } from "@/lib/http";
 import { currentBusinessDate } from "@/lib/daily-work";
-import { lastPaymentMonthEnd } from "@/lib/last-payment";
+import { lastPaymentMonthEnd, paymentsThrough } from "@/lib/last-payment";
 import { recoveryPaymentDetailsByDealer } from "@/lib/last-payment.server";
 import { groupReportOptions } from "./group-report.server";
 import { getGroupRecovery, type GroupRecovery } from "./group-recovery.server";
@@ -103,7 +103,7 @@ export async function getGroupRecoveryReport(
   const seasonMonthId = seasonal ? "" : selected?.id ?? "";
   return {
     wholeSeason: seasonal,
-    paymentThrough: payments ? through?.toISOString().slice(0, 10) ?? null : null,
+    paymentThrough: payments ? paymentsThrough(through, currentBusinessDate()) : null,
     seasonName: customRange ? "Selected period" : financialYear === undefined ? seasonTitle : `FY ${financialYear}–${String(financialYear + 1).slice(-2)}`,
     groupName: options.states.filter((state) => ids.includes(state.id)).map((state) => state.name).join(", "),
     months: uniqueMonths,

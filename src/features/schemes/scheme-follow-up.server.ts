@@ -3,6 +3,7 @@ import { effectiveBookingAmount } from "@/lib/scheme-installments";
 import { billFinancialScope } from "./scheme-bills.server";
 import { SchemeEnrollmentStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { currentBusinessDate } from "@/lib/daily-work";
 import { ApiError, type AuthContext } from "@/lib/http";
 import { getOfficerScope, assertOfficerInScope } from "@/lib/scope";
 import { loadDealerAliasNameMap } from "@/lib/dealer-display-name.server";
@@ -85,7 +86,7 @@ export interface FollowUpPeriod {
   weekLabel: string | null;
   weekFrom: string | null;
   weekTo: string | null;
-  /** Period end that drives the cumulative snapshot. */
+  /** The day the position is stated for — the period end, or today while the period is still running. */
   snapshotDate: string;
   /** Effective due cutoff — min(period end, today). */
   dueCutoff: string;
@@ -133,8 +134,8 @@ interface Windows {
 }
 
 /** Resolve the selected month/week into the four windows every figure is computed from. */
-function resolveWindows(q: FollowUpQuery, now: Date): Windows {
-  const today = endOfDay(now);
+export function resolveWindows(q: FollowUpQuery, now: Date): Windows {
+  const today = endOfDay(new Date(`${currentBusinessDate(now)}T00:00:00`)); // the India calendar day — a UTC server is still on yesterday until 5:30 am
   if (q.month === "all") {
     return {
       period: {
@@ -163,7 +164,7 @@ function resolveWindows(q: FollowUpQuery, now: Date): Windows {
       weekLabel: q.week === "all" ? null : `Week ${q.week}`,
       weekFrom: weekRange?.from.toISOString() ?? null,
       weekTo: weekRange?.to.toISOString() ?? null,
-      snapshotDate: periodEnd.toISOString(),
+      snapshotDate: dueCutoff.toISOString(), // never a day that has not happened yet
       dueCutoff: dueCutoff.toISOString(),
     },
     dueCutoff,

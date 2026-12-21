@@ -61,6 +61,7 @@ const currentOwner = (dealerId: string) => openAssignments[dealerId]?.at(-1);
 // Day Book upload records the "Last Update" indicator reads. The fake exposes ONLY find* — any write would throw.
 let audits: { entity: string; summary: string | null; createdAt: Date }[] = [];
 let imports: { createdAt: Date }[] = [];
+let syncs: { status: string; throughDate: string; completedAt: Date | null }[] = []; // Tally Daybook sync jobs
 const newest = <T extends { createdAt: Date }>(rows: T[]) => [...rows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ?? null;
 const currentExceptions: { dealerId: string }[] = []; // CURRENT billing exceptions (the report only COUNTS them per dealer)
 let queries = { legacy: 0, history: 0, dealers: 0 };
@@ -81,6 +82,9 @@ const prisma = {
     findFirst: async ({ where }: { where: { entity: string; summary: { startsWith: string } } }) =>
       newest(audits.filter((a) => a.entity === where.entity && (a.summary ?? "").startsWith(where.summary.startsWith))),
   },
+  tallyDaybookJob: { findFirst: async ({ where }: { where: { status: string } }) => syncs.filter((j) => j.status === where.status && j.completedAt)
+    .sort((a, b) => b.throughDate.localeCompare(a.throughDate) || +b.completedAt! - +a.completedAt!)[0] ?? null },
+  tallyDaybookDealerMonth: { findMany: async () => [] },
   lastPaymentImport: { findFirst: async () => newest(imports) },
   // The persistent latest-payment state (empty here → the report falls back to the previous source, which is what this suite pins; persistence has its own suite).
   dealerLastPayment: { findMany: async () => [] },
@@ -101,6 +105,7 @@ class FakeNextResponse { constructor(public body: unknown, public init: { status
 const overrides = {
   "@/lib/prisma": { prisma },
   "@/lib/http": { ApiError: TestApiError, requireAuth: async () => exportCtx },
+  "@/lib/api-error": { ApiError: TestApiError },
   "next/server": { NextResponse: FakeNextResponse },
   // The export route has no `today` argument, so pin the business date to the fixture's TODAY (a Date argument still converts normally).
   "@/lib/daily-work": { ...realDailyWork, currentBusinessDate: (d?: Date) => (d ? realDailyWork.currentBusinessDate(d) : TODAY) },
@@ -657,11 +662,11 @@ async function lastUpdate() {
   // 1, 2 — the newest successful upload wins (monthly upload records and Historical Day Book imports both count).
   audits = [{ entity: "recoveryPlan", summary: DAYBOOK("a.xlsx"), createdAt: stamp("2026-10-01T06:00:00Z") }, { entity: "recoveryPlan", summary: DAYBOOK("b.xlsx"), createdAt: stamp("2026-10-03T06:00:00Z") }];
   imports = [{ createdAt: stamp("2026-10-02T06:00:00Z") }];
-  assert.equal(await lastUpdateOf(), "2026-10-03", "newest of several uploads");
+  assert.equal(await lastUpdateOf(), "2026-10-03T06:00:00.000Z", "newest of several uploads");
   audits.push({ entity: "recoveryPlan", summary: DAYBOOK("c.xlsx"), createdAt: stamp("2026-10-06T06:00:00Z") });
-  assert.equal(await lastUpdateOf(), "2026-10-06", "a new upload automatically becomes the Last Update");
+  assert.equal(await lastUpdateOf(), "2026-10-06T06:00:00.000Z", "a new upload automatically becomes the Last Update");
   imports.push({ createdAt: stamp("2026-10-08T06:00:00Z") });
-  assert.equal(await lastUpdateOf(), "2026-10-08", "a Historical Day Book import is a Day Book upload too");
+  assert.equal(await lastUpdateOf(), "2026-10-08T06:00:00.000Z", "a Historical Day Book import is a Day Book upload too");
   // 3 — failed / unrelated attempts leave no upload record (the commit writes its audit entry only after success) → unchanged,
   //     and look-alike records are ignored.
   audits.push(
@@ -669,20 +674,38 @@ async function lastUpdate() {
     { entity: "scheme", summary: DAYBOOK("not-ours.xlsx"), createdAt: stamp("2026-10-21T06:00:00Z") },
     { entity: "recoveryPlan", summary: null, createdAt: stamp("2026-10-22T06:00:00Z") },
   );
-  assert.equal(await lastUpdateOf(), "2026-10-08", "failed uploads / other audit entries never move the date");
+  assert.equal(await lastUpdateOf(), "2026-10-08T06:00:00.000Z", "failed uploads / other audit entries never move the date");
   // India calendar date, not UTC and not the browser's: 20:00 UTC on 5 Oct is already 6 Oct in India.
   audits = [{ entity: "recoveryPlan", summary: DAYBOOK("late.xlsx"), createdAt: stamp("2026-10-05T20:00:00Z") }]; imports = [];
-  assert.equal(await lastUpdateOf(), "2026-10-06", "Asia/Kolkata business date");
-  // 5 — rendered exactly DD/MM/YYYY, read-only text (no input / button / date picker).
-  assert.equal(formatLastUpdate("2026-10-06"), "06/10/2026"); assert.equal(formatLastUpdate("2026-01-09"), "09/01/2026"); assert.equal(formatLastUpdate("garbage"), null);
+  assert.equal(formatLastUpdate(await lastUpdateOf()), "06/10/2026, 1:30 am", "Asia/Kolkata date and time");
+  // 5 — rendered DD/MM/YYYY with the time, read-only text (no input / button / date picker).
+  assert.equal(formatLastUpdate("2026-01-09T09:15:00Z"), "09/01/2026, 2:45 pm"); assert.equal(formatLastUpdate("garbage"), null);
   html = await draw(admin);
-  assert.ok(/data-testid="last-update"[^>]*>Last Update: 06\/10\/2026</.test(html), "Last Update: 06/10/2026");
+  assert.ok(/data-testid="last-update"[^>]*>Last Update: 06\/10\/2026, 1:30 am</.test(html), "Last Update: 06/10/2026, 1:30 am");
   // Layout: ONE row — the Search input on the left, the read-only Last Update on the right (not in the page header / table header).
   const rowStart = html.indexOf("flex flex-wrap items-center justify-between gap-x-4"); const row = html.slice(rowStart, html.indexOf('data-testid="last-update"') + 120);
   assert.ok(row.indexOf("<input") >= 0 && row.indexOf("<input") < row.indexOf('data-testid="last-update"'), "Search parties… is left of Last Update on the same row");
-  assert.ok(row.includes("Last Update: 06/10/2026") && !/<(button|select|a)\b/.test(row.slice(row.indexOf('data-testid="last-update"'))), "Last Update stays read-only text");
+  assert.ok(row.includes("Last Update: 06/10/2026, 1:30 am") && !/<(button|select|a)\b/.test(row.slice(row.indexOf('data-testid="last-update"'))), "Last Update stays read-only text");
   assert.ok(!(html.match(/data-slot="actions">([\s\S]*?)<\/div>/) ?? [])[1]?.includes("Last Update"), "no longer in the page header");
   assert.ok(!/<th[^>]*>[^<]*Last Update/.test(html), "not in the table header");
+  // Tally Daybook sync: counts only while the report reads Tally's receipts, and only when it SUCCEEDED.
+  const env = { TALLY_SYNC_ENABLED: "true", TALLY_DAYBOOK_SYNC_ENABLED: "true", TALLY_EXPECTED_DB_HOST: "db.test", DATABASE_URL: "postgresql://u@db.test/x" };
+  const before = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  syncs = [
+    { status: "SUCCEEDED", throughDate: "2026-10-21", completedAt: stamp("2026-10-21T09:30:00Z") }, { status: "SUCCEEDED", throughDate: "2026-10-21", completedAt: stamp("2026-10-21T09:45:00Z") },
+    { status: "FAILED", throughDate: "2026-10-22", completedAt: stamp("2026-10-22T04:00:00Z") }, { status: "RUNNING", throughDate: "2026-10-22", completedAt: null },
+    { status: "SUCCEEDED", throughDate: "2026-04-30", completedAt: stamp("2026-10-22T05:00:00Z") }, // an old month re-read later
+  ];
+  assert.equal(await lastUpdateOf(), "2026-10-05T20:00:00.000Z", "Tally switched off → the Excel upload, as before");
+  Object.assign(process.env, env);
+  try {
+    assert.equal(formatLastUpdate(await lastUpdateOf()), "21/10/2026, 3:15 pm", "the last successful sync of the newest period; failed / running syncs and an old month never move it");
+    assert.ok(/data-testid="last-update"[^>]*>Last Update: 21\/10\/2026, 3:15 pm</.test(await draw(admin)));
+    audits.push({ entity: "recoveryPlan", summary: DAYBOOK("newer.xlsx"), createdAt: stamp("2026-10-23T06:00:00Z") });
+    assert.equal(await lastUpdateOf(), "2026-10-23T06:00:00.000Z", "a newer Excel upload still wins");
+    audits = []; syncs = [];
+    assert.equal(await lastUpdateOf(), null, "nothing at all → a dash");
+  } finally { for (const [k, v] of Object.entries(before)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } syncs = []; }
   // 4 — read-only: the loader writes nothing and does not touch Day Book data (the fake has no write methods; also check the source).
   const server = readFileSync("src/features/reports/last-payment-report.server.ts", "utf8");
   assert.ok(!/\.(create|update|upsert|delete|deleteMany|updateMany|createMany)\(|\$executeRaw/.test(server), "the report service performs no writes");
@@ -728,7 +751,7 @@ async function exportTests() {
   const all = await exportFile("");
   assert.equal(all.status, 200); assert.match(all.contentType!, /spreadsheetml/); assert.match(all.filename!, /Last_Payment_Report\.xlsx/);
   assert.equal(all.title, "Last Payment Report");
-  assert.deepEqual(all.meta, ["Last Update: 06/10/2026"], "the SAME Last Update the page shows (Day Book upload date, India date) above the table");
+  assert.deepEqual(all.meta, ["Last Update: 06/10/2026, 1:30 am"], "the SAME Last Update the page shows (India date and time) above the table");
   assert.deepEqual(all.headers, ["Party", "Status", "State", "Territory", "Sales Officer", "Last Payment Date", "Amount", "Days", "Billing Status"], "same columns and order as the UI (Billing Status appended)");
   assert.equal(all.rows.length, 8, "all authorized dealers (Dealer Master incl. inactive)");
   const pageHtml = await draw(admin);
@@ -765,12 +788,12 @@ async function exportTests() {
   assert.equal((await exportFile("pageSize=3&page=3")).rows.length, 8, "…and not the last page's 2 rows either");
   assert.deepEqual(plain((await run(admin, { pageSize: 3, page: 3 })).items.length), 2, "the UI still paginates normally");
 
-  // 11 — scope: only what the caller may already see; hostile scope parameters are ignored / match nothing.
-  assert.deepEqual(parties(await exportFile("", rm)), ["Alpha Traders", "Beta Alias", "Epsilon RM Dealer", "Gamma Agro"], "RM: own team only");
-  assert.deepEqual(parties(await exportFile("", so)), ["Alpha Traders"], "SO: own dealers only");
-  assert.deepEqual(parties(await exportFile("officerId=rahul&scope=all&dealerId=d-d", rm)), ["Alpha Traders", "Beta Alias", "Epsilon RM Dealer", "Gamma Agro"], "scope parameters are not accepted");
-  const hostile = await exportFile("officer=rahul&state=UP", rm);
-  assert.equal(hostile.status, 422, "another team's officer/State yields nothing to export — never their rows");
+  // 11 — exporting is for administrators only: a Regional Manager / Sales Officer is refused, whatever they ask for, though both still read the report on screen.
+  for (const who of [rm, so]) for (const query of ["", "state=MP", "officerId=rahul&scope=all&dealerId=d-d"]) {
+    const refused = await exportFile(query, who);
+    assert.equal(refused.status, 403, `${who.role} export refused`); assert.equal(refused.title, undefined, "no workbook is produced");
+  }
+  assert.ok((await run(rm)).total > 0 && (await run(so)).total > 0, "the on-screen report is unchanged for RM / SO");
   // 12 — no matching rows → a clear message instead of a misleading empty file.
   const none = await exportFile("search=zzzz");
   assert.equal(none.status, 422); assert.equal(none.error, "No data available to export for the selected filters."); assert.equal(none.title, undefined, "no workbook is produced");

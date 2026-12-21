@@ -1,5 +1,5 @@
 "use client";
-import { useAdminPermission } from "@/features/accounts/permission-ui";
+import { useCanExport } from "@/features/accounts/permission-ui";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
 import { DealerTableBody as TableBody } from "@/features/dealers/dealer-table-ui";
 
@@ -69,7 +69,7 @@ function formatCell(value: string | number, format: CellFormat): string {
 }
 
 export function ReportsPage({ initialType = "product", lockType = false, title, navigation }: { initialType?: ReportType; lockType?: boolean; title?: string; navigation?: ReactNode } = {}) {
-  const canExport = useAdminPermission("reports", "export");
+  const canExport = useCanExport("reports");
   const [baseType, setBaseType] = useState<ReportType>(initialType);
   const [seasonId, setSeasonId] = useState("");
   const [drill, setDrill] = useState<DrillStep[]>([]);

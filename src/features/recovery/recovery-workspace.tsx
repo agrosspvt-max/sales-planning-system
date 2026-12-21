@@ -2,7 +2,7 @@
 import { AutosaveStatus } from "@/features/planning/autosave-status";
 import { applySavedMonth, applySavedWeek, recoveryDealerCompleted, weekPlanCovered, type WeekValues } from "@/lib/recovery-plan-cache";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
-import { formatDMY } from "@/lib/date-format";
+import { formatDMY, formatDateTimeDMY } from "@/lib/date-format";
 import { refreshProgress, canRestartRefresh, type SyncProgress } from "@/features/tally/progress";
 import { TallyChangeHistory } from "@/features/tally/change-history";
 
@@ -370,7 +370,7 @@ export function RecoveryWorkspace({ id, role, userId, initialView = "month", ini
             { label: "Sales officer", value: data.officerName },
             { label: "Season", value: data.seasonName },
             { label: "Month", value: data.monthName },
-            { label: "Cutoff", value: formatDate(data.cutoffDate) },
+            { label: "Cutoff", value: data.tallyObservedAt ? formatDateTimeDMY(data.tallyObservedAt) : formatDate(data.cutoffDate) },
             { label: "Status", value: <StatusBadge status={data.status} /> },
           ]}
           indicator={data.tallySyncAvailable && sync.busy
@@ -380,7 +380,7 @@ export function RecoveryWorkspace({ id, role, userId, initialView = "month", ini
           {data.tallySyncAvailable && (
             <div className="space-y-2">
               <p className="font-medium">Tally</p>
-              <p className="text-muted-foreground">{data.tallyObservedAt ? `Tally data read ${new Date(data.tallyObservedAt).toLocaleString("en-IN", {timeZone:"Asia/Kolkata"})}` : "Waiting for the first verified Tally update"}</p>
+              <p className="text-muted-foreground">{data.tallyObservedAt ? `Tally data read ${formatDateTimeDMY(data.tallyObservedAt)}` : "Waiting for the first verified Tally update"}</p>
               <div className="flex flex-wrap items-center gap-2">
                 <Button variant="outline" disabled={refresh.isPending} onClick={() => refresh.mutate()}><RefreshCw className="mr-2 h-4 w-4"/>Refresh from Tally</Button>
                 <TallyChangeHistory planId={id} />

@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { requireAuth, ApiError } from "@/lib/http";
+import { assertMayExport } from "@/features/accounts/permissions";
 import { listBillingExceptionsExport } from "@/features/reports/billing-exception.server";
 import { EXCEPTION_EXPORT_COLUMNS, parseExceptionView } from "@/lib/billing-exception";
 import { NO_EXPORT_DATA_MESSAGE, formatLastUpdate, parseLastPaymentReportParams } from "@/lib/last-payment-report";
@@ -13,6 +14,7 @@ import { buildReportXlsx } from "@/lib/export/report-xlsx";
 export async function GET(req: NextRequest) {
   try {
     const ctx = await requireAuth();
+    assertMayExport(ctx);
     const view = parseExceptionView(req.nextUrl.searchParams.get("view"));
     const params = parseLastPaymentReportParams(req.nextUrl.searchParams);
     const { rows, lastUpdate } = await listBillingExceptionsExport(ctx, view, params);

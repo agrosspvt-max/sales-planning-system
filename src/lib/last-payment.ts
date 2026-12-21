@@ -12,6 +12,12 @@ export function lastPaymentMonthEnd(month: MonthIdentity): Date | null {
   return calendar ? new Date(Date.UTC(calendar.year, calendar.month, 0)) : null;
 }
 
+/** The date a payment list is complete "through", as shown: the month end, but never a day that has not happened yet (`today` = "YYYY-MM-DD"). */
+export function paymentsThrough(monthEnd: Date | null | undefined, today: string): string | null {
+  const end = monthEnd?.toISOString().slice(0, 10);
+  return end ? (end < today ? end : today) : null;
+}
+
 export interface ReceiptPoint {
   /** Receipt date as "YYYY-MM-DD" (lexicographically comparable). */
   date: string;

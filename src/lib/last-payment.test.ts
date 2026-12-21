@@ -6,7 +6,7 @@
  * shows the latest receipt on or before its explicit month-end, carried forward until a newer receipt supersedes it.
  */
 import assert from "node:assert/strict";
-import { lastPaymentMonthEnd, latestReceiptAsOf, type ReceiptPoint } from "./last-payment";
+import { lastPaymentMonthEnd, latestReceiptAsOf, type ReceiptPoint, paymentsThrough } from "./last-payment";
 
 let passed = 0;
 function test(name: string, fn: () => void) { fn(); passed += 1; console.log(`  ok  ${name}`); }
@@ -178,6 +178,13 @@ test("S11) with no individual receipts on the date, the snapshot is used as befo
 test("S12) a newer snapshot date beats older individual receipts (date selection is unchanged)", () => {
   const pts = [{ date: "2026-10-01", amount: 500 }, { date: "2026-10-01", amount: 500 }, { date: "2026-10-04", amount: 70, kind: "snapshot" as const }];
   assert.deepEqual(latestReceiptAsOf(pts, AS_OF), { date: "2026-10-04", amount: 70 });
+});
+
+test("payments are never stated through a day that has not happened yet", () => {
+  const december = new Date("2026-12-31T00:00:00Z");
+  assert.equal(paymentsThrough(december, "2026-12-21"), "2026-12-21", "running month → today");
+  assert.equal(paymentsThrough(december, "2027-01-04"), "2026-12-31", "finished month → its last day");
+  assert.equal(paymentsThrough(null, "2026-12-21"), null);
 });
 
 console.log(`\n${passed} last-payment tests passed`);

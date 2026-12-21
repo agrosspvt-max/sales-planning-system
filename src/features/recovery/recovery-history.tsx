@@ -8,6 +8,7 @@ import { Role } from "@prisma/client";
 import { RefreshCw, UploadCloud } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { cn, formatDate } from "@/lib/utils";
+import { formatDateTimeDMY } from "@/lib/date-format";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -29,11 +30,14 @@ interface Snapshot {
   businessWeek: number;
   initial: boolean;
   cutoffDate: string;
+  tallyObservedAt?: string | null;
   workbookName: string;
   uploadedBy: string;
   createdAt: string;
   summary: AgingSummary | null;
 }
+/** A Tally refresh shows when it was read; an uploaded Aging report shows its cutoff date. */
+const snapshotAt = (s: Snapshot) => (s.tallyObservedAt ? formatDateTimeDMY(s.tallyObservedAt) : formatDate(s.cutoffDate));
 type Metrics = { outstanding: number; overdue: number; due: number; running: number };
 interface Comparison {
   totals: { from: Metrics; to: Metrics };
@@ -77,7 +81,7 @@ export function RecoveryHistory({ id, role }: { id: string; role: Role }) {
                 <div className="text-sm">
                   <span className="font-medium">Week {s.businessWeek}</span>
                   <span className="ml-2 text-muted-foreground">{s.initial ? "Initial Upload" : "Updated Aging"}</span>
-                  <span className="ml-2 text-xs text-muted-foreground">{formatDate(s.cutoffDate)} · by {s.uploadedBy}</span>
+                  <span className="ml-2 text-xs text-muted-foreground">{snapshotAt(s)} · by {s.uploadedBy}</span>
                 </div>
                 <p className="text-xs text-muted-foreground">{s.workbookName}</p>
                 {s.summary && (
@@ -124,7 +128,7 @@ export function RecoveryHistory({ id, role }: { id: string; role: Role }) {
 
 /** Admin-only tool: compare any two aging snapshots of this plan. */
 function SnapshotCompare({ id, snapshots }: { id: string; snapshots: Snapshot[] }) {
-  const opts = snapshots.map((s) => ({ value: s.id, label: `Week ${s.businessWeek} · ${formatDate(s.cutoffDate)}${s.initial ? " (initial)" : ""}` }));
+  const opts = snapshots.map((s) => ({ value: s.id, label: `Week ${s.businessWeek} · ${snapshotAt(s)}${s.initial ? " (initial)" : ""}` }));
   const [from, setFrom] = useState(snapshots[snapshots.length - 2]?.id ?? "");
   const [to, setTo] = useState(snapshots[snapshots.length - 1]?.id ?? "");
 

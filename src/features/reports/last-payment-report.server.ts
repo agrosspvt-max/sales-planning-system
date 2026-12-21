@@ -6,6 +6,7 @@ import { loadDealerAliasNameMap } from "@/lib/dealer-display-name.server";
 import { loadEffectiveLastPayments } from "@/lib/dealer-last-payment.server";
 import { billingStatusOf } from "@/lib/billing-exception";
 import { currentBusinessDate } from "@/lib/daily-work";
+import { daybookSyncEnabled } from "@/features/tally/rollout";
 import { kickPendingLastPaymentJobs } from "./last-payment-jobs-kick.server";
 import { buildPage, type Paginated } from "@/lib/pagination";
 import {
@@ -14,19 +15,23 @@ import {
 } from "@/lib/last-payment-report";
 
 /**
- * The business date (India calendar date, like the rest of the app) of the most recent SUCCESSFUL Day Book upload, or null when
- * there has been none. Read-only metadata derived from the existing upload records — see DAYBOOK_UPLOAD_AUDIT_*.
+ * WHEN the payments shown were last brought up to date (an ISO instant), or null when they never were: the newest of the last SUCCESSFUL Day Book Excel
+ * upload and — while the report reads Tally's receipts — the last SUCCESSFUL Tally Daybook sync. A failed upload or sync never moves it. For Tally it is the
+ * sync that reaches furthest (its `throughDate`), so re-reading an old month never makes a stalled current month look fresh. Read-only; see DAYBOOK_UPLOAD_AUDIT_*.
  */
 export async function loadLastDayBookUpdate(): Promise<string | null> {
-  const [audit, imported] = await Promise.all([
+  const [audit, imported, tally] = await Promise.all([
     prisma.auditLog.findFirst({
       where: { entity: DAYBOOK_UPLOAD_AUDIT_ENTITY, summary: { startsWith: DAYBOOK_UPLOAD_AUDIT_PREFIX } },
       orderBy: { createdAt: "desc" }, select: { createdAt: true },
     }),
     prisma.lastPaymentImport.findFirst({ orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
+    daybookSyncEnabled()
+      ? prisma.tallyDaybookJob.findFirst({ where: { status: "SUCCEEDED", completedAt: { not: null } }, orderBy: [{ throughDate: "desc" }, { completedAt: "desc" }], select: { completedAt: true } })
+      : null,
   ]);
-  const newest = [audit?.createdAt, imported?.createdAt].filter((d): d is Date => d instanceof Date).sort((a, b) => b.getTime() - a.getTime())[0];
-  return newest ? currentBusinessDate(newest) : null;
+  const newest = [audit?.createdAt, imported?.createdAt, tally?.completedAt].filter((d): d is Date => d instanceof Date).sort((a, b) => b.getTime() - a.getTime())[0];
+  return newest?.toISOString() ?? null;
 }
 
 /** The effective Last Payment of each dealer as of `today` and its Days — the ONE place the report, the billing status and the exception service read it from. */

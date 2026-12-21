@@ -59,7 +59,9 @@ export function PlanActions({ detail, role, userId, beforeSubmit }: Props) {
   // Dealer completion gate — every dealer must be Completed (≥1 saved qty) or No Plan.
   const remainingDealers = detail.dealers.filter((d) => !d.noPlan && !detailDealerHasQty(d));
   const noPlanDealers = detail.dealers.filter((d) => d.noPlan);
-  const canSubmit = detail.dealers.length > 0 && remainingDealers.length === 0;
+  // An existing dealer opened only to look at their figures is left out of the request, so one addition anywhere is enough.
+  const existingRequest = detail.additional?.dealerType === "EXISTING";
+  const canSubmit = detail.dealers.length > 0 && (existingRequest ? remainingDealers.length < detail.dealers.length : remainingDealers.length === 0);
   const doSubmit = () => {
     setConfirmNoPlan(false);
     act.mutate("submit");
@@ -70,7 +72,7 @@ export function PlanActions({ detail, role, userId, beforeSubmit }: Props) {
     qc.invalidateQueries({ queryKey: ["plans"] });
     qc.invalidateQueries({ queryKey: ["approvals"] });
     if (additional) {
-      for (const key of ["additional-plan", "plan", "monthly-plan", "group-product-plan", "group-recovery", "reports"]) qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ["additional-plan", "plan", "plan-history", "monthly-plan", "monthly-plans", "group-product-plan", "group-recovery", "reports"]) qc.invalidateQueries({ queryKey: [key] });
     }
   }
 
@@ -99,7 +101,7 @@ export function PlanActions({ detail, role, userId, beforeSubmit }: Props) {
         key="submit"
         onClick={() => (noPlanDealers.length > 0 ? setConfirmNoPlan(true) : doSubmit())}
         disabled={act.isPending || !canSubmit}
-        title={canSubmit ? undefined : `Account for every dealer first (${remainingDealers.length} remaining).`}
+        title={canSubmit || additional ? undefined : `Account for every dealer first (${remainingDealers.length} remaining).`}
       >
         Submit for approval
       </Button>,

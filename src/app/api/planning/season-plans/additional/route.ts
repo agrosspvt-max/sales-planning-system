@@ -2,32 +2,43 @@ export const maxDuration = 60;
 import { type NextRequest } from "next/server";
 import { z } from "zod";
 import { handle, ok, requireAuth } from "@/lib/http";
-import { addAdditionalDealer, getAdditionalFile, listAdditionalFiles, removeAdditionalDealer } from "@/features/planning/additional-plan.server";
+import {
+  addAdditionalDealer, additionalRequestOptions, createAdditionalRequest, listAdditionalRequests, removeAdditionalDealer, requestDealerOptions, unverifiedAppointments,
+} from "@/features/planning/additional-plan.server";
 
-const scope = z.object({ seasonId: z.string().min(1), officerId: z.string().min(1) });
+const dealer = z.object({ planId: z.string().min(1), dealerId: z.string().min(1) });
+const create = z.object({
+  seasonId: z.string().min(1), dealerType: z.enum(["NEW", "EXISTING"]), planType: z.enum(["SEASONAL", "MONTHLY"]), seasonMonthId: z.string().min(1).nullish(),
+});
 
+/** GET: every request · ?view=options: what can be created · ?view=unverified: appointments to verify · ?planId=: dealers this request may use. */
 export async function GET(req: NextRequest) {
   return handle(async () => {
     const ctx = await requireAuth();
     const q = req.nextUrl.searchParams;
-    if (!q.has("seasonId") && !q.has("officerId")) return ok(await listAdditionalFiles(ctx));
-    const input = scope.parse(Object.fromEntries(q));
-    return ok(await getAdditionalFile(ctx, input.seasonId, input.officerId));
+    const planId = q.get("planId");
+    if (planId) return ok(await requestDealerOptions(ctx, planId));
+    if (q.get("view") === "options") return ok(await additionalRequestOptions(ctx));
+    if (q.get("view") === "unverified") return ok(await unverifiedAppointments(ctx));
+    return ok(await listAdditionalRequests(ctx));
   });
 }
 
+/** POST: create a request, or add a dealer to one. */
 export async function POST(req: NextRequest) {
   return handle(async () => {
     const ctx = await requireAuth();
-    const input = scope.extend({ dealerId: z.string().min(1) }).parse(await req.json());
-    return ok(await addAdditionalDealer(ctx, input.seasonId, input.officerId, input.dealerId), 201);
+    const body = await req.json();
+    const adding = dealer.safeParse(body);
+    if (adding.success) return ok(await addAdditionalDealer(ctx, adding.data.planId, adding.data.dealerId), 201);
+    return ok(await createAdditionalRequest(ctx, create.parse(body)), 201);
   });
 }
 
 export async function DELETE(req: NextRequest) {
   return handle(async () => {
     const ctx = await requireAuth();
-    const input = z.object({ planId: z.string().min(1), dealerId: z.string().min(1) }).parse(Object.fromEntries(req.nextUrl.searchParams));
+    const input = dealer.parse(Object.fromEntries(req.nextUrl.searchParams));
     return ok(await removeAdditionalDealer(ctx, input.planId, input.dealerId));
   });
 }

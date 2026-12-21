@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/layout/page-header";
 import { Table, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { StatusBadge } from "./status-badge";
+import { AdditionalRequestName } from "./additional-request-name";
 import type { InboxItem, PlanStatus } from "./types";
 import { useLabel, useLabelResolver } from "@/features/labels/label-ui";
 import { DealerTagRequests } from "@/features/dealer-tags/dealer-tag-requests";
@@ -123,7 +124,7 @@ export function ApprovalsInbox({ role, userId }: { role: Role; userId: string })
                 <TableRow key={p.id}>
                   <TableCell className="font-medium">{p.seasonName}</TableCell>
                   <TableCell>{p.officerName}</TableCell>
-                  <TableCell>{p.planningType === "ADDITIONAL" ? `Additional Plan · Batch ${p.version}` : `v${p.version}`}</TableCell>
+                  <TableCell>{p.planningType === "ADDITIONAL" ? <AdditionalRequestName request={p.additional} /> : `v${p.version}`}</TableCell>
                   <TableCell>
                     {p.revisionRequested ? (
                       <Badge variant="default">Revision requested</Badge>

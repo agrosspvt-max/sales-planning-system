@@ -1,203 +1,229 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Role } from "@prisma/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { api } from "@/lib/api-client";
-import { PageHeader } from "@/components/layout/page-header";
-import { Button } from "@/components/ui/button";
-import { NativeSelect } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { SearchableSelect } from "@/components/ui/searchable-select";
-import { Skeleton } from "@/components/ui/skeleton";
-import { VerifyAppointmentDialog } from "@/features/party-planning/monthly-planning-page";
-import { PillNavLinks } from "./sales-planning";
-import { PlanGrid } from "./plan-grid";
-import { PlanEditProvider, usePlanEdit } from "./plan-edit-context";
-import { PlanActions } from "./plan-actions";
-import { AutosaveStatus } from "./autosave-status";
-import { useLabel } from "@/features/labels/label-ui";
-import { useLabels } from "@/features/party-planning/party-labels";
-import { fillLabel } from "@/lib/label-fill";
-import { StatusBadge } from "./status-badge";
 import { formatDate } from "@/lib/utils";
-import type { PlanDetail } from "./types";
-import type { getAdditionalFile, listAdditionalFiles } from "./additional-plan.server";
+import { fillLabel } from "@/lib/label-fill";
+import { isAdministrativeRole } from "@/features/accounts/permissions";
+import { PageHeader } from "@/components/layout/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { VerifyAppointmentDialog } from "@/features/party-planning/monthly-planning-page";
+import { useLabels } from "@/features/party-planning/party-labels";
+import type { DealerType, RequestPlanType } from "@/lib/additional-plan";
+import { useRequestTypeLabels } from "./additional-request-name";
+import { PlanColumnHeader } from "./plan-column-filter-header";
+import { applyPlanFilters, planFilterKeys, planFilterOptions, type PlanFilterKey, type PlanFilters } from "./plan-column-filters";
+import { CREATE_STATUSES, SUBMITTED_STATUSES, roleSections } from "./plan-list-ui";
+import { PillNavLinks } from "./sales-planning";
+import { StatusBadge } from "./status-badge";
+import type { additionalRequestOptions, listAdditionalRequests, unverifiedAppointments } from "./additional-plan.server";
 
-type File = Awaited<ReturnType<typeof listAdditionalFiles>>[number];
-type Detail = Awaited<ReturnType<typeof getAdditionalFile>>;
-const fileKey = (file: Pick<File, "seasonId" | "officerId">) => JSON.stringify([file.seasonId, file.officerId]);
+type RequestRow = Awaited<ReturnType<typeof listAdditionalRequests>>[number] & { groupName: string | null };
 const root = "/api/planning/season-plans/additional";
 /** Every Additional Plan wording is editable in Labels (Additional Plan module). */
 const LABELS = {
-  crumb: "sales_planning.additional.crumb", dealer: "sales_planning.additional.field.dealer", noDealers: "sales_planning.additional.field.no_dealers",
-  batch: "sales_planning.additional.field.batch", approvedOn: "sales_planning.additional.field.approved_on",
-  file: "sales_planning.additional.field.file", chooseFile: "sales_planning.additional.field.choose_file",
-  addDealer: "sales_planning.additional.action.add_dealer", remove: "sales_planning.additional.action.remove", cancel: "sales_planning.additional.action.cancel",
-  retry: "sales_planning.additional.action.retry", verify: "sales_planning.additional.action.verify",
-  loadFailed: "sales_planning.additional.msg.load_failed", dealerLoadFailed: "sales_planning.additional.msg.dealer_load_failed",
-  noSeasonal: "sales_planning.additional.msg.no_seasonal", empty: "sales_planning.additional.msg.empty", unverified: "sales_planning.additional.msg.unverified",
-  removeTitle: "sales_planning.additional.remove.title", removeBody: "sales_planning.additional.remove.body",
-  addTitle: "sales_planning.additional.add.title", addSelect: "sales_planning.additional.add.select", addNone: "sales_planning.additional.add.none", addNoneHint: "sales_planning.additional.add.none_hint",
-  salesPlanning: "sales_planning.additional.title", planning: "sales_planning.additional.crumb_planning",
+  title: "sales_planning.additional.title", planning: "sales_planning.additional.crumb_planning", crumb: "sales_planning.additional.crumb", subtitle: "sales_planning.additional.subtitle",
+  draft: "sales_planning.additional.tab.draft", submitted: "sales_planning.additional.tab.submitted", approved: "sales_planning.additional.tab.approved",
+  mine: "sales_planning.additional.section.mine", team: "sales_planning.additional.section.team", all: "sales_planning.additional.section.all",
+  season: "sales_planning.additional.col.season", officer: "sales_planning.additional.col.officer", state: "sales_planning.additional.col.state", dealers: "sales_planning.additional.col.dealers",
+  dealerType: "sales_planning.additional.col.dealer_type", planType: "sales_planning.additional.col.plan_type", month: "sales_planning.additional.col.month", status: "sales_planning.additional.col.status",
+  lastSaved: "sales_planning.additional.col.last_saved", submittedOn: "sales_planning.additional.col.submitted_on", approvedOn: "sales_planning.additional.col.approved_on", open: "sales_planning.additional.col.open",
+  allOfficers: "sales_planning.additional.field.all_officers", noDealer: "sales_planning.additional.field.no_dealer", none: "sales_planning.additional.msg.none",
+  loadFailed: "sales_planning.additional.msg.load_failed", retry: "sales_planning.additional.action.retry", openAction: "sales_planning.additional.action.open", create: "sales_planning.additional.action.create",
+  unverified: "sales_planning.additional.msg.unverified", verify: "sales_planning.additional.action.verify",
 } as const;
-type Labels = { [K in keyof typeof LABELS]: string };
+const TABS = ["draft", "submitted", "approved"] as const;
+export type AdditionalTab = (typeof TABS)[number];
+const inTab = (tab: AdditionalTab, status: RequestRow["status"]) => (tab === "approved" ? status === "APPROVED" : (tab === "draft" ? CREATE_STATUSES : SUBMITTED_STATUSES).includes(status));
 
-export function AdditionalPlanPage({ role, userId, initialSeasonId, initialOfficerId }: {
-  role: Role; userId: string; initialSeasonId?: string; initialOfficerId?: string;
-}) {
-  const qc = useQueryClient();
+/** Additional Plan: the caller's requests in the Create New Plan list style, split by status. A request opens on its own page. */
+export function AdditionalPlanPage({ role, userId, initialTab = "draft" }: { role: Role; userId: string; initialTab?: AdditionalTab }) {
   const L = useLabels(LABELS);
-  const [selectedFile, setSelectedFile] = useState(initialSeasonId && initialOfficerId ? fileKey({ seasonId: initialSeasonId, officerId: initialOfficerId }) : "");
-  const [selectedDealer, setSelectedDealer] = useState("");
-  const [adding, setAdding] = useState(false);
-  const [candidate, setCandidate] = useState("");
-  const [verificationId, setVerificationId] = useState<string | null>(null);
-  const [removing, setRemoving] = useState<Detail["dealers"][number] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const flush = useRef<(() => Promise<void>) | null>(null);
-  const files = useQuery({ queryKey: ["additional-plan", "files"], queryFn: () => api.get<File[]>(root) });
-  const file = files.data?.find(item => fileKey(item) === selectedFile) ?? files.data?.[0];
-  const params = file ? new URLSearchParams({ seasonId: file.seasonId, officerId: file.officerId }).toString() : "";
-  const detail = useQuery({
-    queryKey: ["additional-plan", params], enabled: !!file, queryFn: () => api.get<Detail>(`${root}?${params}`),
+  const isAdmin = isAdministrativeRole(role);
+  const canCreate = role === Role.SALES_OFFICER || role === Role.REGIONAL_MANAGER;
+  const [tab, setTab] = useState<AdditionalTab>(initialTab);
+  const [officerFilter, setOfficerFilter] = useState("");
+  const [filters, setFilters] = useState<PlanFilters>({});
+  const [creating, setCreating] = useState(false);
+  const filterKeys = useMemo(() => planFilterKeys(role), [role]);
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ["additional-plan", "list"],
+    queryFn: async () => (await api.get<Awaited<ReturnType<typeof listAdditionalRequests>>>(root)).map((row): RequestRow => ({ ...row, groupName: row.state })),
   });
-  // Like the seasonal plan's dealer picker; opens the first added dealer until one is chosen.
-  const entry = detail.data?.dealers.find(dealer => dealer.dealerId === selectedDealer) ?? (selectedDealer ? undefined : detail.data?.dealers[0]);
-  const plan = useQuery({
-    queryKey: ["plan", entry?.planId], enabled: !!entry, queryFn: () => api.get<PlanDetail>(`/api/planning/season-plans/${entry!.planId}`),
-  });
-  async function afterSave(action: () => void) {
-    setError(null);
-    try { await flush.current?.(); action(); } catch (e) { setError((e as Error).message); }
+  const all = useMemo(() => data ?? [], [data]);
+  const rows = useMemo(() => applyPlanFilters(all.filter(row => inTab(tab, row.status) && (!officerFilter || row.officerId === officerFilter)), filters, filterKeys), [all, tab, officerFilter, filters, filterKeys]);
+  const options = useMemo<Record<PlanFilterKey, { value: string; label: string }[]>>(() => ({ month: planFilterOptions(all, "month"), officer: planFilterOptions(all, "officer"), state: planFilterOptions(all, "state") }), [all]);
+  const sections = roleSections(rows, role as "SALES_OFFICER" | "REGIONAL_MANAGER" | "SUPER_ADMIN" | "CUSTOM_ADMIN", userId, { mine: L.mine, team: L.team, admin: L.all });
+
+  function selectTab(next: AdditionalTab) {
+    setTab(next);
+    // Coming back from a request (or reloading) opens the same tab.
+    window.history.replaceState(null, "", `/planning/sales/additional?tab=${next}`);
   }
-  const add = useMutation({
-    mutationFn: async () => {
-      await flush.current?.();
-      return api.post<{ planId: string; dealerId: string }>(root, { seasonId: file!.seasonId, officerId: file!.officerId, dealerId: candidate });
-    },
-    onSuccess: async result => {
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ["additional-plan", params] }),
-        qc.invalidateQueries({ queryKey: ["plan", result.planId] }),
-      ]);
-      setSelectedDealer(result.dealerId); setAdding(false); setCandidate("");
-    },
-  });
-
-  const remove = useMutation({
-    mutationFn: async () => {
-      await flush.current?.();
-      const query = new URLSearchParams({ planId: removing!.planId, dealerId: removing!.dealerId });
-      return api.del(`${root}?${query}`);
-    },
-    onSuccess: async () => {
-      if (selectedDealer === removing?.dealerId) setSelectedDealer("");
-      await qc.invalidateQueries({ queryKey: ["additional-plan", params] });
-      await qc.invalidateQueries({ queryKey: ["plan", removing?.planId] });
-      setRemoving(null);
-    },
-  });
-
-  const dealers = detail.data?.dealers ?? [];
-  const isOwner = file?.officerId === userId;
-  // Toolbar parts shared by the loaded editor and the empty / loading state (seasonal plan layout:
-  // Dealer picker + status on the left, every action on the right).
-  const dealerPicker = <select aria-label={L.dealer} className="h-9 w-64 rounded-md border border-input bg-background px-2 text-sm"
-      value={entry?.dealerId ?? ""} disabled={!dealers.length}
-      onChange={event => { const value = event.target.value; void afterSave(() => setSelectedDealer(value)); }}>
-      {!dealers.length && <option value="">{L.noDealers}</option>}
-      {dealers.map(dealer => <option key={dealer.dealerId} value={dealer.dealerId}>{dealer.name} · {fillLabel(L.batch, { n: dealer.version })}</option>)}
-    </select>;
-  const addDealer = detail.data?.canAdd && <Button onClick={() => void afterSave(() => { setCandidate(""); setAdding(true); })}><Plus className="h-4 w-4" /> {L.addDealer}</Button>;
-  const fileSelect = <NativeSelect aria-label={L.file} title={file ? `${file.seasonName} · ${file.officerName}` : undefined} className="w-44 shrink-0 truncate" value={file ? fileKey(file) : ""} placeholder={L.chooseFile}
-      options={(files.data ?? []).map(item => ({ value: fileKey(item), label: `${item.seasonName} · ${item.officerName}${item.state ? ` · ${item.state}` : ""}` }))}
-      onChange={event => { const value = event.target.value; void afterSave(() => { setSelectedFile(value); setSelectedDealer(""); }); }} />;
-  const emptyToolbar = <PlanToolbar left={<>{dealerPicker}{entry && <EntryStatus status={entry.status} approvedAt={entry.approvedAt} label={L.approvedOn} />}{addDealer}</>}>{fileSelect}</PlanToolbar>;
 
   return <div className="space-y-5">
-    <PageHeader title={L.salesPlanning} crumbs={[{ label: L.planning }, { label: L.salesPlanning, href: "/planning/sales" }, { label: L.crumb }]} />
+    <PageHeader title={L.title} subtitle={L.subtitle} crumbs={[{ label: L.planning }, { label: L.title, href: "/planning/sales" }, { label: L.crumb }]} />
     <PillNavLinks additional />
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    {files.isLoading || detail.isLoading ? <Skeleton className="h-48" /> :
-      files.isError || detail.isError ? <p role="alert" className="text-destructive">{L.loadFailed} <Button variant="link" onClick={() => { void files.refetch(); void detail.refetch(); }}>{L.retry}</Button></p> :
-      !file ? <p className="text-sm text-muted-foreground">{L.noSeasonal}</p> :
-      <div className="space-y-4">
-        {entry && plan.data && !plan.isError ? <PlanEditProvider key={entry.planId} detail={plan.data}>
-          <AdditionalEditor dealerId={entry.dealerId} approvedAt={entry.approvedAt} detail={plan.data} role={role} userId={userId} flushRef={flush}
-            dealerPicker={dealerPicker} addDealer={addDealer} fileSelect={fileSelect} L={L}
-            onRemove={isOwner ? () => void afterSave(() => setRemoving(entry)) : undefined}
-            notice={<UnverifiedNotice detail={detail.data} onVerify={setVerificationId} L={L} />} />
-        </PlanEditProvider> : <>
-          {emptyToolbar}
-          <UnverifiedNotice detail={detail.data} onVerify={setVerificationId} L={L} />
-          {entry ? (plan.isError ? <p role="alert" className="text-destructive">{L.dealerLoadFailed} <Button variant="link" onClick={() => void plan.refetch()}>{L.retry}</Button></p> : <Skeleton className="h-64" />) :
-            <p className="py-8 text-center text-sm text-muted-foreground">{L.empty}</p>}
-        </>}
-      </div>}
-    {removing && <Dialog open onOpenChange={open => { if (!open && !remove.isPending) setRemoving(null); }}>
-      <DialogContent><DialogHeader><DialogTitle>{L.removeTitle}</DialogTitle></DialogHeader>
-        <p className="text-sm">{fillLabel(L.removeBody, { dealer: removing.name })}</p>
-        {remove.error && <p role="alert" className="text-sm text-destructive">{(remove.error as Error).message}</p>}
-        <DialogFooter><Button variant="outline" onClick={() => setRemoving(null)}>{L.cancel}</Button><Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate()}>{L.remove}</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>}
-    {verificationId && <VerifyAppointmentDialog id={verificationId} onClose={() => setVerificationId(null)} onSaved={() => { setVerificationId(null); void detail.refetch(); }} />}
-    {adding && <Dialog open onOpenChange={open => { if (!open && !add.isPending) setAdding(false); }}>
-      <DialogContent><DialogHeader><DialogTitle>{L.addTitle}</DialogTitle></DialogHeader>
-        <SearchableSelect ariaLabel={L.addTitle} value={candidate} onChange={setCandidate}
-          options={(detail.data?.eligible ?? []).map(dealer => ({ value: dealer.id, label: dealer.name }))}
-          placeholder={L.addSelect} emptyText={L.addNone} />
-        {!detail.data?.eligible.length && <p className="text-sm text-muted-foreground">{L.addNoneHint}</p>}
-        {add.error && <p role="alert" className="text-sm text-destructive">{(add.error as Error).message}</p>}
-        <DialogFooter><Button variant="outline" onClick={() => setAdding(false)}>{L.cancel}</Button><Button disabled={!candidate || add.isPending} onClick={() => add.mutate()}>{L.addDealer}</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>}
+    {isAdmin && <UnverifiedNotice title={L.unverified} action={L.verify} />}
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div role="tablist" className="flex gap-1 border-b">
+        {TABS.map(key => <button key={key} role="tab" aria-selected={tab === key} onClick={() => selectTab(key)}
+          className={`border-b-2 px-3 py-2 text-sm font-medium transition-colors ${tab === key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+          {L[key]} ({all.filter(row => inTab(key, row.status) && (!officerFilter || row.officerId === officerFilter)).length})
+        </button>)}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {isAdmin && <NativeSelect aria-label={L.officer} className="w-56" options={[{ value: "", label: L.allOfficers }, ...options.officer]} value={officerFilter} onChange={event => setOfficerFilter(event.target.value)} />}
+        {canCreate && <Button onClick={() => setCreating(true)}><Plus className="h-4 w-4" /> {L.create}</Button>}
+      </div>
+    </div>
+    {isError ? <p role="alert" className="text-destructive">{L.loadFailed} <Button variant="link" onClick={() => void refetch()}>{L.retry}</Button></p>
+      : <div className="space-y-6">{sections.map(section => <RequestTable key={section.key} title={section.title} rows={section.rows} tab={tab} loading={isLoading} showOfficer={role !== Role.SALES_OFFICER}
+        filterKeys={filterKeys} filters={filters} onFilters={setFilters} options={options} L={L} />)}</div>}
+    {creating && <CreateRequestDialog onClose={() => setCreating(false)} />}
   </div>;
 }
 
-function PlanToolbar({ left, children }: { left: React.ReactNode; children: React.ReactNode }) {
-  return <div className="flex flex-wrap items-center gap-2 border-b pb-3">
-    <div className="flex flex-wrap items-center gap-2">{left}</div>
-    <div className="ml-auto flex flex-wrap items-center gap-2">{children}</div>
-  </div>;
-}
-
-function EntryStatus({ status, approvedAt, label }: { status: string; approvedAt: string | null; label: string }) {
-  return <><StatusBadge status={status as PlanDetail["status"]} />{approvedAt && <span className="text-xs text-muted-foreground">{fillLabel(label, { date: formatDate(approvedAt) })}</span>}</>;
-}
-
-function UnverifiedNotice({ detail, onVerify, L }: { detail: Detail | undefined; onVerify: (appointmentId: string) => void; L: Labels }) {
-  if (!detail?.unverified.length) return null;
-  return <details className="rounded-lg border bg-background p-3">
-    <summary className="cursor-pointer text-sm font-medium">{fillLabel(L.unverified, { count: detail.unverified.length })}</summary>
-    <ul className="mt-2 space-y-2">{detail.unverified.map(dealer => <li key={dealer.id} className="flex items-center justify-between gap-2 text-sm">
-      {dealer.name}<Button variant="outline" size="sm" onClick={() => onVerify(dealer.appointmentId)}>{L.verify}</Button>
-    </li>)}</ul>
-  </details>;
-}
-
-const EDITABLE_STATUSES = ["DRAFT", "RETURNED", "REJECTED"];
-
-function AdditionalEditor({ dealerId, approvedAt, detail, role, userId, flushRef, dealerPicker, addDealer, fileSelect, onRemove, notice, L }: {
-  dealerId: string; approvedAt: string | null; detail: PlanDetail; role: Role; userId: string;
-  flushRef: React.MutableRefObject<(() => Promise<void>) | null>;
-  dealerPicker: React.ReactNode; addDealer: React.ReactNode; fileSelect: React.ReactNode; onRemove?: () => void; notice: React.ReactNode; L: Labels;
+function RequestTable({ title, rows, tab, loading, showOfficer, filterKeys, filters, onFilters, options, L }: {
+  title: string; rows: RequestRow[]; tab: AdditionalTab; loading: boolean; showOfficer: boolean; filterKeys: PlanFilterKey[]; filters: PlanFilters; onFilters: (next: PlanFilters) => void;
+  options: Record<PlanFilterKey, { value: string; label: string }[]>; L: { [K in keyof typeof LABELS]: string };
 }) {
-  const { flush, saving, saveStatus, lastSaved } = usePlanEdit();
-  const savedPrefix = useLabel("sales_planning.autosave.saved");
-  useEffect(() => { flushRef.current = flush; return () => { if (flushRef.current === flush) flushRef.current = null; }; }, [flush, flushRef]);
-  const removable = !!onRemove && detail.canEdit && EDITABLE_STATUSES.includes(detail.status);
-  // One row: Dealer · status · Add Dealer · Remove … autosave · Submit / Approve · Season / Sales Officer (right end).
-  return <section className="space-y-3">
-    <PlanToolbar left={<>{dealerPicker}<EntryStatus status={detail.status} approvedAt={approvedAt} label={L.approvedOn} />{addDealer}
-      {removable && <Button variant="outline" className="text-destructive" onClick={onRemove}>{L.remove}</Button>}</>}>
-      {detail.canEdit && <AutosaveStatus className="text-sm text-muted-foreground" saving={saving} {...saveStatus} savedText={`${savedPrefix} ${new Date(lastSaved).toLocaleTimeString()}`} />}
-      <PlanActions detail={detail} role={role} userId={userId} beforeSubmit={flush} />
-      {fileSelect}
-    </PlanToolbar>
-    {notice}
-    <div className="max-h-[70vh] overflow-auto"><PlanGrid selectedDealerId={dealerId} hideControls /></div>
-  </section>;
+  const T = useRequestTypeLabels();
+  const columns = showOfficer ? 11 : 10;
+  const dash = <span className="text-muted-foreground">—</span>;
+  const date = tab === "approved" ? L.approvedOn : tab === "submitted" ? L.submittedOn : L.lastSaved;
+  return <div className="space-y-2">
+    <h3 className="text-sm font-semibold">{title}</h3>
+    <div className="rounded-lg border bg-background">
+      <Table numbered>
+        <TableHeader><TableRow>
+          <TableHead>{L.dealers}</TableHead>
+          <TableHead>{L.dealerType}</TableHead>
+          <TableHead>{L.season}</TableHead>
+          <TableHead>{L.planType}</TableHead>
+          <PlanColumnHeader column="month" label={L.month} keys={filterKeys} options={options.month} filters={filters} onChange={onFilters} />
+          {showOfficer && <PlanColumnHeader column="officer" label={L.officer} keys={filterKeys} options={options.officer} filters={filters} onChange={onFilters} />}
+          <PlanColumnHeader column="state" label={L.state} keys={filterKeys} options={options.state} filters={filters} onChange={onFilters} />
+          <TableHead>{L.status}</TableHead>
+          <TableHead>{date}</TableHead>
+          <TableHead className="text-right">{L.open}</TableHead>
+        </TableRow></TableHeader>
+        <TableBody>
+          {loading ? <TableRow><TableCell colSpan={columns}><Skeleton className="h-6 w-full" /></TableCell></TableRow>
+            : !rows.length ? <TableRow><TableCell colSpan={columns} className="py-8 text-center text-muted-foreground">{L.none}</TableCell></TableRow>
+              : rows.map(row => <TableRow key={row.id}>
+                <TableCell className="max-w-xs whitespace-normal font-medium">{row.dealers.length ? row.dealers.map(dealer => dealer.name).join(", ") : <span className="font-normal text-muted-foreground">{L.noDealer}</span>}</TableCell>
+                <TableCell>{T[row.dealerType]}</TableCell>
+                <TableCell>{row.seasonName}</TableCell>
+                <TableCell>{T[row.planType]}</TableCell>
+                <TableCell>{row.monthName ?? dash}</TableCell>
+                {showOfficer && <TableCell>{row.officerName}</TableCell>}
+                <TableCell>{row.state ? <Badge variant="secondary">{row.state}</Badge> : dash}</TableCell>
+                <TableCell><StatusBadge status={row.status} /></TableCell>
+                <TableCell className="text-muted-foreground">{formatDate(tab === "approved" ? row.approvedAt : tab === "submitted" ? row.submittedAt : row.lastSavedAt)}</TableCell>
+                <TableCell className="text-right"><Button asChild variant="outline" size="sm"><Link href={`/planning/${row.id}`}>{L.openAction}</Link></Button></TableCell>
+              </TableRow>)}
+        </TableBody>
+      </Table>
+    </div>
+  </div>;
+}
+
+const CREATE_LABELS = {
+  title: "sales_planning.additional.create.title", dealerType: "sales_planning.additional.create.dealer_type", newHint: "sales_planning.additional.create.new_hint", existingHint: "sales_planning.additional.create.existing_hint",
+  season: "sales_planning.additional.create.season", selectSeason: "sales_planning.additional.create.select_season", noSeason: "sales_planning.additional.create.no_season", planType: "sales_planning.additional.create.plan_type",
+  month: "sales_planning.additional.create.month", selectMonth: "sales_planning.additional.create.select_month", noMonth: "sales_planning.additional.create.no_month",
+  CLOSED: "sales_planning.additional.create.month_closed", NO_PLAN: "sales_planning.additional.create.month_no_plan", NOT_APPROVED: "sales_planning.additional.create.month_not_approved",
+  cancel: "sales_planning.additional.action.cancel", next: "sales_planning.additional.action.continue", loadFailed: "sales_planning.additional.msg.load_failed",
+} as const;
+
+/** Dealer type → Season → Plan type → Month (monthly only). Each question appears once the one before it is answered. */
+export function CreateRequestDialog({ onClose }: { onClose: () => void }) {
+  const router = useRouter();
+  const qc = useQueryClient();
+  const L = useLabels(CREATE_LABELS);
+  const T = useRequestTypeLabels();
+  const [dealerType, setDealerType] = useState<DealerType | "">("");
+  const [seasonId, setSeasonId] = useState("");
+  const [planType, setPlanType] = useState<RequestPlanType | "">("");
+  const [monthId, setMonthId] = useState("");
+  const { data, isLoading, isError } = useQuery({ queryKey: ["additional-plan", "options"], staleTime: 0, queryFn: () => api.get<Awaited<ReturnType<typeof additionalRequestOptions>>>(`${root}?view=options`) });
+  const season = data?.seasons.find(s => s.id === seasonId);
+  const available = season?.months.filter(month => month.state === "AVAILABLE") ?? [];
+  const ready = !!dealerType && !!season && !!planType && (planType === "SEASONAL" || available.some(month => month.id === monthId));
+  const create = useMutation({
+    mutationFn: () => api.post<{ planId: string }>(root, { dealerType, seasonId, planType, ...(planType === "MONTHLY" ? { seasonMonthId: monthId } : {}) }),
+    onSuccess: result => { void qc.invalidateQueries({ queryKey: ["additional-plan"] }); router.push(`/planning/${result.planId}`); },
+  });
+  const choice = <V extends string>(value: V, current: string, onPick: (value: V) => void, label: string, hint?: string) => <button type="button" role="radio" aria-checked={value === current} onClick={() => { create.reset(); onPick(value); }}
+    className={`flex-1 rounded-md border p-3 text-left text-sm transition-colors ${value === current ? "border-primary bg-primary/5" : "hover:bg-muted/50"}`}>
+    <span className="font-medium">{label}</span>{hint && <span className="mt-0.5 block text-xs text-muted-foreground">{hint}</span>}
+  </button>;
+
+  return <Dialog open onOpenChange={open => { if (!open && !create.isPending) onClose(); }}>
+    <DialogContent className="max-w-lg">
+      <DialogHeader><DialogTitle>{L.title}</DialogTitle></DialogHeader>
+      <div className="space-y-4">
+        <div className="space-y-1.5">
+          <Label>{L.dealerType}</Label>
+          <div role="radiogroup" aria-label={L.dealerType} className="flex gap-2">
+            {choice<DealerType>("NEW", dealerType, setDealerType, T.NEW, L.newHint)}
+            {choice<DealerType>("EXISTING", dealerType, setDealerType, T.EXISTING, L.existingHint)}
+          </div>
+        </div>
+        {dealerType && <div className="space-y-1.5">
+          <Label>{L.season}</Label>
+          {isError ? <p role="alert" className="text-sm text-destructive">{L.loadFailed}</p> : !isLoading && !data?.seasons.length ? <p role="status" className="text-sm text-muted-foreground">{L.noSeason}</p>
+            : <NativeSelect aria-label={L.season} placeholder={L.selectSeason} disabled={isLoading} options={(data?.seasons ?? []).map(s => ({ value: s.id, label: s.name }))} value={seasonId}
+              onChange={event => { create.reset(); setSeasonId(event.target.value); setMonthId(""); }} />}
+        </div>}
+        {dealerType && season && <div className="space-y-1.5">
+          <Label>{L.planType}</Label>
+          <div role="radiogroup" aria-label={L.planType} className="flex gap-2">
+            {choice<RequestPlanType>("SEASONAL", planType, setPlanType, T.SEASONAL)}
+            {choice<RequestPlanType>("MONTHLY", planType, setPlanType, T.MONTHLY)}
+          </div>
+        </div>}
+        {dealerType && season && planType === "MONTHLY" && <div className="space-y-1.5">
+          <Label>{L.month}</Label>
+          {available.length ? <NativeSelect aria-label={L.month} placeholder={L.selectMonth} options={available.map(month => ({ value: month.id, label: month.name }))} value={monthId} onChange={event => { create.reset(); setMonthId(event.target.value); }} />
+            : <div role="status" className="space-y-1 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">
+              <p>{fillLabel(L.noMonth, { season: season.name })}</p>
+              <ul className="list-disc pl-5 text-xs text-muted-foreground">{season.months.map(month => month.state !== "AVAILABLE" && <li key={month.id}>{fillLabel(L[month.state], { month: month.name })}</li>)}</ul>
+            </div>}
+        </div>}
+        {create.error && <p role="alert" className="text-sm text-destructive">{(create.error as Error).message}</p>}
+      </div>
+      <DialogFooter>
+        <Button variant="outline" onClick={onClose} disabled={create.isPending}>{L.cancel}</Button>
+        <Button disabled={!ready || create.isPending} onClick={() => create.mutate()}>{L.next}</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>;
+}
+
+/** Administrators: appointments made before completion was recorded. Verifying one makes the dealer selectable as a new dealer. */
+function UnverifiedNotice({ title, action }: { title: string; action: string }) {
+  const [verificationId, setVerificationId] = useState<string | null>(null);
+  const { data, refetch } = useQuery({ queryKey: ["additional-plan", "unverified"], queryFn: () => api.get<Awaited<ReturnType<typeof unverifiedAppointments>>>(`${root}?view=unverified`) });
+  if (!data?.length) return null;
+  return <details className="rounded-lg border bg-background p-3">
+    <summary className="cursor-pointer text-sm font-medium">{fillLabel(title, { count: data.length })}</summary>
+    <ul className="mt-2 max-h-72 space-y-2 overflow-auto">{data.map(dealer => <li key={dealer.id} className="flex items-center justify-between gap-2 text-sm">
+      <span>{dealer.name}{dealer.officerName && <span className="text-muted-foreground"> · {dealer.officerName}</span>}</span>
+      <Button variant="outline" size="sm" onClick={() => setVerificationId(dealer.appointmentId)}>{action}</Button>
+    </li>)}</ul>
+    {verificationId && <VerifyAppointmentDialog id={verificationId} onClose={() => setVerificationId(null)} onSaved={() => { setVerificationId(null); void refetch(); }} />}
+  </details>;
 }

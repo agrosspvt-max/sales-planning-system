@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { PLANNING_TYPE_LABELS } from "./types";
 import { StatusBadge } from "./status-badge";
 import { PlanActions } from "./plan-actions";
+import { AdditionalRequestView } from "./additional-request-view";
 import { PlanGrid } from "./plan-grid";
 import { ProductPlan } from "./product-plan";
 import { DealerSummaryView } from "./dealer-summary-view";
@@ -65,7 +66,8 @@ export function PlanWorkspace({
   if (isLoading || !detail) return <Skeleton className="h-64 w-full" />;
 
   const isYearly = detail.planningType === "YEARLY";
-  const additional = detail.planningType === "ADDITIONAL";
+  // Approvals, notifications and the request list all open an Additional Plan request here.
+  if (detail.additional) return <AdditionalRequestView detail={detail} role={role} userId={userId} />;
   const dealerLabel = isYearly ? "Yearly Target" : "Dealer Plan";
   const tabs: { key: Tab; label: string }[] = [
     { key: "dealer", label: dealerLabel },
@@ -79,7 +81,7 @@ export function PlanWorkspace({
     <>
       {/* Monthly Planning is a separate, post-approval lifecycle. Opens a "Select
           Monthly Plan" dialog (Draft / Approved) → first-class Monthly Plan. */}
-      {detail.status === "APPROVED" && detail.isActiveVersion && detail.planningType !== "YEARLY" && !additional && (
+      {detail.status === "APPROVED" && detail.isActiveVersion && detail.planningType !== "YEARLY" && (
         <Button variant="outline" onClick={() => setMonthlyOpen(true)}>
           <CalendarClock className="h-4 w-4" /> Monthly Planning
         </Button>
@@ -98,8 +100,8 @@ export function PlanWorkspace({
       <div className={cn("space-y-4", tab !== "history" && "sticky left-0 z-10 bg-background")}>
       {/* One slim row: Back · Officer · status · actions · ⓘ (season, plan type, version…). */}
       <WorkspaceHeader
-        backTo={additional ? `/planning/sales/additional?seasonId=${detail.seasonId}&officerId=${detail.officerId}` : detail.status === "APPROVED" ? "/planning/sales/plans" : "/planning/sales"}
-        kind={additional ? "Additional Plan" : "Sales Planning"}
+        backTo={detail.status === "APPROVED" ? "/planning/sales/plans" : "/planning/sales"}
+        kind="Sales Planning"
         title={detail.officerName}
         status={<StatusBadge status={detail.status} />}
         actions={<div className="hidden flex-wrap items-center gap-2 sm:flex">{workspaceActions}</div>}

@@ -1058,6 +1058,7 @@ model SeasonMonth {
   partyMonthlyPlans  PartyMonthlyPlan[]
   partyMonthlySheets PartyMonthlySheet[]
   recoveryPlans      RecoveryPlan[]
+  additionalRequests AdditionalRequest[]
   season             Season              @relation(fields: [seasonId], references: [id], onDelete: Cascade)
 
   @@unique([seasonId, order])
@@ -1258,6 +1259,7 @@ model SeasonPlan {
   monthlyPlans      MonthlyPlan[]
   dealers           PlanDealer[]
   recoveryPlans     RecoveryPlan[]
+  additionalRequest AdditionalRequest?
   officer           User             @relation("OfficerPlans", fields: [officerId], references: [id])
   season            Season           @relation(fields: [seasonId], references: [id])
 
@@ -3118,4 +3120,23 @@ model TallyDealerAudit {
   summary          Json?
   error            String?
   refreshRequested Boolean         @default(false)
+}
+
+/// What an Additional Plan request (a SeasonPlan with planningType ADDITIONAL) asks for. Its PlanDealer / PlanLine rows hold only the
+/// requested ADDITIONS; the official plan is changed once, at final approval. A request without this row predates the redesign and is
+/// a New Dealer, Seasonal Plan request.
+model AdditionalRequest {
+  seasonPlanId  String       @id
+  dealerType    String
+  planType      String
+  seasonMonthId String?
+  /// kept so the request still names its month if the month is later removed from the season
+  monthName     String?
+  /// the official figures immediately before final approval, per dealer and product (approved requests only)
+  approvedFrom  Json?
+  createdAt     DateTime     @default(now())
+  seasonPlan    SeasonPlan   @relation(fields: [seasonPlanId], references: [id], onDelete: Cascade)
+  seasonMonth   SeasonMonth? @relation(fields: [seasonMonthId], references: [id], onDelete: SetNull)
+
+  @@index([seasonMonthId])
 }

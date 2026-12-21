@@ -1,28 +1,43 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { Prisma, PlanStatus } from "@prisma/client";
+import { Prisma, PlanStatus, Role } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { type AuthContext } from "@/lib/http";
-import { getOfficerScope, isPlanOwner, assertOfficerInScope, getCurrentOwnerByDealer } from "@/lib/scope";
+import { getOfficerScope, isPlanOwner, getCurrentOwnerByDealer } from "@/lib/scope";
 import { planningProductsForOfficer } from "@/features/users/catalogue.server";
 import { loadDealerAliasNameMap } from "@/lib/dealer-display-name.server";
 import { isAdministrativeRole, hasAdminPermission } from "@/features/accounts/permissions";
 import { salesSyncEnabled } from "@/features/tally/rollout";
 import { configuredSeasonMonths, monthKey } from "./group-report-period";
-import { lockSeasonPlan } from "@/lib/plan-row-lock.server";
+import { lockMonthlyPlan, lockSeasonPlan } from "@/lib/plan-row-lock.server";
 import { labeledError } from "@/features/labels/labeled-error";
+import { inOpenPlanningPeriod } from "@/lib/open-planning-period";
+import { SEASON_MONTH_ORDER } from "@/lib/season-calendar";
+import type { PlanningMode } from "@/lib/calc";
+import type { StoredSeasonalLine } from "@/lib/seasonal-line";
+import {
+  monthState, requestMode, round4, seasonalChange, storedValue, valueInMode,
+  type DealerType, type MonthState, type RequestIssue, type RequestPlanType,
+} from "@/lib/additional-plan";
 
+/**
+ * Additional Plan: a Sales Officer asks for additions to an approved plan.
+ *
+ * Each request is a SeasonPlan row (planningType ADDITIONAL, never the active version, so no report counts it) that reuses the seasonal
+ * submission, approval, history and notification flow. Its lines hold only the requested ADDITIONS. The official Seasonal Plan or month is
+ * changed once, inside the final approval's transaction, by exactly those additions.
+ */
 export const ADDITIONAL_TYPE = "ADDITIONAL";
 type Tx = Prisma.TransactionClient;
+type Plan = { id: string; seasonId: string; officerId: string };
 const editable: PlanStatus[] = ["DRAFT", "RETURNED", "REJECTED"];
-const linesInclude = { lines: { include: { packs: true } } } as const;
-type DealerPlan = Prisma.PlanDealerGetPayload<{ include: typeof linesInclude }>;
-const hasTarget = (dealer: DealerPlan) => dealer.lines.some(line =>
-  line.inputMode && line.inputMode !== "PACK_SIZE" ? Number(line.inputValue ?? 0) > 0 : line.packs.some(pack => pack.quantity > 0),
-);
+const REQUEST_TRANSACTION = { timeout: 60_000, maxWait: 10_000 } as const;
+const num = (v: unknown) => (v == null ? 0 : Number(String(v)));
+const err = (code: string) => `sales_planning.additional.error.${code}` as Parameters<typeof labeledError>[1];
+const issueError = (issue: RequestIssue) => labeledError(422, err(issue.code), issue.vars);
 
 /** A verified appointment is recorded in the existing append-only Party Planning history. */
-export const verifiedAppointment: Prisma.PartyMonthlyPlanWhereInput = {
+const verifiedAppointment: Prisma.PartyMonthlyPlanWhereInput = {
   approvalStatus: "APPROVED",
   opStatus: "APPOINTED",
   appointedDealerId: { not: null },
@@ -31,197 +46,419 @@ export const verifiedAppointment: Prisma.PartyMonthlyPlanWhereInput = {
     receivedInfo: { path: ["additionalPlanVerified"], equals: true },
   } },
 };
-const baseScope = (seasonId: string, officerId: string) => ({ seasonId, officerId });
 const activeSeasonal = (seasonId: string, officerId: string): Prisma.SeasonPlanWhereInput => ({
-  ...baseScope(seasonId, officerId), planningType: "SEASONAL", status: "APPROVED",
+  seasonId, officerId, planningType: "SEASONAL", status: "APPROVED",
   isActiveVersion: true, lifecycleState: "ACTIVE", season: { status: "OPEN" },
 });
 
-/** Serialize additions and approvals for the same officer and season, including seasonal revisions. */
+/** Serialize requests and approvals for the same officer and season, including seasonal revisions. */
 export async function lockAdditionalScope(tx: Tx, seasonId: string, officerId: string) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"additional-plan:" + seasonId}), hashtext(${officerId}))`;
 }
 
+/* ------------------------------- Request type ------------------------------ */
+
+interface RequestMeta { dealerType: DealerType; planType: RequestPlanType; seasonMonthId: string | null; monthName: string | null; approvedFrom: unknown }
+/** A request made before the request types existed asked for a new dealer's first seasonal targets. */
+const LEGACY_REQUEST: RequestMeta = { dealerType: "NEW", planType: "SEASONAL", seasonMonthId: null, monthName: null, approvedFrom: null };
+const metaSelect = { dealerType: true, planType: true, seasonMonthId: true, monthName: true, approvedFrom: true } as const;
+const asMeta = (row: Prisma.AdditionalRequestGetPayload<{ select: typeof metaSelect }> | null): RequestMeta =>
+  row ? { ...row, dealerType: row.dealerType as DealerType, planType: row.planType as RequestPlanType } : LEGACY_REQUEST;
+const loadMeta = async (db: Tx, planId: string) => asMeta(await db.additionalRequest.findUnique({ where: { seasonPlanId: planId }, select: metaSelect }));
+
+/* ------------------------------ Eligible dealers --------------------------- */
+
 /**
- * Appointments from ANY season qualify (e.g. a dealer appointed in Kharif Party Planning can join the
- * Rabi Additional Plan). The appointment is a one-time event; the season-specific guards are the
- * caller's: no target yet in this season's Seasonal Plan, and not already in this season's batches.
+ * New dealers: converted through an approved Party Planning appointment, with conversion, documents and security deposit verified, active,
+ * and assigned to this officer now. The appointment may come from any season and may have been made under a previous officer.
  */
-async function eligibleAppointments(db: Tx, officerId: string, verified = true) {
+async function eligibleAppointments(db: Tx, officerId: string | null, verified = true) {
   const rows = await db.partyMonthlyPlan.findMany({
-    where: { ...verifiedAppointment, ...(verified ? {} : { statusEvents: { none: verifiedAppointment.statusEvents!.some } }), ownerId: officerId,
-      appointedDealer: { status: "ACTIVE", isActive: true, deletedAt: null } },
+    where: { ...verifiedAppointment, ...(verified ? {} : { statusEvents: { none: verifiedAppointment.statusEvents!.some } }),
+      appointedDealer: { status: "ACTIVE", isActive: true, deletedAt: null, ...(officerId ? { assignments: { some: { officerId, effectiveTo: null } } } : {}) } },
     select: { id: true, appointedDealer: { select: { id: true, name: true } } },
   });
   const dealers = [...new Map(rows.flatMap(row => row.appointedDealer ? [[row.appointedDealer.id, { ...row.appointedDealer, appointmentId: row.id }] as const] : [])).values()];
   const owners = await getCurrentOwnerByDealer(dealers.map(dealer => dealer.id), db);
-  return dealers.filter(dealer => owners.get(dealer.id) === officerId);
+  return dealers.map(dealer => ({ ...dealer, officerId: owners.get(dealer.id) ?? null })).filter(dealer => !officerId || dealer.officerId === officerId);
 }
 
-export async function listAdditionalFiles(ctx: AuthContext) {
-  const scope = await getOfficerScope(ctx);
-  const plans = await prisma.seasonPlan.findMany({
-    where: { season: { status: "OPEN" }, officerId: scope.all ? undefined : { in: scope.ids },
-      lifecycleState: "ACTIVE",
-      OR: [{ planningType: "SEASONAL", status: "APPROVED", isActiveVersion: true }, { planningType: ADDITIONAL_TYPE }] },
-    select: { id: true, seasonId: true, officerId: true, planningType: true,
-      season: { select: { name: true, year: true } }, officer: { select: { name: true, group: { select: { name: true } } } } },
-    orderBy: { updatedAt: "desc" },
+interface PlanDealerRow { dealerId: string; name: string; hasSeasonal: boolean; hasMonthly: boolean; appointed: boolean }
+/** The officer's current, plannable dealers on an official plan, with whether each already holds a target there. */
+async function planDealers(db: Tx, planId: string, officerId: string): Promise<PlanDealerRow[]> {
+  const rows = await db.$queryRaw<PlanDealerRow[]>(Prisma.sql`
+    SELECT d."dealerId", dl."name",
+      (NOT d."noPlan" AND EXISTS (SELECT 1 FROM "PlanLine" l WHERE l."planDealerId" = d."id" AND CASE
+        WHEN l."inputMode" IS NOT NULL AND l."inputMode" <> 'PACK_SIZE' THEN COALESCE(l."inputValue", 0) > 0
+        ELSE EXISTS (SELECT 1 FROM "PlanLinePack" k WHERE k."planLineId" = l."id" AND k."quantity" > 0) END)) AS "hasSeasonal",
+      EXISTS (SELECT 1 FROM "PlanLine" l JOIN "MonthlyEntry" e ON e."planLineId" = l."id"
+        WHERE l."planDealerId" = d."id" AND (e."planQty" > 0 OR COALESCE(e."planValue", 0) > 0)) AS "hasMonthly",
+      EXISTS (SELECT 1 FROM "PartyMonthlyPlan" a WHERE a."appointedDealerId" = d."dealerId") AS "appointed"
+    FROM "PlanDealer" d JOIN "Dealer" dl ON dl."id" = d."dealerId"
+    WHERE d."seasonPlanId" = ${planId} AND dl."isActive" AND dl."deletedAt" IS NULL AND dl."status" <> 'DEFAULTER'`);
+  const owners = await getCurrentOwnerByDealer(rows.map(row => row.dealerId), db);
+  return rows.filter(row => owners.get(row.dealerId) === officerId);
+}
+/**
+ * Existing dealers. A Party Planning dealer whose row is still empty is not one: it goes through New Dealer, so an unverified appointment
+ * cannot get its first target here.
+ */
+const isExistingDealer = (planType: RequestPlanType) => (dealer: PlanDealerRow) =>
+  dealer.hasSeasonal || !dealer.appointed || (planType === "MONTHLY" && dealer.hasMonthly);
+
+/* ------------------------------ Official target ---------------------------- */
+
+/**
+ * The approved Monthly Plan a month's additions go into. A seasonal revision leaves approved months on the version they were made for, so an
+ * older version's month is used until the active version has its own.
+ */
+async function monthlyPlansByMonth(db: Tx, seasonId: string, officerId: string) {
+  const plans = await db.monthlyPlan.findMany({
+    where: { lifecycleState: "ACTIVE", seasonPlan: { seasonId, officerId, planningType: "SEASONAL", lifecycleState: "ACTIVE" } },
+    select: { id: true, seasonMonthId: true, seasonPlanId: true, status: true, seasonPlan: { select: { isActiveVersion: true, version: true } } },
   });
-  const files = new Map<string, { seasonId: string; officerId: string; seasonName: string; officerName: string; state: string | null }>();
-  for (const plan of plans) files.set(JSON.stringify([plan.seasonId, plan.officerId]), {
-    seasonId: plan.seasonId, officerId: plan.officerId, seasonName: `${plan.season.name} ${plan.season.year}`,
-    officerName: plan.officer.name, state: plan.officer.group?.name ?? null,
-  });
-  return [...files.values()];
+  plans.sort((a, b) => Number(b.seasonPlan.isActiveVersion) - Number(a.seasonPlan.isActiveVersion) || b.seasonPlan.version - a.seasonPlan.version);
+  const byMonth = new Map<string, (typeof plans)[number]>();
+  for (const plan of plans) {
+    const chosen = byMonth.get(plan.seasonMonthId);
+    if (!chosen || (!chosen.seasonPlan.isActiveVersion && chosen.status !== "APPROVED" && plan.status === "APPROVED")) byMonth.set(plan.seasonMonthId, plan);
+  }
+  return byMonth;
 }
 
-/** One continuous file is assembled from the immutable approval batches of its officer and season. */
-export async function getAdditionalFile(ctx: AuthContext, seasonId: string, officerId: string) {
-  await assertOfficerInScope(ctx, officerId);
-  const [base, batches, appointments, unverified] = await Promise.all([
-    prisma.seasonPlan.findFirst({ where: activeSeasonal(seasonId, officerId), include: { dealers: { include: linesInclude } } }),
-    prisma.seasonPlan.findMany({
-      where: { ...baseScope(seasonId, officerId), planningType: ADDITIONAL_TYPE, lifecycleState: "ACTIVE", season: { status: "OPEN" } },
-      select: { id: true, version: true, status: true, approvedAt: true, dealers: { select: { dealerId: true, dealer: { select: { name: true } } } } },
-      orderBy: { version: "asc" },
-    }),
-    isPlanOwner(ctx, officerId) ? eligibleAppointments(prisma, officerId) : [],
-    isAdministrativeRole(ctx.role) && hasAdminPermission(ctx, "partyPlanning", "approve") ? eligibleAppointments(prisma, officerId, false) : [],
-  ]);
-  const used = new Set(batches.flatMap(batch => batch.dealers.map(dealer => dealer.dealerId)));
-  const alreadyPlanned = new Set(base?.dealers.filter(hasTarget).map(dealer => dealer.dealerId));
-  const eligible = base ? appointments.filter(dealer => !used.has(dealer.id) && !alreadyPlanned.has(dealer.id)) : [];
-  const aliases = await loadDealerAliasNameMap([...used, ...eligible.map(dealer => dealer.id)]);
+type Target = { basePlanId: string; planId: string; monthlyPlanId: string | null; monthId: string | null; mode: PlanningMode };
+async function resolveTarget(db: Tx, seasonId: string, officerId: string, meta: Pick<RequestMeta, "planType" | "seasonMonthId" | "monthName">): Promise<{ target: Target } | { issue: RequestIssue }> {
+  const base = await db.seasonPlan.findFirst({ where: activeSeasonal(seasonId, officerId), select: { id: true, season: { select: { seasonalMode: true, monthlyMode: true } } } });
+  if (!base) return { issue: { code: "seasonal_required", vars: {} } };
+  const mode = requestMode(meta.planType, base.season.seasonalMode as PlanningMode, base.season.monthlyMode as PlanningMode);
+  if (meta.planType === "SEASONAL") return { target: { basePlanId: base.id, planId: base.id, monthlyPlanId: null, monthId: null, mode } };
+  const month = meta.seasonMonthId ? await db.seasonMonth.findFirst({ where: { id: meta.seasonMonthId, seasonId }, select: { id: true, name: true, status: true } }) : null;
+  const vars = { month: month?.name ?? meta.monthName ?? "" };
+  if (!month || month.status !== "OPEN") return { issue: { code: "month_closed", vars } };
+  const monthly = (await monthlyPlansByMonth(db, seasonId, officerId)).get(month.id);
+  if (monthState(true, monthly?.status ?? null) !== "AVAILABLE") return { issue: { code: "month_not_approved", vars } };
+  return { target: { basePlanId: base.id, planId: monthly!.seasonPlanId, monthlyPlanId: monthly!.id, monthId: month.id, mode } };
+}
+
+const officialLineSelect = {
+  id: true, productId: true, rateSnapshot: true, nbvPercentSnapshot: true, inputMode: true, inputValue: true,
+  product: { select: { rate: true, nbvPercent: true, isActive: true } },
+  packs: { select: { packSizeId: true, quantity: true } },
+  monthlyEntries: { select: { seasonMonthId: true, planQty: true, planValue: true, saleQty: true, saleValue: true } },
+} satisfies Prisma.PlanLineSelect;
+type OfficialRow = Prisma.PlanLineGetPayload<{ select: typeof officialLineSelect }>;
+interface OfficialLine {
+  id: string; productActive: boolean; stored: StoredSeasonalLine;
+  /** the current approved figure this request adds to, in the request's unit (null: stored in a unit that cannot be compared) */
+  current: number | null; packs: Record<string, number>;
+  seasonTarget: number; plannedAllMonths: number; seasonSales: number; monthSales: number;
+}
+function officialLine(row: OfficialRow, noPlan: boolean, target: Pick<Target, "monthId" | "mode">): OfficialLine {
+  // A dealer marked No Plan keeps earlier quantities on file, but none of them is an approved target.
+  const packs = noPlan ? {} : Object.fromEntries(row.packs.map(pack => [pack.packSizeId, pack.quantity]));
+  const stored: StoredSeasonalLine = {
+    inputMode: row.inputMode === "PACK_SIZE" ? null : row.inputMode as PlanningMode | null, inputValue: noPlan ? 0 : num(row.inputValue), packs,
+    rate: num(row.rateSnapshot ?? row.product.rate), nbvPercent: num(row.nbvPercentSnapshot ?? row.product.nbvPercent),
+  };
+  const quantity = target.mode === "TOTAL_QUANTITY" || target.mode === "PACK_SIZE";
+  const plan = (e: OfficialRow["monthlyEntries"][number]) => quantity ? e.planQty : num(e.planValue);
+  const sale = (e: OfficialRow["monthlyEntries"][number]) => quantity ? num(e.saleQty) : num(e.saleValue);
+  const month = target.monthId ? row.monthlyEntries.find(e => e.seasonMonthId === target.monthId) : undefined;
+  const seasonal = valueInMode(stored, target.mode);
   return {
-    unverified,
-    basePlanId: base?.id ?? null, canAdd: !!base && isPlanOwner(ctx, officerId),
-    dealers: batches.flatMap(batch => batch.dealers.map(dealer => ({
-      dealerId: dealer.dealerId, name: aliases.get(dealer.dealerId) ?? dealer.dealer.name,
-      planId: batch.id, version: batch.version, status: batch.status, approvedAt: batch.approvedAt?.toISOString() ?? null,
-    }))),
-    eligible: eligible.map(dealer => ({ id: dealer.id, name: aliases.get(dealer.id) ?? dealer.name })).sort((a,b) => a.name.localeCompare(b.name)),
+    id: row.id, productActive: row.product.isActive, stored, packs,
+    current: target.monthId ? (month ? plan(month) : 0) : seasonal,
+    seasonTarget: seasonal ?? 0, monthSales: month ? sale(month) : 0,
+    plannedAllMonths: row.monthlyEntries.reduce((sum, e) => sum + plan(e), 0), seasonSales: row.monthlyEntries.reduce((sum, e) => sum + sale(e), 0),
   };
 }
+type Official = Map<string, Map<string, OfficialLine>>;
+async function loadOfficial(db: Tx, target: Pick<Target, "planId" | "monthId" | "mode">, dealerIds: string[]): Promise<Official> {
+  if (!dealerIds.length) return new Map();
+  const rows = await db.planDealer.findMany({ where: { seasonPlanId: target.planId, dealerId: { in: dealerIds } }, select: { dealerId: true, noPlan: true, lines: { select: officialLineSelect } } });
+  return new Map(rows.map(dealer => [dealer.dealerId, new Map(dealer.lines.map(line => [line.productId, officialLine(line, dealer.noPlan, target)]))]));
+}
 
-export async function addAdditionalDealer(ctx: AuthContext, seasonId: string, officerId: string, dealerId: string) {
-  if (!isPlanOwner(ctx, officerId)) throw labeledError(403, "sales_planning.additional.error.owner_only_add");
+/* ------------------------------ Requested figures -------------------------- */
+
+const requestInclude = { dealer: { select: { name: true } }, lines: { include: { packs: true, product: { select: { name: true } } } } } satisfies Prisma.PlanDealerInclude;
+type RequestDealer = Prisma.PlanDealerGetPayload<{ include: typeof requestInclude }>;
+type RequestLine = Omit<RequestDealer["lines"][number], "product">;
+const addition = (line: Pick<RequestLine, "inputMode" | "inputValue" | "packs" | "rateSnapshot" | "nbvPercentSnapshot">): StoredSeasonalLine => ({
+  inputMode: line.inputMode === "PACK_SIZE" ? null : line.inputMode as PlanningMode | null, inputValue: num(line.inputValue),
+  packs: Object.fromEntries(line.packs.filter(pack => pack.quantity > 0).map(pack => [pack.packSizeId, pack.quantity])),
+  rate: num(line.rateSnapshot), nbvPercent: num(line.nbvPercentSnapshot),
+});
+const asked = <L extends Pick<RequestLine, "inputMode" | "inputValue" | "packs" | "rateSnapshot" | "nbvPercentSnapshot">>(dealer: { lines: L[] }) => dealer.lines.filter(line => storedValue(addition(line)) > 0);
+
+interface Evaluation { issues: RequestIssue[]; target: Target | null; dealers: RequestDealer[]; official: Official }
+/**
+ * Everything that must hold for a request to take effect, checked when the request is opened, submitted and approved. `complete` also requires
+ * the entries to be finished (at least one addition, and one for every new dealer).
+ */
+async function evaluate(db: Tx, plan: Plan, meta: RequestMeta, complete: boolean): Promise<Evaluation> {
+  const [resolved, dealers] = await Promise.all([
+    resolveTarget(db, plan.seasonId, plan.officerId, meta),
+    db.planDealer.findMany({ where: { seasonPlanId: plan.id }, include: requestInclude }),
+  ]);
+  if ("issue" in resolved) return { issues: [resolved.issue], target: null, dealers, official: new Map() };
+  const { target } = resolved;
+  const issues: RequestIssue[] = [];
+  const official = await loadOfficial(db, target, dealers.map(dealer => dealer.dealerId));
+  const requested = dealers.filter(dealer => asked(dealer).length > 0);
+  const aliases = await loadDealerAliasNameMap(dealers.map(dealer => dealer.dealerId));
+  const names = (list: RequestDealer[]) => ({ dealers: list.map(dealer => aliases.get(dealer.dealerId) ?? dealer.dealer.name).sort().join(", ") });
+
+  if (meta.dealerType === "NEW") {
+    const eligible = new Set((await eligibleAppointments(db, plan.officerId)).map(dealer => dealer.id));
+    const refused = dealers.filter(dealer => !eligible.has(dealer.dealerId));
+    if (refused.length) issues.push({ code: "dealer_unverified", vars: names(refused) });
+    const empty = dealers.filter(dealer => !requested.includes(dealer));
+    if (complete && empty.length) issues.push({ code: "dealer_empty", vars: names(empty) });
+  } else {
+    const eligible = new Set((await planDealers(db, target.planId, plan.officerId)).filter(isExistingDealer(meta.planType)).map(dealer => dealer.dealerId));
+    const refused = requested.filter(dealer => !eligible.has(dealer.dealerId));
+    if (refused.length) issues.push({ code: "dealer_unavailable", vars: names(refused) });
+  }
+  if (complete && !requested.length) issues.push({ code: "nothing_requested", vars: {} });
+
+  const catalogue = new Set((await planningProductsForOfficer(plan.officerId, db)).map(product => product.productId));
+  const unavailable = new Set<string>(), mismatched = new Set<string>();
+  let modeChanged = false;
+  for (const dealer of requested) for (const line of asked(dealer)) {
+    const current = official.get(dealer.dealerId)?.get(line.productId);
+    // An increase of a product already planned stays possible after it leaves the catalogue; a new product must be in it.
+    if (!catalogue.has(line.productId) && !(current?.productActive && current.current)) unavailable.add(line.product.name);
+    if (meta.planType === "MONTHLY") { if ((line.inputMode ?? "PACK_SIZE") !== target.mode) modeChanged = true; }
+    else if (!seasonalChange(current?.stored ?? null, addition(line))) mismatched.add(line.product.name);
+  }
+  const products = (set: Set<string>) => ({ products: [...set].sort().join(", ") });
+  if (unavailable.size) issues.push({ code: "product_unavailable", vars: products(unavailable) });
+  if (mismatched.size) issues.push({ code: "mode_mismatch", vars: products(mismatched) });
+  if (modeChanged) issues.push({ code: "month_mode_changed", vars: {} });
+  return { issues, target, dealers, official };
+}
+
+/* ---------------------------------- Lists ---------------------------------- */
+
+/** Every request in the caller's scope; the page splits them into Draft, Submitted and Approved. */
+export async function listAdditionalRequests(ctx: AuthContext) {
+  const scope = await getOfficerScope(ctx);
+  const plans = await prisma.seasonPlan.findMany({
+    where: inOpenPlanningPeriod("seasonPlan", { planningType: ADDITIONAL_TYPE, lifecycleState: "ACTIVE", officerId: scope.all ? undefined : { in: scope.ids } }),
+    select: {
+      id: true, version: true, status: true, seasonId: true, officerId: true, lastSavedAt: true, submittedAt: true, approvedAt: true, updatedAt: true,
+      season: { select: { name: true, year: true } }, officer: { select: { name: true, territory: true, group: { select: { name: true } } } },
+      additionalRequest: { select: metaSelect },
+      dealers: { select: { id: true, dealerId: true, dealer: { select: { name: true } } } },
+    },
+    orderBy: { updatedAt: "desc" },
+  });
+  // Opening an existing dealer only looks at its figures, so a request is named by the dealers it actually changes.
+  const requested = plans.length ? await prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+    SELECT DISTINCT l."planDealerId" AS "id" FROM "PlanLine" l JOIN "PlanDealer" d ON d."id" = l."planDealerId"
+    WHERE d."seasonPlanId" = ANY(${plans.map(plan => plan.id)}::text[])
+      AND (COALESCE(l."inputValue", 0) > 0 OR EXISTS (SELECT 1 FROM "PlanLinePack" k WHERE k."planLineId" = l."id" AND k."quantity" > 0))`) : [];
+  const changed = new Set(requested.map(row => row.id));
+  const aliases = await loadDealerAliasNameMap([...new Set(plans.flatMap(plan => plan.dealers.map(dealer => dealer.dealerId)))]);
+  return plans.map(plan => {
+    const meta = asMeta(plan.additionalRequest);
+    const named = plan.dealers.filter(dealer => changed.has(dealer.id));
+    return {
+      id: plan.id, version: plan.version, status: plan.status, seasonId: plan.seasonId, seasonName: `${plan.season.name} ${plan.season.year}`,
+      officerId: plan.officerId, officerName: plan.officer.name, state: plan.officer.group?.name ?? null, territory: plan.officer.territory,
+      dealerType: meta.dealerType, planType: meta.planType, monthName: meta.monthName,
+      dealers: (named.length ? named : plan.dealers).map(dealer => ({ id: dealer.dealerId, name: aliases.get(dealer.dealerId) ?? dealer.dealer.name })).sort((a, b) => a.name.localeCompare(b.name)),
+      lastSavedAt: plan.lastSavedAt.toISOString(), submittedAt: plan.submittedAt?.toISOString() ?? null, approvedAt: plan.approvedAt?.toISOString() ?? null,
+      updatedAt: plan.updatedAt.toISOString(),
+    };
+  });
+}
+
+/** What the caller may create: their open seasons with an active approved Seasonal Plan, and each month's state. */
+export async function additionalRequestOptions(ctx: AuthContext) {
+  if (ctx.role !== Role.SALES_OFFICER && ctx.role !== Role.REGIONAL_MANAGER) return { seasons: [] };
+  const plans = await prisma.seasonPlan.findMany({
+    where: { ...activeSeasonal("", ctx.userId), seasonId: undefined },
+    select: { seasonId: true, season: { select: { name: true, year: true, months: { orderBy: SEASON_MONTH_ORDER, select: { id: true, name: true, status: true } } } } },
+    orderBy: { approvedAt: "desc" },
+  });
+  return { seasons: await Promise.all(plans.map(async plan => {
+    const monthly = await monthlyPlansByMonth(prisma, plan.seasonId, ctx.userId);
+    return {
+      id: plan.seasonId, name: `${plan.season.name} ${plan.season.year}`,
+      months: plan.season.months.map((month): { id: string; name: string; state: MonthState } => ({ id: month.id, name: month.name, state: monthState(month.status === "OPEN", monthly.get(month.id)?.status ?? null) })),
+    };
+  })) };
+}
+
+/** Older appointments whose completion was never verified; an administrator verifies them here so the dealer becomes selectable. */
+export async function unverifiedAppointments(ctx: AuthContext) {
+  if (!isAdministrativeRole(ctx.role) || !hasAdminPermission(ctx, "partyPlanning", "approve")) return [];
+  const dealers = await eligibleAppointments(prisma, null, false);
+  const [aliases, officers] = await Promise.all([
+    loadDealerAliasNameMap(dealers.map(dealer => dealer.id)),
+    prisma.user.findMany({ where: { id: { in: dealers.flatMap(dealer => dealer.officerId ? [dealer.officerId] : []) } }, select: { id: true, name: true } }),
+  ]);
+  const officerName = new Map(officers.map(officer => [officer.id, officer.name]));
+  return dealers.map(dealer => ({ id: dealer.id, name: aliases.get(dealer.id) ?? dealer.name, appointmentId: dealer.appointmentId, officerName: officerName.get(dealer.officerId ?? "") ?? null }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/* ------------------------------ Create and edit ---------------------------- */
+
+export async function createAdditionalRequest(ctx: AuthContext, input: { seasonId: string; dealerType: DealerType; planType: RequestPlanType; seasonMonthId?: string | null }) {
+  if (!isPlanOwner(ctx, ctx.userId)) throw labeledError(403, "sales_planning.additional.error.owner_only_add");
+  const officerId = ctx.userId, { seasonId } = input;
+  const seasonMonthId = input.planType === "MONTHLY" ? input.seasonMonthId ?? null : null;
+  if (input.planType === "MONTHLY" && !seasonMonthId) throw labeledError(422, "sales_planning.additional.error.month_required");
   return prisma.$transaction(async tx => {
     await lockAdditionalScope(tx, seasonId, officerId);
-    const base = await tx.seasonPlan.findFirst({ where: activeSeasonal(seasonId, officerId), select: { id: true } });
-    const lockedBase = base && await lockSeasonPlan(tx, base.id);
-    if (!base || !lockedBase || lockedBase.status !== "APPROVED" || lockedBase.lifecycleState !== "ACTIVE") throw labeledError(409, "sales_planning.additional.error.seasonal_required");
-    if (!(await eligibleAppointments(tx, officerId)).some(dealer => dealer.id === dealerId)) {
-      throw labeledError(422, "sales_planning.additional.error.not_eligible");
-    }
-    const existing = await tx.planDealer.findUnique({ where: { seasonPlanId_dealerId: { seasonPlanId: base.id, dealerId } }, include: linesInclude });
-    if (existing && hasTarget(existing)) throw labeledError(409, "sales_planning.additional.error.has_target");
-    const batches = await tx.seasonPlan.findMany({
-      where: { ...baseScope(seasonId, officerId), planningType: ADDITIONAL_TYPE },
-      include: { dealers: { select: { dealerId: true } } }, orderBy: { version: "desc" },
+    const resolved = await resolveTarget(tx, seasonId, officerId, { planType: input.planType, seasonMonthId, monthName: null });
+    if ("issue" in resolved) throw issueError(resolved.issue);
+    // The same choices again reopen a draft that was never started, instead of leaving another empty one behind.
+    const unused = await tx.seasonPlan.findFirst({
+      where: { seasonId, officerId, planningType: ADDITIONAL_TYPE, status: "DRAFT", lifecycleState: "ACTIVE", dealers: { none: {} },
+        additionalRequest: { is: { dealerType: input.dealerType, planType: input.planType, seasonMonthId } } },
+      select: { id: true },
     });
-    const duplicate = batches.find(batch => batch.dealers.some(dealer => dealer.dealerId === dealerId));
-    if (duplicate) throw labeledError(409, "sales_planning.additional.error.duplicate");
-    // A submitted batch can be reviewed while the officer builds another draft.
-    let batchId: string | undefined;
-    for (const candidate of batches) {
-      if (candidate.lifecycleState !== "ACTIVE" || !editable.includes(candidate.status)) continue;
-      const locked = await lockSeasonPlan(tx, candidate.id);
-      if (locked && editable.includes(locked.status) && locked.lifecycleState === "ACTIVE") { batchId = candidate.id; break; }
-    }
-    if (!batchId) {
-      const batch = await tx.seasonPlan.create({ data: {
-        ...baseScope(seasonId, officerId), planningType: ADDITIONAL_TYPE, version: (batches[0]?.version ?? 0) + 1,
-        status: "DRAFT", source: "MANUAL",
-      }, select: { id: true } });
-      batchId = batch.id;
-    }
-    const [products, packs] = await Promise.all([
-      planningProductsForOfficer(officerId, tx),
-      tx.packSize.findMany({ where: { isActive: true, isPlanning: true }, select: { id: true } }),
+    if (unused) return { planId: unused.id };
+    const [last, month] = await Promise.all([
+      tx.seasonPlan.aggregate({ where: { seasonId, officerId, planningType: ADDITIONAL_TYPE }, _max: { version: true } }),
+      seasonMonthId ? tx.seasonMonth.findUnique({ where: { id: seasonMonthId }, select: { name: true } }) : null,
     ]);
-    await tx.planDealer.create({ data: {
-      seasonPlanId: batchId, dealerId,
-      lines: { create: products.map(product => ({
-        productId: product.productId, rateSnapshot: product.rate, nbvPercentSnapshot: product.nbvPercent,
-        packs: { create: packs.map(pack => ({ packSizeId: pack.id })) },
-      })) },
-    } });
-    await tx.seasonPlan.update({ where: { id: batchId }, data: { lastSavedAt: new Date() } });
-    return { planId: batchId, dealerId };
-  }, { timeout: 60_000, maxWait: 10_000 });
+    const plan = await tx.seasonPlan.create({ data: {
+      seasonId, officerId, planningType: ADDITIONAL_TYPE, version: (last._max.version ?? 0) + 1, status: "DRAFT", source: "MANUAL",
+      additionalRequest: { create: { dealerType: input.dealerType, planType: input.planType, seasonMonthId, monthName: month?.name ?? null } },
+    }, select: { id: true } });
+    return { planId: plan.id };
+  }, REQUEST_TRANSACTION);
+}
+
+async function editableRequest(tx: Tx, ctx: AuthContext, planId: string, refused: "owner_only_add" | "owner_only_remove") {
+  const plan = await lockSeasonPlan(tx, planId);
+  if (!plan || plan.planningType !== ADDITIONAL_TYPE) throw labeledError(404, "sales_planning.additional.error.not_found");
+  if (!isPlanOwner(ctx, plan.officerId)) throw labeledError(403, err(refused));
+  if (plan.lifecycleState !== "ACTIVE" || !editable.includes(plan.status)) throw labeledError(409, "sales_planning.additional.error.not_removable");
+  return plan;
+}
+
+/** The dealers this request may use. */
+async function candidateDealers(db: Tx, plan: Pick<Plan, "seasonId" | "officerId">, meta: RequestMeta): Promise<{ id: string; name: string }[]> {
+  const resolved = await resolveTarget(db, plan.seasonId, plan.officerId, meta);
+  if ("issue" in resolved) return [];
+  if (meta.dealerType === "EXISTING") return (await planDealers(db, resolved.target.planId, plan.officerId)).filter(isExistingDealer(meta.planType)).map(dealer => ({ id: dealer.dealerId, name: dealer.name }));
+  // New until the first seasonal target: an empty row, or an approved monthly-only addition, does not end that.
+  const planned = new Set((await planDealers(db, resolved.target.basePlanId, plan.officerId)).filter(dealer => dealer.hasSeasonal).map(dealer => dealer.dealerId));
+  return (await eligibleAppointments(db, plan.officerId)).filter(dealer => !planned.has(dealer.id));
+}
+
+export async function requestDealerOptions(ctx: AuthContext, planId: string) {
+  const plan = await prisma.seasonPlan.findFirst({ where: inOpenPlanningPeriod("seasonPlan", { id: planId, planningType: ADDITIONAL_TYPE }), select: { seasonId: true, officerId: true, additionalRequest: { select: metaSelect } } });
+  if (!plan || !isPlanOwner(ctx, plan.officerId)) throw labeledError(404, "sales_planning.additional.error.not_found");
+  const dealers = await candidateDealers(prisma, plan, asMeta(plan.additionalRequest));
+  const aliases = await loadDealerAliasNameMap(dealers.map(dealer => dealer.id));
+  return dealers.map(dealer => ({ id: dealer.id, name: aliases.get(dealer.id) ?? dealer.name })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Open a dealer on the request: its official products and the catalogue, each with a zero addition. */
+export async function addAdditionalDealer(ctx: AuthContext, planId: string, dealerId: string) {
+  return prisma.$transaction(async tx => {
+    const plan = await editableRequest(tx, ctx, planId, "owner_only_add");
+    const present = await tx.planDealer.findUnique({ where: { seasonPlanId_dealerId: { seasonPlanId: planId, dealerId } }, select: { id: true } });
+    if (present) return { planId, dealerId };
+    const meta = await loadMeta(tx, planId);
+    const resolved = await resolveTarget(tx, plan.seasonId, plan.officerId, meta);
+    if ("issue" in resolved) throw issueError(resolved.issue);
+    if (!(await candidateDealers(tx, plan, meta)).some(dealer => dealer.id === dealerId)) {
+      throw labeledError(422, meta.dealerType === "NEW" ? "sales_planning.additional.error.not_eligible" : "sales_planning.additional.error.not_existing");
+    }
+    const [products, official] = await Promise.all([planningProductsForOfficer(plan.officerId, tx), loadOfficial(tx, resolved.target, [dealerId])]);
+    const lines = new Map(products.map(product => [product.productId, { rate: product.rate, nbvPercent: product.nbvPercent }]));
+    for (const [productId, line] of official.get(dealerId) ?? []) {
+      // The approved line keeps its own price; a product already planned stays available even if it has left the catalogue.
+      const planned = !!line.current || line.seasonTarget > 0;
+      if (planned ? line.productActive : meta.planType === "MONTHLY" && lines.has(productId)) lines.set(productId, line.stored);
+    }
+    const created = await tx.planDealer.create({ data: { seasonPlanId: planId, dealerId }, select: { id: true } });
+    await tx.planLine.createMany({ data: [...lines].map(([productId, price]) => ({ planDealerId: created.id, productId, rateSnapshot: price.rate, nbvPercentSnapshot: price.nbvPercent })) });
+    await tx.seasonPlan.update({ where: { id: planId }, data: { lastSavedAt: new Date() } });
+    return { planId, dealerId };
+  }, REQUEST_TRANSACTION);
 }
 
 export async function removeAdditionalDealer(ctx: AuthContext, planId: string, dealerId: string) {
   return prisma.$transaction(async tx => {
-    const plan = await lockSeasonPlan(tx, planId);
-    if (!plan || plan.planningType !== ADDITIONAL_TYPE) throw labeledError(404, "sales_planning.additional.error.not_found");
-    if (!isPlanOwner(ctx, plan.officerId)) throw labeledError(403, "sales_planning.additional.error.owner_only_remove");
-    if (plan.lifecycleState !== "ACTIVE" || !editable.includes(plan.status)) {
-      throw labeledError(409, "sales_planning.additional.error.not_removable");
-    }
+    await editableRequest(tx, ctx, planId, "owner_only_remove");
     await tx.planDealer.deleteMany({ where: { seasonPlanId: planId, dealerId } });
     return { removed: true };
   });
 }
 
-/** Copy approved inputs into the real Seasonal Plan, preserving existing monthly allocations and sales. */
-async function applyDealerTarget(tx: Tx, parentId: string, source: DealerPlan, preserveExisting: boolean) {
-  const existing = await tx.planDealer.findUnique({
-    where: { seasonPlanId_dealerId: { seasonPlanId: parentId, dealerId: source.dealerId } }, include: linesInclude,
-  });
-  if (existing && hasTarget(existing)) {
-    if (preserveExisting) return;
-    throw labeledError(409, "sales_planning.additional.error.target_conflict");
-  }
-  if (!existing) {
-    await tx.planDealer.create({ data: {
-      seasonPlanId: parentId, dealerId: source.dealerId,
-      lines: { create: source.lines.map(line => ({
-        productId: line.productId, rateSnapshot: line.rateSnapshot, nbvPercentSnapshot: line.nbvPercentSnapshot,
-        inputMode: line.inputMode, inputValue: line.inputValue,
-        packs: { create: line.packs.map(pack => ({ packSizeId: pack.packSizeId, quantity: pack.quantity })) },
-      })) },
-    } });
-    return;
-  }
-  const target = await tx.planDealer.upsert({
-    where: { seasonPlanId_dealerId: { seasonPlanId: parentId, dealerId: source.dealerId } },
-    create: { seasonPlanId: parentId, dealerId: source.dealerId },
-    update: { fromMonthlyPlan: false, noPlan: false, noPlanReason: null },
-    select: { id: true },
-  });
-  if (!source.lines.length) return;
-  // Legacy appointments often already seeded empty rows in the original plan. Upsert all line inputs
-  // together, retaining the stable line IDs and any attached MonthlyEntry rows.
-  await tx.$executeRaw(Prisma.sql`
-    INSERT INTO "PlanLine" ("id", "planDealerId", "productId", "rateSnapshot", "nbvPercentSnapshot", "inputMode", "inputValue", "isAdditional", "isAutoAdded")
-    VALUES ${Prisma.join(source.lines.map(line => Prisma.sql`
-      (${randomUUID()}, ${target.id}, ${line.productId}, ${line.rateSnapshot}, ${line.nbvPercentSnapshot}, ${line.inputMode}, ${line.inputValue}, false, false)`))}
-    ON CONFLICT ("planDealerId", "productId") DO UPDATE SET
-      "rateSnapshot" = EXCLUDED."rateSnapshot", "nbvPercentSnapshot" = EXCLUDED."nbvPercentSnapshot",
-      "inputMode" = EXCLUDED."inputMode", "inputValue" = EXCLUDED."inputValue",
-      "isAdditional" = false, "isAutoAdded" = false
-  `);
-  const lines = await tx.planLine.findMany({
-    where: { planDealerId: target.id, productId: { in: source.lines.map(line => line.productId) } },
-    select: { id: true, productId: true },
-  });
-  const byProduct = new Map(lines.map(line => [line.productId, line.id]));
-  await tx.planLinePack.deleteMany({ where: { planLineId: { in: lines.map(line => line.id) } } });
-  const packs = source.lines.flatMap(line => line.packs.map(pack => ({
-    planLineId: byProduct.get(line.productId)!, packSizeId: pack.packSizeId, quantity: pack.quantity,
-  })));
-  if (packs.length) await tx.planLinePack.createMany({ data: packs });
+/* ------------------------------- Request detail ---------------------------- */
 
+/** What an approved request was added to, kept so its figures still read as they were approved after the plan changes again. */
+type ApprovedFrom = Record<string, { current: number; packs: Record<string, number>; rate: number; nbvPercent: number }>;
+const figureKey = (dealerId: string, productId: string) => `${dealerId}|${productId}`;
+
+/** The current approved figures and reasons beside each requested addition, for the officer and the approver. */
+export async function additionalRequestView(plan: Plan & { status: PlanStatus; approvedAt: Date | null; submittedAt: Date | null; season: { seasonalMode: string } }) {
+  const meta = await loadMeta(prisma, plan.id);
+  const decision = plan.status === "RETURNED" || plan.status === "REJECTED" ? await prisma.approvalAction.findFirst({
+    where: { seasonPlanId: plan.id, action: { in: ["RETURN", "REJECT"] } }, orderBy: { createdAt: "desc" },
+    select: { remarks: true, createdAt: true, actor: { select: { name: true } } },
+  }) : null;
+  const request = {
+    dealerType: meta.dealerType, planType: meta.planType, monthName: meta.monthName, approvedAt: plan.approvedAt?.toISOString() ?? null,
+    decision: decision && { remarks: decision.remarks, by: decision.actor.name, at: decision.createdAt.toISOString() },
+  };
+  if (plan.status === "APPROVED") {
+    const from = (meta.approvedFrom ?? {}) as unknown as ApprovedFrom;
+    const saved = Object.values(from);
+    const lines = await prisma.planLine.findFirst({ where: { planDealer: { seasonPlanId: plan.id }, inputValue: { gt: 0 } }, select: { inputMode: true } });
+    return {
+      request: { ...request, issues: [] as RequestIssue[] }, extraPackIds: [...new Set(saved.flatMap(line => Object.keys(line.packs)))],
+      // The unit it was approved in, whatever the season uses now.
+      mode: (lines?.inputMode ?? (meta.planType === "SEASONAL" ? "PACK_SIZE" : "TOTAL_QUANTITY")) as PlanningMode,
+      lineOf: (dealerId: string, productId: string) => from[figureKey(dealerId, productId)] ?? null,
+    };
+  }
+  const { issues, target, official } = await evaluate(prisma, plan, meta, false);
+  const season = target ? null : await prisma.season.findUnique({ where: { id: plan.seasonId }, select: { seasonalMode: true, monthlyMode: true } });
+  return {
+    request: { ...request, issues }, mode: target?.mode ?? requestMode(meta.planType, season!.seasonalMode as PlanningMode, season!.monthlyMode as PlanningMode),
+    extraPackIds: [...new Set([...official.values()].flatMap(lines => [...lines.values()].flatMap(line => Object.entries(line.packs).filter(([, quantity]) => quantity > 0).map(([id]) => id))))],
+    lineOf: (dealerId: string, productId: string) => {
+      const line = official.get(dealerId)?.get(productId);
+      if (!line) return null;
+      const priced = !!line.current || line.seasonTarget > 0 || meta.planType === "MONTHLY";
+      return { current: line.current ?? 0, packs: line.packs, ...(priced ? { rate: line.stored.rate, nbvPercent: line.stored.nbvPercent } : {}),
+        month: target?.monthId ? { seasonTarget: line.seasonTarget, plannedAllMonths: line.plannedAllMonths, seasonSales: line.seasonSales, monthSales: line.monthSales } : undefined };
+    },
+  };
 }
+
+/* --------------------------------- Submission ------------------------------ */
+
+/** Existing dealers that were only looked at are dropped; anything else unfinished or no longer allowed stops the submission with its reason. */
+export async function prepareAdditionalSubmission(tx: Tx, plan: Plan) {
+  const meta = await loadMeta(tx, plan.id);
+  const evaluation = await evaluate(tx, plan, meta, true);
+  if (evaluation.issues[0]) throw issueError(evaluation.issues[0]);
+  const unused = evaluation.dealers.filter(dealer => !asked(dealer).length).map(dealer => dealer.id);
+  if (unused.length) await tx.planDealer.deleteMany({ where: { id: { in: unused } } });
+}
+
+/* ---------------------------------- Approval ------------------------------- */
 
 /**
  * If the dealer already made sales while awaiting approval, use the same stored coverage
  * precedence as Territory Plan. Insert missing monthly actuals without overwriting saved allocations
  * or previously published actuals. A later ordinary Sales Upload/Tally refresh remains authoritative.
+ * `onlyLines` limits this to the lines a request just created (a product added to an existing dealer).
  */
-async function seedRecordedSales(tx: Tx, seasonId: string, parentId: string, dealerIds: string[]) {
+async function seedRecordedSales(tx: Tx, seasonId: string, parentId: string, dealerIds: string[], onlyLines?: ReadonlySet<string>) {
+  if (!dealerIds.length || onlyLines?.size === 0) return;
   const season = await tx.season.findUnique({ where: { id: seasonId }, select: {
     startMonth: true, startYear: true, endMonth: true, endYear: true,
     months: { select: { id: true, name: true, order: true, calendarMonth: true, calendarYear: true } },
@@ -263,52 +500,176 @@ async function seedRecordedSales(tx: Tx, seasonId: string, parentId: string, dea
       missing.set(JSON.stringify([dealer.id, actual.productId]), { planDealerId: dealer.id, productId: actual.productId, isAutoAdded: true });
     }
   }
-  if (missing.size) await tx.planLine.createMany({ data: [...missing.values()], skipDuplicates: true });
+  if (missing.size && !onlyLines) await tx.planLine.createMany({ data: [...missing.values()], skipDuplicates: true });
   const lines = await tx.planLine.findMany({ where: { planDealer: { seasonPlanId: parentId, dealerId: { in: dealerIds } } },
     select: { id: true, productId: true, planDealer: { select: { dealerId: true } } } });
   const lineByProduct = new Map(lines.map(line => [JSON.stringify([line.planDealer.dealerId, line.productId]), line.id]));
   const entries = actuals.flatMap(actual => {
     const id = lineByProduct.get(JSON.stringify([actual.dealerId, actual.productId]));
-    return id ? [{ planLineId: id, seasonMonthId: actual.monthId, saleQty: Math.round(Number(actual.quantity)), saleValue: actual.amount }] : [];
+    return id && (!onlyLines || onlyLines.has(id)) ? [{ planLineId: id, seasonMonthId: actual.monthId, saleQty: Math.round(Number(actual.quantity)), saleValue: actual.amount }] : [];
   });
   if (entries.length) await tx.monthlyEntry.createMany({ data: entries, skipDuplicates: true });
 }
 
-/** Final approval and integration run in the same transaction, so a retry never adds quantities twice. */
-export async function validateAdditionalDealers(tx: Tx, plan: { id: string; seasonId: string; officerId: string }) {
-  const dealers = await tx.planDealer.findMany({ where: { seasonPlanId: plan.id }, include: linesInclude });
-  const eligible = new Set((await eligibleAppointments(tx, plan.officerId)).map(dealer => dealer.id));
-  if (!dealers.length || dealers.some(dealer => !eligible.has(dealer.dealerId) || dealer.noPlan || !hasTarget(dealer))) {
-    throw labeledError(422, "sales_planning.additional.error.invalid_batch");
+/** Add one dealer's requested quantities to an official Seasonal Plan, keeping line ids, monthly targets and recorded sales. */
+async function addSeasonalTargets(tx: Tx, planId: string, source: { dealerId: string; lines: RequestLine[] }) {
+  const requested = asked(source);
+  const existing = await tx.planDealer.findUnique({ where: { seasonPlanId_dealerId: { seasonPlanId: planId, dealerId: source.dealerId } }, select: { id: true, noPlan: true } });
+  const dealer = existing ?? await tx.planDealer.create({ data: { seasonPlanId: planId, dealerId: source.dealerId }, select: { id: true, noPlan: true } });
+  if (existing) await tx.planDealer.update({ where: { id: dealer.id }, data: { fromMonthlyPlan: false, noPlan: false, noPlanReason: null } });
+  if (existing?.noPlan) {
+    // Quantities left under No Plan were not approved targets; clearing the mark must not bring them back.
+    await tx.planLine.updateMany({ where: { planDealerId: dealer.id }, data: { inputMode: null, inputValue: null } });
+    await tx.planLinePack.deleteMany({ where: { planLine: { planDealerId: dealer.id } } });
   }
-  return dealers;
+  const before = new Map((await tx.planLine.findMany({ where: { planDealerId: dealer.id }, select: officialLineSelect })).map(line => [line.productId, line]));
+  // A dealer new to the plan gets the same product list as any seasonal dealer; otherwise only the requested products are added.
+  const missing = (existing ? requested : source.lines).filter(line => !before.has(line.productId));
+  if (missing.length) await tx.planLine.createMany({ data: missing.map(line => ({ planDealerId: dealer.id, productId: line.productId, rateSnapshot: line.rateSnapshot, nbvPercentSnapshot: line.nbvPercentSnapshot })) });
+  const lines = new Map((await tx.planLine.findMany({ where: { planDealerId: dealer.id }, select: { id: true, productId: true } })).map(line => [line.productId, line.id]));
+  for (const line of requested) {
+    const id = lines.get(line.productId)!;
+    const row = before.get(line.productId);
+    const change = seasonalChange(row ? officialLine(row, false, { monthId: null, mode: "TOTAL_QUANTITY" }).stored : null, addition(line));
+    if (!change) throw labeledError(409, "sales_planning.additional.error.changed");
+    await tx.planLine.update({ where: { id }, data: { isAdditional: false, isAutoAdded: false } });
+    if (change.kind === "set") {
+      const pack = change.mode === "PACK_SIZE";
+      await tx.planLine.update({ where: { id }, data: { rateSnapshot: line.rateSnapshot, nbvPercentSnapshot: line.nbvPercentSnapshot, inputMode: pack ? null : change.mode, inputValue: pack ? null : change.value } });
+      await tx.planLinePack.deleteMany({ where: { planLineId: id } });
+      if (pack) await tx.planLinePack.createMany({ data: Object.entries(change.packs).map(([packSizeId, quantity]) => ({ planLineId: id, packSizeId, quantity })) });
+    } else if (change.kind === "add-packs") {
+      // Increments in the database, so an administrator's correction saved at the same moment is never overwritten.
+      for (const [packSizeId, quantity] of Object.entries(change.packs)) await tx.planLinePack.upsert({
+        where: { planLineId_packSizeId: { planLineId: id, packSizeId } }, create: { planLineId: id, packSizeId, quantity }, update: { quantity: { increment: quantity } },
+      });
+    } else if (change.kind === "add-value") await tx.planLine.update({ where: { id }, data: { inputValue: { increment: change.value } } });
+    else await tx.planLine.update({ where: { id }, data: { inputMode: change.mode, inputValue: change.value } });
+  }
+  return { isNew: !existing, createdLines: missing.map(line => lines.get(line.productId)!) };
 }
 
-export async function applyAdditionalApproval(tx: Tx, plan: { id: string; seasonId: string; officerId: string }, ctx: AuthContext) {
-  const base = await tx.seasonPlan.findFirst({ where: activeSeasonal(plan.seasonId, plan.officerId), select: { id: true } });
-  const lockedBase = base && await lockSeasonPlan(tx, base.id);
-  if (!base || !lockedBase || lockedBase.status !== "APPROVED" || lockedBase.lifecycleState !== "ACTIVE") throw labeledError(409, "sales_planning.additional.error.seasonal_required");
-  const dealers = await validateAdditionalDealers(tx, plan);
-  for (const dealer of dealers) await applyDealerTarget(tx, base.id, dealer, false);
-  await seedRecordedSales(tx, plan.seasonId, base.id, dealers.map(dealer => dealer.dealerId));
-  await tx.seasonPlan.update({ where: { id: base.id }, data: { lastSavedAt: new Date() } });
+/** Make a dealer and its requested products available on the plan a month belongs to, without giving them a seasonal target. */
+async function openMonthlyLines(tx: Tx, planId: string, source: { dealerId: string; lines: RequestLine[] }) {
+  const existing = await tx.planDealer.findUnique({ where: { seasonPlanId_dealerId: { seasonPlanId: planId, dealerId: source.dealerId } }, select: { id: true, lines: { select: { productId: true } } } });
+  const dealer = existing ?? await tx.planDealer.create({ data: { seasonPlanId: planId, dealerId: source.dealerId }, select: { id: true } });
+  const present = new Set(existing?.lines.map(line => line.productId));
+  const missing = (existing ? asked(source) : source.lines).filter(line => !present.has(line.productId));
+  // Same rows Monthly Planning makes: Add Dealer seeds the catalogue at zero, Add Product adds an additional line.
+  if (missing.length) await tx.planLine.createMany({ data: missing.map(line => ({ planDealerId: dealer.id, productId: line.productId, rateSnapshot: line.rateSnapshot, nbvPercentSnapshot: line.nbvPercentSnapshot, isAdditional: !!existing })) });
+  const lines = new Map((await tx.planLine.findMany({ where: { planDealerId: dealer.id }, select: { id: true, productId: true } })).map(line => [line.productId, line.id]));
+  return { isNew: !existing, lines, createdLines: missing.map(line => lines.get(line.productId)!) };
+}
+
+async function addMonthlyTargets(tx: Tx, monthId: string, mode: PlanningMode, source: { lines: RequestLine[] }, lines: Map<string, string>) {
+  for (const line of asked(source)) {
+    const value = storedValue(addition(line));
+    const id = lines.get(line.productId)!;
+    if (mode === "TOTAL_QUANTITY") {
+      await tx.monthlyEntry.upsert({ where: { planLineId_seasonMonthId: { planLineId: id, seasonMonthId: monthId } },
+        create: { planLineId: id, seasonMonthId: monthId, planQty: value }, update: { planQty: { increment: value } } });
+    } else {
+      // planValue may be empty, and empty + n is empty in SQL, so the sum treats it as zero.
+      await tx.$executeRaw(Prisma.sql`
+        INSERT INTO "MonthlyEntry" ("id", "planLineId", "seasonMonthId", "inputMode", "planValue", "updatedAt")
+        VALUES (${randomUUID()}, ${id}, ${monthId}, ${mode}, ${String(round4(value))}::numeric, NOW())
+        ON CONFLICT ("planLineId", "seasonMonthId") DO UPDATE SET "inputMode" = EXCLUDED."inputMode",
+          "planValue" = COALESCE("MonthlyEntry"."planValue", 0) + EXCLUDED."planValue", "updatedAt" = NOW()`);
+    }
+  }
+}
+
+/** The same conditions as at submission, for a reviewer who is not the last one. */
+export async function assertAdditionalApprovable(tx: Tx, plan: Plan) {
+  const { issues } = await evaluate(tx, plan, await loadMeta(tx, plan.id), true);
+  if (issues[0]) throw issueError(issues[0]);
+}
+
+/**
+ * Final approval: recheck, then add. The caller holds the officer/season lock and the request's row lock and has confirmed it is still pending, so
+ * two requests for the same product are applied one after the other and a repeated approval never reaches this point.
+ */
+export async function applyAdditionalApproval(tx: Tx, plan: Plan & { version: number }, ctx: AuthContext) {
+  const meta = await loadMeta(tx, plan.id);
+  const resolved = await resolveTarget(tx, plan.seasonId, plan.officerId, meta);
+  if ("issue" in resolved) throw issueError(resolved.issue);
+  const { target } = resolved;
+  const locked = await lockSeasonPlan(tx, target.planId);
+  if (!locked || locked.status !== "APPROVED" || locked.lifecycleState !== "ACTIVE") throw issueError({ code: "seasonal_required", vars: {} });
+  if (target.monthlyPlanId) {
+    // Holding the month keeps it from closing between this check and the change.
+    await tx.$queryRaw`SELECT "id" FROM "SeasonMonth" WHERE "id" = ${target.monthId} FOR SHARE`;
+    const monthly = await lockMonthlyPlan(tx, target.monthlyPlanId);
+    if (!monthly) throw issueError({ code: "month_closed", vars: { month: meta.monthName ?? "" } });
+    if (monthly.status !== "APPROVED") throw issueError({ code: "month_not_approved", vars: { month: meta.monthName ?? "" } });
+  }
+  const { issues, dealers, official } = await evaluate(tx, plan, meta, true);
+  if (issues[0]) throw issueError(issues[0]);
+
+  const from: ApprovedFrom = {};
+  for (const dealer of dealers) for (const line of dealer.lines) {
+    const current = official.get(dealer.dealerId)?.get(line.productId);
+    if (!current?.current && !storedValue(addition(line))) continue;
+    const official_ = current && (current.current || current.seasonTarget > 0 || target.monthId) ? current.stored : null;
+    from[figureKey(dealer.dealerId, line.productId)] = { current: current?.current ?? 0, packs: current?.packs ?? {},
+      rate: official_?.rate ?? num(line.rateSnapshot), nbvPercent: official_?.nbvPercent ?? num(line.nbvPercentSnapshot) };
+  }
+
+  const added: string[] = [], createdLines = new Set<string>();
+  const months: (() => Promise<void>)[] = [];
+  for (const dealer of dealers) {
+    if (target.monthId) {
+      const opened = await openMonthlyLines(tx, target.planId, dealer);
+      if (opened.isNew || meta.dealerType === "NEW") added.push(dealer.dealerId); else opened.createdLines.forEach(id => createdLines.add(id));
+      months.push(() => addMonthlyTargets(tx, target.monthId!, target.mode, dealer, opened.lines));
+    } else {
+      const changed = await addSeasonalTargets(tx, target.planId, dealer);
+      if (changed.isNew || meta.dealerType === "NEW") added.push(dealer.dealerId); else changed.createdLines.forEach(id => createdLines.add(id));
+    }
+  }
+  // Recorded sales first: they create the month's entry, which the target is then added to.
+  await seedRecordedSales(tx, plan.seasonId, target.planId, added);
+  await seedRecordedSales(tx, plan.seasonId, target.planId, dealers.map(dealer => dealer.dealerId).filter(id => !added.includes(id)), createdLines);
+  for (const apply of months) await apply();
+
+  const now = new Date();
+  if (target.monthlyPlanId) {
+    await tx.monthlyPlanDealer.updateMany({ where: { monthlyPlanId: target.monthlyPlanId, dealerId: { in: dealers.map(dealer => dealer.dealerId) }, noPlan: true }, data: { noPlan: false, noPlanReason: null } });
+    await tx.monthlyPlan.update({ where: { id: target.monthlyPlanId }, data: { lastSavedAt: now } });
+  } else await tx.seasonPlan.update({ where: { id: target.planId }, data: { lastSavedAt: now } });
+  // A request from before the redesign has no row yet; it gets one so its approved figures are kept too.
+  await tx.additionalRequest.upsert({ where: { seasonPlanId: plan.id }, update: { approvedFrom: from }, create: { seasonPlanId: plan.id, dealerType: meta.dealerType, planType: meta.planType, approvedFrom: from } });
   await tx.approvalAction.create({ data: {
-    seasonPlanId: base.id, actorId: ctx.userId, action: "APPROVE", fromStatus: "APPROVED", toStatus: "APPROVED",
-    remarks: `Added ${dealers.length} dealer(s) from approved Additional Plan batch ${plan.id}.`,
+    ...(target.monthlyPlanId ? { monthlyPlanId: target.monthlyPlanId } : { seasonPlanId: target.planId }),
+    actorId: ctx.userId, action: "APPROVE", fromStatus: "APPROVED", toStatus: "APPROVED",
+    remarks: `Additional Plan request ${plan.version}: added targets for ${dealers.length} dealer(s).`,
   } });
 }
 
-/** A seasonal revision created before a supplement was approved must inherit the approved target. */
-export async function carryAdditionalTargets(tx: Tx, plan: { id: string; seasonId: string; officerId: string }) {
-  const batches = await tx.seasonPlan.findMany({
-    where: { ...baseScope(plan.seasonId, plan.officerId), planningType: ADDITIONAL_TYPE, status: "APPROVED" },
-    include: { dealers: { include: linesInclude } },
+/**
+ * A new seasonal version becoming the official plan. A revision is a copy of the approved version, so it already holds every addition approved
+ * before it was opened, as the officer has since edited it; only additions approved after that are still missing, and are added once. A plan that
+ * is not a copy (an import, or a fresh plan) states its own figures and only regains new dealers it does not mention.
+ */
+export async function carryAdditionalTargets(tx: Tx, plan: Plan) {
+  const version = await tx.seasonPlan.findUnique({ where: { id: plan.id }, select: { createdAt: true, supersedesId: true, dealers: { select: { dealerId: true, noPlan: true } } } });
+  const requests = await tx.seasonPlan.findMany({
+    where: { seasonId: plan.seasonId, officerId: plan.officerId, planningType: ADDITIONAL_TYPE, status: "APPROVED", approvedAt: { not: null } },
+    include: { additionalRequest: { select: metaSelect }, dealers: { include: { lines: { include: { packs: true } } } } }, orderBy: { approvedAt: "asc" },
   });
-  const dealerIds = [...new Set(batches.flatMap(batch => batch.dealers.map(dealer => dealer.dealerId)))];
-  const owners = await getCurrentOwnerByDealer(dealerIds, tx);
-  for (const batch of batches) {
-    for (const dealer of batch.dealers) {
-      if (owners.get(dealer.dealerId) === plan.officerId) await applyDealerTarget(tx, plan.id, dealer, true);
+  // Monthly additions stay with the month's own approved plan.
+  const seasonal = requests.filter(request => asMeta(request.additionalRequest).planType === "SEASONAL");
+  if (!version || !seasonal.length) return;
+  const owners = await getCurrentOwnerByDealer(seasonal.flatMap(request => request.dealers.map(dealer => dealer.dealerId)), tx);
+  const planned = new Set((await planDealers(tx, plan.id, plan.officerId)).filter(dealer => dealer.hasSeasonal).map(dealer => dealer.dealerId));
+  const noPlan = new Set(version.dealers.filter(dealer => dealer.noPlan).map(dealer => dealer.dealerId));
+  for (const request of seasonal) {
+    const later = request.approvedAt! > version.createdAt;
+    if (!later && version.supersedesId) continue;
+    for (const dealer of request.dealers) {
+      if (owners.get(dealer.dealerId) !== plan.officerId || noPlan.has(dealer.dealerId)) continue;
+      if (!later && (planned.has(dealer.dealerId) || asMeta(request.additionalRequest).dealerType !== "NEW")) continue;
+      if (asked(dealer).length) await addSeasonalTargets(tx, plan.id, dealer);
     }
   }
 }

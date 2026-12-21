@@ -19,7 +19,8 @@ const ACTION_LABELS: Record<string, string> = {
   AUTHORIZE_REVISION: "Revision authorized",
 };
 
-export function PlanHistory({ planId }: { planId: string }) {
+/** timelineOnly: an Additional Plan request has no versions; its numbered siblings are separate requests. */
+export function PlanHistory({ planId, timelineOnly = false }: { planId: string; timelineOnly?: boolean }) {
   const { data, isLoading } = useQuery<{ versions: VersionItem[]; timeline: TimelineItem[] }>({
     queryKey: ["plan-history", planId],
     queryFn: () => api.get(`/api/planning/season-plans/${planId}/history`),
@@ -30,7 +31,7 @@ export function PlanHistory({ planId }: { planId: string }) {
 
   return (
     <div className="space-y-6">
-      <section>
+      {!timelineOnly && <section>
         <h3 className="mb-2 text-sm font-semibold">Versions</h3>
         <div className="flex flex-wrap gap-2">
           {data.versions.map((v) => (
@@ -49,7 +50,7 @@ export function PlanHistory({ planId }: { planId: string }) {
             </Link>
           ))}
         </div>
-      </section>
+      </section>}
 
       <section>
         <h3 className="mb-2 text-sm font-semibold">Status timeline</h3>

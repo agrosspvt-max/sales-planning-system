@@ -32,7 +32,7 @@ import {
 } from "@/features/notifications/service.server";
 import { assembleWorkbookLine, type PlanningMode, type WorkbookLine } from "@/lib/calc";
 import { labeledError } from "@/features/labels/labeled-error";
-import { ADDITIONAL_TYPE, applyAdditionalApproval, carryAdditionalTargets, lockAdditionalScope, validateAdditionalDealers } from "./additional-plan.server";
+import { ADDITIONAL_TYPE, additionalRequestView, applyAdditionalApproval, assertAdditionalApprovable, carryAdditionalTargets, lockAdditionalScope, prepareAdditionalSubmission } from "./additional-plan.server";
 import { assertLifecycleEditable, officerVisibilityWhere, isHiddenFromOfficer } from "./lifecycle.server";
 
 const EDITABLE: PlanStatus[] = [PlanStatus.DRAFT, PlanStatus.RETURNED, PlanStatus.REJECTED];
@@ -94,7 +94,9 @@ async function finalizeApproval(
 ) {
   if (plan.planningType === "SEASONAL") {
     await lockAdditionalScope(tx, plan.seasonId, plan.officerId);
-    await carryAdditionalTargets(tx, plan);
+    // Read after the lock: a second approval of the same version must not add the carried targets again.
+    const current = await tx.seasonPlan.findUnique({ where: { id: plan.id }, select: { status: true } });
+    if (current?.status !== PlanStatus.APPROVED) await carryAdditionalTargets(tx, plan);
   }
   await tx.seasonPlan.updateMany({
     where: {
@@ -426,20 +428,12 @@ export async function getPlanDetail(ctx: AuthContext, planId: string) {
     loadDealerMarkerMap(dealerIds),
   ]);
 
-  // The approved supplemental batch retains its own target inputs. Its actual sales and
-  // monthly allocations are recorded on the active Seasonal Plan, so read those live figures
-  // from the merged dealer/product lines when viewing the Additional Plan history.
-  const supplementalActuals = new Map<string, { planQty: number; saleQty: number; saleValue: unknown }[]>();
-  if (plan.planningType === ADDITIONAL_TYPE && plan.status === PlanStatus.APPROVED) {
-    const parentLines = await prisma.planLine.findMany({
-      where: { planDealer: { dealerId: { in: dealerIds }, seasonPlan: {
-        seasonId: plan.seasonId, officerId: plan.officerId, planningType: "SEASONAL",
-        status: "APPROVED", isActiveVersion: true, lifecycleState: "ACTIVE",
-      } } },
-      select: { productId: true, planDealer: { select: { dealerId: true } },
-        monthlyEntries: { select: { planQty: true, saleQty: true, saleValue: true } } },
-    });
-    for (const line of parentLines) supplementalActuals.set(JSON.stringify([line.planDealer.dealerId, line.productId]), line.monthlyEntries);
+  // An Additional Plan request holds only the requested additions; the figures it adds to come from the official plan.
+  const additional = plan.planningType === ADDITIONAL_TYPE ? await additionalRequestView(plan) : null;
+  const missingPacks = (additional?.extraPackIds ?? []).filter((id) => !columnPacks.some((pack) => pack.id === id));
+  if (missingPacks.length) {
+    columnPacks.push(...await prisma.packSize.findMany({ where: { id: { in: missingPacks } }, select: { id: true, name: true, displayOrder: true } }));
+    columnPacks.sort((a, b) => a.displayOrder - b.displayOrder);
   }
 
   const isOwner = isPlanOwner(ctx, plan.officerId);
@@ -471,7 +465,8 @@ export async function getPlanDetail(ctx: AuthContext, planId: string) {
     canEdit,
     canAdminEdit,
     // Planning mode saved on THIS season (never the current global default) — Section 38.
-    seasonalMode: plan.season.seasonalMode as PlanningMode,
+    seasonalMode: additional?.mode ?? plan.season.seasonalMode as PlanningMode,
+    additional: additional?.request,
     // Columns: canonical planning packs + any pack with stored data in this plan (workbook order).
     packSizes: columnPacks.map((ps) => ({ id: ps.id, name: ps.name })),
     // Approved markers travel with the authorized plan, not a separate client metadata request.
@@ -488,7 +483,8 @@ export async function getPlanDetail(ctx: AuthContext, planId: string) {
         lines: pd.lines
           .sort((a, b) => a.product.name.localeCompare(b.product.name))
           .map((l) => {
-            const monthlyEntries = supplementalActuals.get(JSON.stringify([pd.dealerId, l.productId])) ?? l.monthlyEntries;
+            const { monthlyEntries } = l;
+            const official = additional?.lineOf(pd.dealerId, l.productId);
             return {
               planLineId: l.id,
               productId: l.productId,
@@ -504,8 +500,10 @@ export async function getPlanDetail(ctx: AuthContext, planId: string) {
               isAutoAdded: (l as { isAutoAdded?: boolean }).isAutoAdded ?? false,
               // Planning pricing is the price FROZEN on the line (rateSnapshot), set from the Group
               // Catalogue at creation; falls back to the live Master price for legacy/unset lines.
-              rate: num((l as { rateSnapshot?: unknown }).rateSnapshot ?? l.product.rate),
-              nbvPercent: num((l as { nbvPercentSnapshot?: unknown }).nbvPercentSnapshot ?? l.product.nbvPercent),
+              // An addition to an approved line is valued at that line's own price.
+              rate: official?.rate ?? num((l as { rateSnapshot?: unknown }).rateSnapshot ?? l.product.rate),
+              nbvPercent: official?.nbvPercent ?? num((l as { nbvPercentSnapshot?: unknown }).nbvPercentSnapshot ?? l.product.nbvPercent),
+              approved: additional ? { current: official?.current ?? 0, packs: official?.packs ?? {}, month: official && "month" in official ? official.month : undefined } : undefined,
               // Planning Configuration: how this line was stored (null => PACK_SIZE).
               inputMode: (l.inputMode as PlanningMode | null) ?? null,
               inputValue: l.inputValue !== null ? num(l.inputValue) : null,
@@ -744,7 +742,7 @@ export async function submitPlan(ctx: AuthContext, planId: string) {
     if (!EDITABLE.includes(plan.status)) throw new ApiError(409, "This plan cannot be submitted in its current state");
     assertLifecycleEditable(plan.lifecycleState);
     if (plan.seasonStatus !== SeasonStatus.OPEN) throw new ApiError(422, "The season is closed; plans cannot be created or edited"); // V5
-    if (plan.planningType === ADDITIONAL_TYPE) await validateAdditionalDealers(tx, plan);
+    if (plan.planningType === ADDITIONAL_TYPE) await prepareAdditionalSubmission(tx, plan);
 
     // Use the SAME eligibility rule as the seasonal view/draft (loadPlan): only currently plannable dealers (Active, non-Defaulter) must be accounted
     // for. An Inactive/Defaulter dealer is hidden from the planning UI, so it must not count as "required" here — otherwise a deactivated dealer that
@@ -865,6 +863,7 @@ export async function approvePlan(ctx: AuthContext, planId: string) {
       }
       const next = locked.status === "PENDING_RM" && !isAdministrativeRole(ctx.role) ? PlanStatus.PENDING_ADMIN : PlanStatus.APPROVED;
       if (next === PlanStatus.APPROVED) await applyAdditionalApproval(tx, plan, ctx);
+      else await assertAdditionalApprovable(tx, plan);
       await tx.seasonPlan.update({ where: { id: plan.id }, data: {
         status: next, isActiveVersion: false, ...(next === PlanStatus.APPROVED ? { approvedAt: new Date() } : {}),
       } });
@@ -874,7 +873,7 @@ export async function approvePlan(ctx: AuthContext, planId: string) {
       } });
       return next;
     }, { timeout: 60_000, maxWait: 10_000 });
-    const message = `${await planLabel(plan)} · Additional Plan ${status === PlanStatus.APPROVED ? "approved and added to the Seasonal Plan." : "awaits final approval."}`;
+    const message = `${await planLabel(plan)} · Additional Plan ${status === PlanStatus.APPROVED ? "approved and added to the plan." : "awaits final approval."}`;
     if (status === PlanStatus.APPROVED) await createNotification({
       userId: plan.officerId, type: NotificationType.PLAN_APPROVED, title: "Additional Plan approved",
       message, relatedEntityType: "SeasonPlan", relatedEntityId: planId,
@@ -915,7 +914,7 @@ export async function approvePlan(ctx: AuthContext, planId: string) {
   const fromStatus = plan.status;
   await prisma.$transaction(async (tx) => {
     await finalizeApproval(tx, plan);
-  });
+  }, { timeout: 60_000, maxWait: 10_000 }); // may also carry approved Additional Plan targets into this version
   await recordAction(
     planId,
     ctx,
@@ -1023,48 +1022,54 @@ export async function authorizeRevision(ctx: AuthContext, planId: string): Promi
   if (!isAdministrativeRole(ctx.role)) {
     throw new ApiError(403, "Only the Super Admin can authorize a revision");
   }
-  const plan = await prisma.seasonPlan.findUnique({
-    where: inOpenPlanningPeriod("seasonPlan", { id: planId }),
-    include: { dealers: { include: { lines: { include: { packs: true } } } } },
-  });
-  if (!plan) throw new ApiError(404, "Plan not found");
-  if (!(plan.status === PlanStatus.APPROVED && plan.isActiveVersion)) {
-    throw new ApiError(409, "Only the active approved plan can be revised");
-  }
-  assertLifecycleEditable(plan.lifecycleState);
+  const scope = await loadPlanOr404(planId);
+  const { plan, newPlan, nextVersion } = await prisma.$transaction(async (tx) => {
+    // An Additional Plan approval is either in this copy or approved after it, never lost between reading the plan and creating the version.
+    await lockAdditionalScope(tx, scope.seasonId, scope.officerId);
+    const plan = await tx.seasonPlan.findUnique({
+      where: inOpenPlanningPeriod("seasonPlan", { id: planId }),
+      include: { dealers: { include: { lines: { include: { packs: true } } } } },
+    });
+    if (!plan) throw new ApiError(404, "Plan not found");
+    if (!(plan.status === PlanStatus.APPROVED && plan.isActiveVersion)) {
+      throw new ApiError(409, "Only the active approved plan can be revised");
+    }
+    assertLifecycleEditable(plan.lifecycleState);
 
-  const maxVersion = await prisma.seasonPlan.aggregate({
-    where: { seasonId: plan.seasonId, officerId: plan.officerId, planningType: { not: ADDITIONAL_TYPE } },
-    _max: { version: true },
-  });
-  const nextVersion = (maxVersion._max.version ?? plan.version) + 1;
+    const maxVersion = await tx.seasonPlan.aggregate({
+      where: { seasonId: plan.seasonId, officerId: plan.officerId, planningType: { not: ADDITIONAL_TYPE } },
+      _max: { version: true },
+    });
+    const nextVersion = (maxVersion._max.version ?? plan.version) + 1;
 
-  const newPlan = await prisma.seasonPlan.create({
-    data: {
-      seasonId: plan.seasonId,
-      officerId: plan.officerId,
-      version: nextVersion,
-      status: PlanStatus.DRAFT,
-      supersedesId: plan.id,
-      dealers: {
-        create: plan.dealers.map((pd) => ({
-          dealerId: pd.dealerId,
-          lines: {
-            create: pd.lines.map((l) => ({
-              productId: l.productId,
-              // Snapshots are NOT copied — a new version uses live prices until its own approval.
-              // Planning-mode inputs ARE copied so the revision starts from the same figures.
-              inputMode: l.inputMode,
-              inputValue: l.inputValue,
-              packs: {
-                create: l.packs.map((pk) => ({ packSizeId: pk.packSizeId, quantity: pk.quantity })),
-              },
-            })),
-          },
-        })),
+    const newPlan = await tx.seasonPlan.create({
+      data: {
+        seasonId: plan.seasonId,
+        officerId: plan.officerId,
+        version: nextVersion,
+        status: PlanStatus.DRAFT,
+        supersedesId: plan.id,
+        dealers: {
+          create: plan.dealers.map((pd) => ({
+            dealerId: pd.dealerId,
+            lines: {
+              create: pd.lines.map((l) => ({
+                productId: l.productId,
+                // Snapshots are NOT copied — a new version uses live prices until its own approval.
+                // Planning-mode inputs ARE copied so the revision starts from the same figures.
+                inputMode: l.inputMode,
+                inputValue: l.inputValue,
+                packs: {
+                  create: l.packs.map((pk) => ({ packSizeId: pk.packSizeId, quantity: pk.quantity })),
+                },
+              })),
+            },
+          })),
+        },
       },
-    },
-  });
+    });
+    return { plan, newPlan, nextVersion };
+  }, { timeout: 60_000, maxWait: 10_000 });
 
   await prisma.seasonPlan.update({ where: { id: plan.id }, data: { revisionRequested: false } });
   await recordAction(
@@ -1271,6 +1276,7 @@ export async function getApprovalsInbox(ctx: AuthContext) {
     include: {
       season: { select: { name: true, year: true } },
       officer: { select: { name: true } },
+      additionalRequest: { select: { dealerType: true, planType: true, monthName: true } },
     },
     orderBy: { submittedAt: "asc" },
   });
@@ -1283,6 +1289,7 @@ export async function getApprovalsInbox(ctx: AuthContext) {
     seasonName: `${p.season.name} ${p.season.year}`,
     officerName: p.officer.name,
     planningType: p.planningType,
+    additional: p.planningType === ADDITIONAL_TYPE ? p.additionalRequest ?? { dealerType: "NEW", planType: "SEASONAL", monthName: null } : undefined,
     version: p.version,
     status: p.status,
     revisionRequested: p.revisionRequested,

@@ -1,0 +1,341 @@
+/**
+ * Additional Plan against a REAL, disposable PostgreSQL database: the four request types from creation to final approval through the application's own
+ * services, with the official figures checked before and after, plus the report that reads them.
+ *
+ *   createdb additional_plan_test && DATABASE_URL=postgresql://<user>@localhost:5432/additional_plan_test DIRECT_URL=$DATABASE_URL npx prisma migrate deploy
+ *   ADDITIONAL_PLAN_TEST_URL=postgresql://<user>@localhost:5432/additional_plan_test node --import tsx src/features/planning/additional-plan.integration.ts
+ *
+ * Only a LOCAL database named `additional_plan_test` is permitted — the script TRUNCATEs the tables it uses.
+ */
+import assert from "node:assert/strict";
+import { Prisma, PrismaClient, Role } from "@prisma/client";
+import { testLoader, TestApiError } from "@/features/dealer-tags/test-loader";
+import type { AuthContext } from "@/lib/http";
+
+const raw = process.env.ADDITIONAL_PLAN_TEST_URL;
+if (!raw || !["localhost", "127.0.0.1"].includes(new URL(raw).hostname) || new URL(raw).pathname !== "/additional_plan_test")
+  throw new Error("Only a local database named additional_plan_test is permitted (set ADDITIONAL_PLAN_TEST_URL).");
+const db = new PrismaClient({ datasources: { db: { url: raw } } });
+const load = testLoader({
+  "@/lib/prisma": { prisma: db }, "@/lib/http": { ApiError: TestApiError },
+  "@/lib/audit": { writeAudit: async (d: Prisma.AuditLogUncheckedCreateInput, tx: Prisma.TransactionClient = db) => tx.auditLog.create({ data: d }) },
+});
+const requests = load<typeof import("./additional-plan.server")>("src/features/planning/additional-plan.server.ts");
+const planning = load<typeof import("./service.server")>("src/features/planning/service.server.ts");
+const report = load<typeof import("./group-plan.server")>("src/features/planning/group-plan.server.ts");
+const as = (userId: string, role: Role) => ({ userId, username: userId, role, groupId: role === Role.SUPER_ADMIN ? null : "g1" }) as AuthContext;
+const so = as("so1", Role.SALES_OFFICER), rm = as("rm1", Role.REGIONAL_MANAGER), admin = as("admin", Role.SUPER_ADMIN);
+
+// Services run in their own vm realm, so their arrays and objects are compared by value.
+const same = (actual: unknown, expected: unknown, message?: string) => assert.deepEqual(JSON.parse(JSON.stringify(actual)), JSON.parse(JSON.stringify(expected)), message);
+
+const DEALERS = ["old", "new1", "new2", "unverified", "moved", "elsewhere", "idle"];
+async function seed(modes: { seasonal?: string; monthly?: string } = {}) {
+  await db.$executeRawUnsafe(`TRUNCATE "Notification","ApprovalAction","AuditLog","AdditionalRequest","MonthlyEntry","MonthlyPlanDealer","MonthlyPlan","PlanLinePack","PlanLine","PlanDealer","SeasonPlan",
+    "PartyMonthlyStatusEvent","PartyMonthlyPlan","SalesUploadActual","SalesUploadMonth","DealerAssignment","Dealer","Product","PackSize","SeasonMonth","Season","User","UserGroup" CASCADE`);
+  await db.userGroup.create({ data: { id: "g1", name: "UP" } });
+  await db.user.createMany({ data: [["so1", Role.SALES_OFFICER], ["so2", Role.SALES_OFFICER], ["rm1", Role.REGIONAL_MANAGER], ["admin", Role.SUPER_ADMIN]].map(([id, role]) => ({ id: id!, name: id!, username: id!, passwordHash: "x", role: role as Role, groupId: role === Role.SUPER_ADMIN ? null : "g1" })) });
+  await db.season.create({ data: { id: "rabi", name: "Rabi", year: 2026, status: "OPEN", seasonalMode: modes.seasonal ?? "PACK_SIZE", monthlyMode: modes.monthly ?? "PACK_SIZE", startMonth: 10, startYear: 2026, endMonth: 2, endYear: 2027 } });
+  await db.seasonMonth.createMany({ data: ([["oct", "October", 10, 2026, "CLOSED"], ["nov", "November", 11, 2026, "OPEN"], ["dec", "December", 12, 2026, "OPEN"], ["jan", "January", 1, 2027, "OPEN"], ["feb", "February", 2, 2027, "OPEN"]] as const)
+    .map(([id, name, calendarMonth, calendarYear, status], i) => ({ id, seasonId: "rabi", name, order: i + 1, calendarMonth, calendarYear, status })) });
+  await db.packSize.createMany({ data: [{ id: "s", name: "250 ml", displayOrder: 1, isPlanning: true }, { id: "l", name: "1 L", displayOrder: 2, isPlanning: true }] });
+  await db.product.createMany({ data: [{ id: "p1", name: "Alpha", rate: 100, nbvPercent: 0.5 }, { id: "p2", name: "Beta", rate: 200, nbvPercent: 0.25 }, { id: "p3", name: "Gamma", rate: 10, nbvPercent: 0.1 }] });
+  await db.dealer.createMany({ data: DEALERS.map(id => ({ id, name: `Dealer ${id}`, status: "ACTIVE" })) });
+  await db.dealerAssignment.createMany({ data: DEALERS.map(dealerId => ({ dealerId, officerId: dealerId === "elsewhere" ? "so2" : "so1", effectiveFrom: new Date("2024-01-01") })) });
+  // Appointments: only the fields the rules read matter, so their markets and sheets are not built (constraints are skipped for these rows only).
+  await db.$transaction(async tx => {
+    await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
+    for (const [dealer, owner] of [["new1", "so1"], ["new2", "so1"], ["unverified", "so1"], ["moved", "so2"], ["elsewhere", "so1"]]) {
+      await tx.$executeRaw`INSERT INTO "PartyMonthlyPlan" ("id","sheetId","seasonalPlanId","seasonId","seasonMonthId","ownerId","marketId","marketNameAtPlanning","opStatus","approvalStatus","appointedDealerId","updatedAt")
+        VALUES (${"ap-" + dealer}, 'x', ${"sp-" + dealer}, 'an-earlier-season', 'm', ${owner}, 'x', 'x', 'APPOINTED', 'APPROVED', ${dealer}, NOW())`;
+      await tx.$executeRaw`INSERT INTO "PartyMonthlyStatusEvent" ("id","monthlyPlanId","previousStatus","newStatus","actorId","actorName","actorRole","receivedInfo")
+        VALUES (${"ev-" + dealer}, ${"ap-" + dealer}, 'DOC_RECEIVED', 'APPOINTED', 'admin', 'admin', 'SUPER_ADMIN', ${JSON.stringify(dealer === "unverified" ? {} : { additionalPlanVerified: true })}::jsonb)`;
+    }
+  });
+  // The official plan: "old" has 100 Alpha for the season, 30 in December (7 already sold) and 20 in January. Three new dealers have empty rows.
+  await db.seasonPlan.create({ data: { id: "official", seasonId: "rabi", officerId: "so1", status: "APPROVED", isActiveVersion: true, approvedAt: new Date() } });
+  const value = modes.seasonal && modes.seasonal !== "PACK_SIZE";
+  for (const dealerId of ["old", "new1", "unverified", "idle"]) {
+    const row = await db.planDealer.create({ data: { seasonPlanId: "official", dealerId } });
+    for (const productId of ["p1", "p2"]) {
+      const planned = dealerId === "old" && productId === "p1";
+      await db.planLine.create({ data: { id: `${dealerId}-${productId}`, planDealerId: row.id, productId, rateSnapshot: productId === "p1" ? 90 : 200, nbvPercentSnapshot: productId === "p1" ? 0.5 : 0.25,
+        ...(planned && value ? { inputMode: modes.seasonal, inputValue: 100 } : {}), packs: planned && !value ? { create: [{ packSizeId: "s", quantity: 60 }, { packSizeId: "l", quantity: 40 }] } : undefined } });
+    }
+  }
+  const amounts = modes.monthly === "AMOUNT" || modes.monthly === "NBV";
+  await db.monthlyEntry.createMany({ data: [["dec", 30, 7, 650], ["jan", 20, 0, 0]].map(([seasonMonthId, plan, saleQty, saleValue]) => ({ planLineId: "old-p1", seasonMonthId: String(seasonMonthId), saleQty: Number(saleQty), saleValue: Number(saleValue), ...(amounts ? { inputMode: modes.monthly, planValue: Number(plan) } : { planQty: Number(plan) }) })) });
+  await db.monthlyPlan.createMany({ data: [["oct", "APPROVED"], ["nov", "DRAFT"], ["dec", "APPROVED"], ["jan", "APPROVED"]].map(([m, status]) => ({ id: `mp-${m}`, seasonPlanId: "official", seasonMonthId: m!, officerId: "so1", status: status as "DRAFT" })) });
+  await db.salesUploadMonth.create({ data: { monthKey: "2026-12", complete: true, actuals: { create: [{ dealerId: "new1", productId: "p1", quantity: 3, amount: 280 }, { dealerId: "old", productId: "p1", quantity: 7, amount: 650 }] } } });
+}
+
+/* ---- what the official plan holds ---- */
+const num = (v: unknown) => Number(String(v ?? 0));
+async function official(dealerId: string, productId = "p1", planId = "official") {
+  const line = await db.planLine.findFirst({ where: { productId, planDealer: { seasonPlanId: planId, dealerId } }, include: { packs: true, monthlyEntries: true } });
+  const month = (id: string) => { const e = line?.monthlyEntries.find(x => x.seasonMonthId === id); return e ? (e.planValue !== null ? num(e.planValue) : e.planQty) : 0; };
+  return { season: line ? (line.inputMode ? num(line.inputValue) : line.packs.reduce((n, p) => n + p.quantity, 0)) : 0, packs: Object.fromEntries((line?.packs ?? []).filter(p => p.quantity).map(p => [p.packSizeId, p.quantity])),
+    dec: month("dec"), jan: month("jan"), nov: month("nov"), sold: line?.monthlyEntries.find(e => e.seasonMonthId === "dec")?.saleQty ?? 0, id: line?.id, mode: line?.inputMode ?? null, rate: num(line?.rateSnapshot) };
+}
+const territory = async () => {
+  const data = await report.getGroupProductPlan(admin, "g1", "rabi", { buckets: ["approved"], view: "total", monthIds: [] } as never);
+  const row = data.products.find(p => p.productId === "p1");
+  return { season: row?.seasonQty ?? 0, months: row?.plannedAllMonths ?? 0 };
+};
+
+/* ---- the officer's and approvers' steps ---- */
+type Kind = { dealerType: "NEW" | "EXISTING"; planType: "SEASONAL" | "MONTHLY"; month?: string };
+const create = async (k: Kind) => (await requests.createAdditionalRequest(so, { seasonId: "rabi", dealerType: k.dealerType, planType: k.planType, seasonMonthId: k.month })).planId;
+const choices = async (planId: string) => (await requests.requestDealerOptions(so, planId)).map(d => d.id).sort();
+const enter = (planId: string, dealerId: string, productId: string, n: number | Record<string, number>, mode = "TOTAL_QUANTITY") => planning.saveLines(so, planId, { lines: [typeof n === "number"
+  ? { dealerId, productId, mode, value: n } : { dealerId, productId, mode: "PACK_SIZE", packs: Object.entries(n).map(([packSizeId, quantity]) => ({ packSizeId, quantity })) }] });
+async function submitted(k: Kind, dealerId: string, productId: string, n: number | Record<string, number>, mode?: string) {
+  const planId = await create(k);
+  await requests.addAdditionalDealer(so, planId, dealerId);
+  await enter(planId, dealerId, productId, n, mode);
+  assert.equal((await planning.submitPlan(so, planId)).status, "PENDING_RM");
+  return planId;
+}
+const approveBoth = async (planId: string) => { assert.equal((await planning.approvePlan(rm, planId)).status, "PENDING_ADMIN"); assert.equal((await planning.approvePlan(admin, planId)).status, "APPROVED"); };
+const shown = async (ctx: AuthContext, planId: string, dealerId: string, productId = "p1") => {
+  const detail = await planning.getPlanDetail(ctx, planId);
+  const line = detail.dealers.find(d => d.dealerId === dealerId)!.lines.find(l => l.productId === productId)!;
+  const addition = line.inputMode ? num(line.inputValue) : Object.values(line.packs).reduce((a, b) => a + b, 0);
+  return { current: line.approved!.current, addition, total: line.approved!.current + addition, rate: line.rate, month: line.approved!.month, detail };
+};
+
+let checks = 0;
+async function scenario(name: string, run: () => Promise<void>, modes?: Parameters<typeof seed>[0]) { await seed(modes); await run(); checks++; console.log(`  ok  ${name}`); }
+
+async function main() {
+  await scenario("eligible dealers and months for each request type", async () => {
+    same((await requests.additionalRequestOptions(so)).seasons.map(s => [s.id, s.months.map(m => `${m.id}:${m.state}`).join(" ")]), [["rabi", "oct:CLOSED nov:NOT_APPROVED dec:AVAILABLE jan:AVAILABLE feb:NO_PLAN"]]);
+    same((await requests.additionalRequestOptions(as("so2", Role.SALES_OFFICER))).seasons, [], "no approved Seasonal Plan, no season");
+    for (const planType of ["SEASONAL", "MONTHLY"] as const) {
+      const month = planType === "MONTHLY" ? "dec" : undefined;
+      // new2 is not on the plan at all, new1 has an empty row, moved was appointed under another officer.
+      const forNew = await create({ dealerType: "NEW", planType, month });
+      same(await choices(forNew), ["moved", "new1", "new2"]);
+      for (const dealer of ["unverified", "elsewhere", "old"]) await assert.rejects(requests.addAdditionalDealer(so, forNew, dealer), /fully verified/, `${dealer} is not a selectable new dealer`);
+      const forExisting = await create({ dealerType: "EXISTING", planType, month });
+      same(await choices(forExisting), ["idle", "old"]);
+      await assert.rejects(requests.addAdditionalDealer(so, forExisting, "unverified"), /approved plan/, "an unverified dealer's empty row is not a way in");
+    }
+    for (const [month, why] of [["oct", /October is closed/], ["nov", /November is not approved/], ["feb", /February is not approved/]] as const)
+      for (const dealerType of ["NEW", "EXISTING"] as const) await assert.rejects(create({ dealerType, planType: "MONTHLY", month }), why);
+    await assert.rejects(create({ dealerType: "NEW", planType: "MONTHLY" }), /Select a month/);
+    assert.equal(await create({ dealerType: "NEW", planType: "SEASONAL" }), await create({ dealerType: "NEW", planType: "SEASONAL" }), "an unused draft is reopened, not duplicated");
+    await assert.rejects(requests.createAdditionalRequest(admin, { seasonId: "rabi", dealerType: "NEW", planType: "SEASONAL" }), /owning Sales Officer/);
+  });
+
+  await scenario("Existing · Monthly: December 30 + 10 = 40, everything else unchanged", async () => {
+    const id = await submitted({ dealerType: "EXISTING", planType: "MONTHLY", month: "dec" }, "old", "p1", 10);
+    for (const ctx of [so, rm, admin]) {
+      const s = await shown(ctx, id, "old");
+      same([s.current, s.addition, s.total], [30, 10, 40], "officer and approvers see the same three figures");
+      assert.equal(s.rate, 90, "valued at the approved line's own price");
+      same(s.month, { seasonTarget: 100, plannedAllMonths: 50, seasonSales: 7, monthSales: 7 });
+    }
+    const before = await official("old");
+    same([before.season, before.dec, before.jan], [100, 30, 20], "submission changes nothing");
+    same(await territory(), { season: 100, months: 50 });
+    await planning.approvePlan(rm, id);
+    assert.equal((await official("old")).dec, 30, "the first approval changes nothing");
+    await assert.rejects(planning.approvePlan(rm, id), "the first approval cannot be repeated");
+    // Two final approvals at the same moment: one applies, the other is refused.
+    const both = await Promise.allSettled([planning.approvePlan(admin, id), planning.approvePlan(admin, id)]);
+    assert.equal(both.filter(r => r.status === "fulfilled").length, 1);
+    await assert.rejects(planning.approvePlan(admin, id), /not awaiting approval/);
+    const after = await official("old");
+    same([after.season, after.dec, after.jan, after.sold, after.id], [100, 40, 20, 7, "old-p1"]);
+    same(await territory(), { season: 100, months: 60 }, "the report counts it once");
+    const again = await submitted({ dealerType: "EXISTING", planType: "MONTHLY", month: "dec" }, "old", "p1", 5);
+    assert.equal((await shown(so, again, "old")).current, 40);
+    await approveBoth(again);
+    assert.equal((await official("old")).dec, 45, "a later request for the same dealer, product and month");
+    const s = await shown(so, id, "old");
+    same([s.current, s.addition, s.total], [30, 10, 40], "the first request still reads as it was approved");
+    assert.ok(s.detail.additional!.approvedAt);
+  });
+
+  await scenario("Existing · Monthly: a product new to the plan, for that month only", async () => {
+    const id = await submitted({ dealerType: "EXISTING", planType: "MONTHLY", month: "jan" }, "old", "p3", 8);
+    assert.equal((await shown(admin, id, "old", "p3")).current, 0, "a new product starts from zero");
+    assert.equal((await official("old", "p3")).id, undefined);
+    await approveBoth(id);
+    const line = await official("old", "p3");
+    same([line.season, line.dec, line.jan], [0, 0, 8]);
+    same([(await official("old")).season, (await official("old")).dec, (await official("old")).jan], [100, 30, 20]);
+  });
+
+  await scenario("Existing · Seasonal: two requests of 10 and 20 make 130; a new product is added; months stay", async () => {
+    const ten = await submitted({ dealerType: "EXISTING", planType: "SEASONAL" }, "old", "p1", { s: 10 });
+    const twenty = await submitted({ dealerType: "EXISTING", planType: "SEASONAL" }, "old", "p1", { s: 5, l: 15 });
+    const beta = await submitted({ dealerType: "EXISTING", planType: "SEASONAL" }, "old", "p2", { l: 4 });
+    const s = await shown(rm, ten, "old");
+    same([s.current, s.addition, s.total], [100, 10, 110]);
+    assert.equal((await official("old")).season, 100);
+    for (const id of [ten, twenty, beta]) await planning.approvePlan(rm, id);
+    await Promise.all([ten, twenty, beta].map(id => planning.approvePlan(admin, id)));
+    for (const id of [ten, twenty]) for (const ctx of [rm, admin]) await assert.rejects(planning.approvePlan(ctx, id));
+    const after = await official("old");
+    same([after.season, after.packs, after.dec, after.jan, after.sold], [130, { s: 75, l: 55 }, 30, 20, 7]);
+    same((await official("old", "p2")).packs, { l: 4 });
+    assert.equal((await territory()).season, 130);
+  });
+
+  await scenario("New · Monthly, then the dealer's first seasonal target", async () => {
+    const id = await submitted({ dealerType: "NEW", planType: "MONTHLY", month: "dec" }, "new2", "p1", 10);
+    assert.equal((await db.planDealer.count({ where: { seasonPlanId: "official", dealerId: "new2" } })), 0, "not on the plan while under review");
+    await approveBoth(id);
+    let d = await official("new2");
+    same([d.season, d.nov, d.dec, d.jan], [0, 0, 10, 0], "only December changes; the seasonal target stays zero");
+    same(await territory(), { season: 100, months: 60 }, "the new dealer's month is in the report");
+    // More for the same month, as a new dealer still and as an existing one.
+    await approveBoth(await submitted({ dealerType: "EXISTING", planType: "MONTHLY", month: "dec" }, "new2", "p1", 2));
+    const first = await create({ dealerType: "NEW", planType: "SEASONAL" });
+    assert.ok((await choices(first)).includes("new2"), "an approved monthly-only addition does not block the first seasonal target");
+    await requests.addAdditionalDealer(so, first, "new2");
+    await enter(first, "new2", "p1", { s: 50 });
+    await planning.submitPlan(so, first);
+    assert.equal((await official("new2")).season, 0);
+    await approveBoth(first);
+    d = await official("new2");
+    same([d.season, d.dec, d.jan], [50, 12, 0]);
+    same(await territory(), { season: 150, months: 62 });
+    assert.ok(!(await choices(await create({ dealerType: "NEW", planType: "SEASONAL" }))).includes("new2"), "no longer new");
+    assert.ok((await choices(await create({ dealerType: "EXISTING", planType: "SEASONAL" }))).includes("new2"), "now an existing dealer");
+  });
+
+  await scenario("New · Seasonal: an empty row does not block it, and recorded sales are kept", async () => {
+    const id = await submitted({ dealerType: "NEW", planType: "SEASONAL" }, "new1", "p1", { s: 25 });
+    same([(await shown(admin, id, "new1")).current, (await official("new1")).season], [0, 0]);
+    await approveBoth(id);
+    const d = await official("new1");
+    same([d.season, d.dec, d.sold, d.id], [25, 0, 3, "new1-p1"], "target added; December sales recorded without a December target");
+    assert.equal((await official("old")).season, 100);
+  });
+
+  await scenario("a month that closes, a plan that is reopened or a dealer who moves stops the approval with the reason", async () => {
+    const id = await submitted({ dealerType: "NEW", planType: "MONTHLY", month: "dec" }, "new1", "p1", 10);
+    await planning.approvePlan(rm, id);
+    await db.seasonMonth.update({ where: { id: "dec" }, data: { status: "CLOSED" } });
+    await assert.rejects(planning.approvePlan(admin, id), /December is closed/);
+    same((await planning.getPlanDetail(admin, id)).additional!.issues.map(i => i.code), ["month_closed"], "and the screen says so");
+    await db.seasonMonth.update({ where: { id: "dec" }, data: { status: "OPEN" } });
+    await db.monthlyPlan.update({ where: { id: "mp-dec" }, data: { status: "RETURNED" } });
+    await assert.rejects(planning.approvePlan(admin, id), /December is not approved/);
+    await db.monthlyPlan.update({ where: { id: "mp-dec" }, data: { status: "APPROVED" } });
+    await db.dealerAssignment.updateMany({ where: { dealerId: "new1" }, data: { officerId: "so2" } });
+    await assert.rejects(planning.approvePlan(admin, id), /assigned to this Sales Officer: Dealer new1/);
+    assert.equal((await db.monthlyEntry.count({ where: { planLine: { planDealer: { dealerId: "new1" } } } })), 0, "nothing was applied");
+    assert.equal((await db.seasonPlan.findUnique({ where: { id } }))!.status, "PENDING_ADMIN");
+    await db.dealerAssignment.updateMany({ where: { dealerId: "new1" }, data: { officerId: "so1" } });
+    await planning.approvePlan(admin, id);
+    same([(await official("new1")).dec, (await official("new1")).sold], [10, 3]);
+    // At submission too.
+    const draft = await create({ dealerType: "EXISTING", planType: "MONTHLY", month: "jan" });
+    await requests.addAdditionalDealer(so, draft, "old");
+    await assert.rejects(planning.submitPlan(so, draft), /at least one addition/);
+    await enter(draft, "old", "p1", 1);
+    await db.seasonMonth.update({ where: { id: "jan" }, data: { status: "CLOSED" } });
+    await assert.rejects(planning.submitPlan(so, draft), /January is closed/);
+  });
+
+  await scenario("draft, returned and rejected requests change nothing and stay in the list with their reason", async () => {
+    const id = await submitted({ dealerType: "EXISTING", planType: "SEASONAL" }, "old", "p1", { s: 9 });
+    await planning.returnPlan(admin, id, { remarks: "Halve it" });
+    let detail = await planning.getPlanDetail(so, id);
+    same([detail.status, detail.canEdit, detail.additional!.decision?.remarks], ["RETURNED", true, "Halve it"]);
+    // Looking at another dealer does not put them in the request.
+    await requests.addAdditionalDealer(so, id, "idle");
+    await enter(id, "old", "p1", { s: 4 });
+    await planning.submitPlan(so, id);
+    same((await planning.getPlanDetail(admin, id)).dealers.map(d => d.dealerId), ["old"]);
+    await planning.rejectPlan(rm, id, { remarks: "Not now" });
+    const row = (await requests.listAdditionalRequests(so)).find(r => r.id === id)!;
+    same([row.status, row.dealerType, row.planType, row.monthName, row.dealers.map(d => d.name)], ["REJECTED", "EXISTING", "SEASONAL", null, ["Dealer old"]]);
+    assert.equal((await official("old")).season, 100);
+    same((await planning.getPlanHistory(so, id)).timeline.map(t => t.action), ["SUBMIT", "RETURN", "SUBMIT", "REJECT"]);
+    assert.equal((await requests.listAdditionalRequests(as("so2", Role.SALES_OFFICER))).length, 0, "another officer does not see it");
+    // A new dealer left without a target is named.
+    const two = await create({ dealerType: "NEW", planType: "SEASONAL" });
+    for (const dealer of ["new1", "new2"]) await requests.addAdditionalDealer(so, two, dealer);
+    await enter(two, "new1", "p1", { s: 1 });
+    await assert.rejects(planning.submitPlan(so, two), /Enter at least one target for: Dealer new2/);
+    await requests.removeAdditionalDealer(so, two, "new2");
+    await planning.submitPlan(so, two);
+    detail = await planning.getPlanDetail(admin, two);
+    assert.equal(detail.canEdit, false);
+  });
+
+  await scenario("No Plan: quantities left under it are not approved and do not return", async () => {
+    await db.planDealer.updateMany({ where: { dealerId: "old" }, data: { noPlan: true } });
+    const id = await submitted({ dealerType: "EXISTING", planType: "SEASONAL" }, "old", "p1", { s: 10 });
+    assert.equal((await shown(so, id, "old")).current, 0);
+    await approveBoth(id);
+    same((await official("old")).packs, { s: 10 });
+  });
+
+  await scenario("a seasonal revision keeps the officer's edits and gains only later approvals, once", async () => {
+    await approveBoth(await submitted({ dealerType: "EXISTING", planType: "SEASONAL" }, "old", "p1", { s: 10 }));
+    await approveBoth(await submitted({ dealerType: "NEW", planType: "SEASONAL" }, "new1", "p1", { s: 25 }));
+    const revision = await planning.authorizeRevision(admin, "official");
+    // In the revision the officer cuts "old" and withdraws "new1".
+    await planning.saveLines(so, revision, { lines: [{ dealerId: "old", productId: "p1", mode: "PACK_SIZE", packs: [{ packSizeId: "s", quantity: 0 }, { packSizeId: "l", quantity: 50 }] }] });
+    for (const dealer of ["new1", "unverified", "idle"]) await planning.setDealerNoPlan(so, revision, dealer, true, "stopped");
+    // Approved while the revision is open.
+    await approveBoth(await submitted({ dealerType: "EXISTING", planType: "SEASONAL" }, "old", "p1", { s: 7 }));
+    await approveBoth(await submitted({ dealerType: "NEW", planType: "SEASONAL" }, "new2", "p1", { s: 3 }));
+    await approveBoth(await submitted({ dealerType: "EXISTING", planType: "MONTHLY", month: "dec" }, "old", "p1", 5));
+    assert.equal((await official("old")).season, 117);
+    await planning.submitPlan(so, revision);
+    await planning.approvePlan(rm, revision);
+    await planning.approvePlan(admin, revision);
+    same((await official("old", "p1", revision)).packs, { l: 50, s: 7 }, "the edit is kept and only the later approval is added");
+    assert.equal((await db.planDealer.findFirst({ where: { seasonPlanId: revision, dealerId: "new1" } }))!.noPlan, true, "a withdrawn dealer stays withdrawn");
+    assert.equal((await official("new2", "p1", revision)).season, 3);
+    // December was approved on the earlier version and is still the officer's December plan.
+    assert.equal((await official("old")).dec, 35);
+    await approveBoth(await submitted({ dealerType: "EXISTING", planType: "MONTHLY", month: "dec" }, "old", "p1", 5));
+    assert.equal((await official("old")).dec, 40);
+    await approveBoth(await submitted({ dealerType: "EXISTING", planType: "SEASONAL" }, "old", "p1", { s: 1 }));
+    assert.equal((await official("old", "p1", revision)).season, 58, "new seasonal requests go to the new version");
+  });
+
+  await scenario("requests made before the redesign stay readable and can still be approved", async () => {
+    const batch = async (id: string, version: number, status: "APPROVED" | "PENDING_ADMIN", dealerId: string) => db.seasonPlan.create({ data: { id, seasonId: "rabi", officerId: "so1", planningType: "ADDITIONAL", version, status, approvedAt: status === "APPROVED" ? new Date("2026-11-01") : null,
+      dealers: { create: { dealerId, lines: { create: { productId: "p1", rateSnapshot: 100, nbvPercentSnapshot: 0.5, packs: { create: { packSizeId: "s", quantity: 6 } } } } } } } });
+    await batch("legacy-done", 1, "APPROVED", "new2");
+    await batch("legacy-open", 2, "PENDING_ADMIN", "new1");
+    same((await requests.listAdditionalRequests(so)).map(r => [r.id, r.dealerType, r.planType]).sort(), [["legacy-done", "NEW", "SEASONAL"], ["legacy-open", "NEW", "SEASONAL"]]);
+    const s = await shown(so, "legacy-done", "new2");
+    same([s.current, s.addition, s.total], [0, 6, 6]);
+    await planning.approvePlan(admin, "legacy-open");
+    assert.equal((await official("new1")).season, 6);
+    assert.equal(await create({ dealerType: "NEW", planType: "SEASONAL" }).then(async id => (await db.seasonPlan.findUnique({ where: { id } }))!.version), 3);
+  });
+
+  for (const mode of ["TOTAL_QUANTITY", "AMOUNT", "NBV"] as const) await scenario(`season planned in ${mode}: seasonal and monthly additions use the same unit`, async () => {
+    const seasonal = await submitted({ dealerType: "EXISTING", planType: "SEASONAL" }, "old", "p1", 12, mode);
+    const s = await shown(admin, seasonal, "old");
+    same([s.detail.seasonalMode, s.current, s.total], [mode, 100, 112]);
+    await approveBoth(seasonal);
+    await approveBoth(await submitted({ dealerType: "EXISTING", planType: "MONTHLY", month: "dec" }, "old", "p1", 11, mode));
+    await approveBoth(await submitted({ dealerType: "NEW", planType: "MONTHLY", month: "dec" }, "new1", "p1", 4, mode));
+    const d = await official("old");
+    same([d.mode, d.season, d.dec, d.jan], [mode, 112, 41, 20]);
+    same([(await official("new1")).season, (await official("new1")).dec, (await official("new1")).sold], [0, 4, 3]);
+  }, { seasonal: mode, monthly: mode });
+
+  await scenario("a target stored in another unit: quantities combine; units that cannot are refused by name", async () => {
+    await db.season.update({ where: { id: "rabi" }, data: { seasonalMode: "TOTAL_QUANTITY" } });
+    await approveBoth(await submitted({ dealerType: "EXISTING", planType: "SEASONAL" }, "old", "p1", 10));
+    same([(await official("old")).mode, (await official("old")).season], ["TOTAL_QUANTITY", 110]);
+    await db.planLine.update({ where: { id: "old-p1" }, data: { inputMode: "AMOUNT", inputValue: 9000 } });
+    await approveBoth(await submitted({ dealerType: "EXISTING", planType: "SEASONAL" }, "old", "p1", 10));
+    same([(await official("old")).mode, (await official("old")).season], ["AMOUNT", 9900], "10 units at the approved price of 90");
+  });
+  console.log(`Additional Plan (database): ${checks} scenarios PASS`);
+}
+main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => db.$disconnect());

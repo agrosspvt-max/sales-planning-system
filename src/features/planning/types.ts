@@ -59,6 +59,18 @@ export interface PlanLineDetail {
   actualQty: number;
   /** Σ actual SALES VALUE from the uploaded Tally sheet (saleValue); not qty × rate. */
   actualAmount: number;
+  /** Additional Plan request only: the approved figure this line's addition goes onto (in the request's unit), and the month's context. */
+  approved?: { current: number; packs: Record<string, number>; month?: { seasonTarget: number; plannedAllMonths: number; seasonSales: number; monthSales: number } };
+}
+
+/** Additional Plan request: what it asks for, why it was sent back, and anything that stops it now. */
+export interface AdditionalRequestInfo {
+  dealerType: import("@/lib/additional-plan").DealerType;
+  planType: import("@/lib/additional-plan").RequestPlanType;
+  monthName: string | null;
+  approvedAt: string | null;
+  decision: { remarks: string | null; by: string; at: string } | null;
+  issues: import("@/lib/additional-plan").RequestIssue[];
 }
 
 export interface PlanDealerDetail {
@@ -92,6 +104,7 @@ export interface PlanDetail {
   /** Configured seasonal planning mode for this workspace. */
   seasonalMode: PlanningMode;
   planningType: PlanningType;
+  additional?: AdditionalRequestInfo;
   versionName: string | null;
   description: string | null;
   source: string;
@@ -122,6 +135,7 @@ export interface PlanListItem {
 
 export interface InboxItem {
   planningType?: PlanningType;
+  additional?: Pick<AdditionalRequestInfo, "dealerType" | "planType" | "monthName">;
   id: string;
   seasonName: string;
   officerName: string;

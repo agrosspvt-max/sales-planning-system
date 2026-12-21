@@ -57,7 +57,7 @@ async function main() {
   assert.equal(mayEnterPage(custom({ salesPlanning: ["read"] }), "/planning/scheme"), false);
   assert.equal(mayEnterPage(custom({ productCatalogue: ["read"] }), "/groups/state/catalogue"), true);
   const nav = navForRole(Role.CUSTOM_ADMIN, true, viewer.permissions, true);
-  assert.deepEqual(nav.map(n => n.href).sort(), ["/account", "/requests/cn", "/planning/approvals"].sort());
+  assert.deepEqual(nav.map(n => n.href).sort(), ["/requests/cn", "/planning/approvals"].sort());
   assert.equal(navForRole(Role.SUPER_ADMIN, true, undefined, true).some(n => n.href === "/account-management"), true);
   assert.equal(navForRole(Role.SUPER_ADMIN).some(n => n.href === "/account-management"), false);
   assert.equal(navForRole(Role.CUSTOM_ADMIN, false, { calendar: ["read"] }).some(n => n.href === "/planning/calendar"), false);
@@ -79,6 +79,7 @@ async function main() {
   const NON_DELEGATABLE: Record<string, string> = {
     "/account-management": "owner-only", "/account": "every user's own password page", "/team-performance": "RM-only role workflow",
     "/planning/create": "aggregate entry; shown when any planning module is granted",
+    "/planning/sales-upload/history": "follows the Manual Sales Upload grant",
   };
   for (const item of NAV_ITEMS.flatMap((i) => i.children ?? [i])) {
     if (NON_DELEGATABLE[item.href]) continue;
@@ -168,7 +169,7 @@ async function main() {
   for (const role of [Role.SALES_OFFICER, Role.REGIONAL_MANAGER, Role.SUPER_ADMIN]) {
     assert.equal(mayEnterPage({ role }, "/reports/last-payment"), true, `${role} page`);
     assertApiAccess({ role }, "/api/reports/last-payment/export", "GET");
-    assert.equal(navForRole(role).some((n) => n.href === "/reports/last-payment"), true, `${role} sidebar`);
+    assert.ok(navForRole(role).find(n => n.hub === "Reports")?.children?.some(n => n.href === "/reports/last-payment"));
   }
   // Every real endpoint/method is classified or explicitly closed to delegated accounts.
   let routes = 0;

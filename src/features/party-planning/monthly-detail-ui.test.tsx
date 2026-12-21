@@ -26,7 +26,7 @@ const dp = (): Record<string, any> => dealerProps as Record<string, any>;
 /* eslint-enable @typescript-eslint/no-explicit-any */
 const overrides = {
   react: { ...React, useState: (initial: unknown) => { const i = cursor++; if (!(i in hooks)) hooks[i] = typeof initial === "function" ? (initial as () => unknown)() : initial; return [hooks[i], (u: unknown) => { hooks[i] = typeof u === "function" ? (u as (v: unknown) => unknown)(hooks[i]) : u; }]; } },
-  "@/features/labels/label-ui": { L: ({ k }: { k: LabelKey }) => <>{DEFAULT_LABELS[k]}</>, useLabel: (k: LabelKey) => DEFAULT_LABELS[k],
+  "@/features/labels/label-ui": { L: ({ k }: { k: LabelKey }) => <>{DEFAULT_LABELS[k]}</>, useLabel: (k: LabelKey) => DEFAULT_LABELS[k], useLabelResolver: () => (k: LabelKey) => DEFAULT_LABELS[k],
     LabelSectionHeaderRow: ({ leading = 0, sections }: { leading?: number; sections: { labelKey: LabelKey; span: number; tone: string; color?: string }[] }) => <tr data-section-row>{leading > 0 && <th colSpan={leading} />}{sections.map((x, i) => <th key={i} colSpan={x.span} data-tone={x.tone} data-color={x.color}>{DEFAULT_LABELS[x.labelKey]}</th>)}</tr> },
   "@/components/ui/select": { NativeSelect: (p: Sel) => { selects.push(p); return <select aria-label={p["aria-label"]} />; } },
   "./party-planning-page": { PartyPlanModeLinks: ({ mode, stage }: { mode: string; stage?: string }) => <nav data-mode={mode} data-stage={stage} /> },

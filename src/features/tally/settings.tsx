@@ -1,4 +1,5 @@
 "use client";
+import { L } from "@/features/labels/label-ui";
 import { RecoveryDiagnosticButton } from "./recovery-diagnostic-dialog";
 import { TallyDaybookSync } from "./daybook-sync";
 import { TallyDaybookReview } from "./daybook-review";
@@ -93,7 +94,7 @@ export function TallySettings({ daybookMonth, sales = false, canRefresh, canMana
   );
   return (
     <div className="w-full max-w-7xl space-y-4">
-      <h1 className="text-xl font-semibold">Tally connection</h1>
+      <h1 className="text-xl font-semibold"><L k="nav.tally_connection" /></h1>
       <TallyDataFlow daybook={!!daybookMonth} sales={sales} />
       {sales && <TallySalesRefresh chooseMonth canRefresh={canRefresh} />}
       {daybookMonth && (

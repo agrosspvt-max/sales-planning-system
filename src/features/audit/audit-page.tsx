@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import {
   Table,
   TableBody,
@@ -67,7 +68,7 @@ export function AuditPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Audit Logs" subtitle="Immutable record of changes across the system." />
+      <PageHeader title={<L k="nav.audit_logs" />} subtitle="Immutable record of changes across the system." />
 
       <div className="flex flex-wrap items-end gap-3">
         <Field label="User">

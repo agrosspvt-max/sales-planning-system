@@ -1,3 +1,4 @@
+import { L } from "@/features/labels/label-ui";
 import { auth } from "@/auth";
 import { can } from "@/lib/rbac";
 import { Forbidden } from "@/components/layout/forbidden";
@@ -11,7 +12,7 @@ export default async function Page() {
   return (
     <AssignmentPage
       config={{
-        title: "Dealer Assignments",
+        title: <L k="nav.dealer_assignments" />,
         description: "Assign dealers to a Sales Officer or Regional Manager. History is preserved automatically.",
         endpoint: "/api/dealer-assignments",
         canManage: can(role, "dealerAssignments", "create", session!.user.permissions),

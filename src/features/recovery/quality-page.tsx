@@ -6,6 +6,7 @@ import { Info } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { currentBusinessDate } from "@/lib/daily-work";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -18,7 +19,7 @@ const explanationButton = "rounded-sm hover:text-primary hover:underline focus-v
 
 export function RecoveryQualityPage({ navigation }: { navigation: ReactNode }) {
   return <div className="space-y-4">
-    <PageHeader title="Reports" crumbs={[{ label: "Reports" }, { label: "Recovery Quality Report" }]} />
+    <PageHeader title={<L k="nav.hub.reports" />} crumbs={[{ label: "Reports", labelKey: "nav.hub.reports" }, { label: "Recovery Quality Report", labelKey: "nav.recovery_quality_report" }]} />
     {navigation}
     <RecoveryQualityView />
   </div>;

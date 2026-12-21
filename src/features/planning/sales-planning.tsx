@@ -180,6 +180,7 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
 
   const canCreateSeasonal = isCreate && tab === "SEASONAL" && (isAdmin || isOfficer || isManager);
   // Export Seasonal Plan: administrators with the Sales Planning export grant (Super Admin always). The server re-checks.
+  const importGranted = useAdminPermission("planImport");
   const exportGranted = useAdminPermission("salesPlanning", "export");
   const canExport = isAdmin && exportGranted;
   const exportLabel = useLabel("sales_planning.export.button");
@@ -233,7 +234,7 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
           (isAdmin || isManager || territoryHref) ? (
             <div className="flex flex-wrap gap-2">
               {(isAdmin || isManager) && <SalesPlanBin role={role} />}
-              {isAdmin && isCreate && (
+              {isAdmin && isCreate && importGranted && (
                 <Button variant="outline" asChild>
                   <Link href="/planning/sales/import"><FileInput className="h-4 w-4" /> Import Seasonal Plan</Link>
                 </Button>

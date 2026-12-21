@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { api } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/select";
@@ -149,7 +150,7 @@ export function SalesUploadWizard() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Sales Upload"
+        title={<L k="nav.manual_sales_upload" />}
         subtitle="Upload a Tally-exported Product.xlsx (Sales Register). The system fills Actual Sales (quantity and amount) for every matched dealer and product in the chosen month — Sales Officers no longer enter actuals manually. Excel is parsed in memory and never stored."
       />
 

@@ -20,7 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { WrapHeader } from "@/features/labels/label-ui";
+import { L, WrapHeader } from "@/features/labels/label-ui";
 import type { CellFormat, ReportPayload, ReportRow, ReportSort, ReportType } from "./types";
 
 interface SeasonOption {
@@ -129,7 +129,7 @@ export function ReportsPage({ initialType = "product", lockType = false, title, 
   return (
     <div className="space-y-4">
       <PageHeader
-        title={title ?? "Reports"}
+        title={title ?? <L k="nav.hub.reports" />}
         subtitle="Calculated live from approved plans and actual sales — nothing is stored."
         actions={
           canExport ? <Button

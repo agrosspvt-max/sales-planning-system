@@ -7,6 +7,7 @@ import { api } from "@/lib/api-client";
 import { PLANNING_MODES, PLANNING_MODE_LABELS, type PlanningMode } from "@/lib/calc";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -55,7 +56,7 @@ export function PlanningConfigPage() {
   return (
     <div className="max-w-2xl space-y-5">
       <PageHeader
-        title="Planning Configuration"
+        title={<L k="nav.planning_configuration" />}
         subtitle={
           <>
             Sets the <span className="font-medium">default</span> planning mode for{" "}

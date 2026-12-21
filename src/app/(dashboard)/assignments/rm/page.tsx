@@ -1,3 +1,4 @@
+import { L } from "@/features/labels/label-ui";
 import { auth } from "@/auth";
 import { can } from "@/lib/rbac";
 import { Forbidden } from "@/components/layout/forbidden";
@@ -11,7 +12,7 @@ export default async function Page() {
   return (
     <AssignmentPage
       config={{
-        title: "RM Assignments",
+        title: <L k="nav.rm_assignments" />,
         description:
           "Assign Sales Officers to Regional Managers. Officers without an assignment report directly to the Super Admin.",
         endpoint: "/api/rm-assignments",

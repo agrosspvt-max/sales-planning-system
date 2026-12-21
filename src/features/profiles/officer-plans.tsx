@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/layout/page-header";
+import { TEAM_DIRECTORY_CRUMB } from "@/components/layout/crumb-trail";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   Table,
@@ -146,7 +147,7 @@ export function OfficerPlansManagement({ officerId, role }: { officerId: string;
   return (
     <div className="space-y-5">
       <PageHeader
-        crumbs={[{ label: "Masters" }, { label: "Users", href: "/masters/users" }, { label: data?.officerName ?? "Officer", href: `/masters/users/${officerId}` }, { label: "Plans" }]}
+        crumbs={[TEAM_DIRECTORY_CRUMB, { label: data?.officerName ?? "Officer", href: `/masters/users/${officerId}` }, { label: "Plans" }]}
         title={`${data?.officerName ?? "Officer"} — Plans`}
         subtitle="Manage the full lifecycle of every Seasonal, Monthly and Recovery plan."
       />

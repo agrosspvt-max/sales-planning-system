@@ -41,7 +41,7 @@ const load = testLoader({
     if (!(i in states)) states[i] = initial;
     return [states[i], (next: unknown) => { states[i] = next; }];
   } },
-  "@/features/labels/label-ui": { useLabel: label, useLabelResolver: () => label },
+  "@/features/labels/label-ui": { useLabel: label, useLabelResolver: () => label, L: ({ k }: { k: Parameters<typeof label>[0] }) => label(k) },
   "@/features/accounts/permission-ui": { useAdminPermission: (module: string) => role !== Role.CUSTOM_ADMIN || grants.has(module) },
   "@/lib/api-client": { api: { get: async () => [], post: async () => ({}) } },
   "@tanstack/react-query": {

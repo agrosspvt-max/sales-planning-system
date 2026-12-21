@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import { useContext } from "react";
 import { PermissionContext } from "@/features/accounts/permission-ui";
 import { mayEnterPage } from "@/features/accounts/permissions";
@@ -53,8 +54,8 @@ export function PlanningModules({ mode, schemePlanningEnabled = false, partyPlan
   return (
     <div className="space-y-6">
       <PageHeader
-        crumbs={[{ label: "Planning" }, { label: "Create/View Plans" }]}
-        title="Create / View Plans"
+        crumbs={[{ label: "Planning", labelKey: "nav.section.planning" }, { label: "Create / View Plans", labelKey: "nav.create_view_plans" }]}
+        title={<L k="nav.create_view_plans" />}
         subtitle="Choose a planning module. Each module lets you create new plans or view submitted, approved and historical plans."
       />
       <div className="grid gap-4 sm:grid-cols-2">

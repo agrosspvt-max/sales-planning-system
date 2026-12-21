@@ -27,7 +27,7 @@ export function ProductGroupsPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        crumbs={[{ label: "Masters" }, { label: "Products", href: "/masters/products" }, { label: "Group Pricing" }]}
+        crumbs={[{ label: "Products & Catalogues", labelKey: "nav.hub.products" }, { label: "Product Master", labelKey: "nav.product_master", href: "/masters/products" }, { label: "Group Pricing" }]}
         title="Product — Group Availability & Pricing"
         subtitle="Each Master product and the groups it is available in, with the group price and status."
         actions={<Input className="w-64" placeholder="Search product…" value={search} onChange={(e) => setSearch(e.target.value)} />}

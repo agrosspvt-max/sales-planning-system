@@ -85,7 +85,7 @@ export function CalendarView({ role, partyPlanningEnabled = false }: { role: Rol
 
   // Labels
   const L = {
-    planning: useLabel("party_planning.crumb.planning"), subtitleOfficer: useLabel("calendar.subtitle_officer"), subtitleTeam: useLabel("calendar.subtitle_team"), viewGroup: useLabel("calendar.view_group"), more: useLabel("calendar.more"),
+    section: useLabel("nav.section.my_work"), subtitleOfficer: useLabel("calendar.subtitle_officer"), subtitleTeam: useLabel("calendar.subtitle_team"), viewGroup: useLabel("calendar.view_group"), more: useLabel("calendar.more"),
     title: useLabel("calendar.title"),
     today: useLabel("calendar.today"),
     prev: useLabel("calendar.prev_month"),
@@ -231,7 +231,7 @@ export function CalendarView({ role, partyPlanningEnabled = false }: { role: Rol
   return (
     <div className="space-y-5">
       <PageHeader
-        crumbs={[{ label: L.planning }, { label: L.title }]}
+        crumbs={[{ label: L.section }, { label: L.title }]}
         title={L.title}
         subtitle={role === Role.SALES_OFFICER ? L.subtitleOfficer : L.subtitleTeam}
       />

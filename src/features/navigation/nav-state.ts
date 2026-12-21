@@ -31,17 +31,22 @@ function matchesPath(pathname: string, href: string): boolean {
  * Longest matching href wins, so only one leaf is ever active.
  */
 export function resolveNavState(pathname: string, items: NavItem[]): NavState {
-  // Flatten to leaves: an item with children is an expandable parent (a toggle, never a selectable
-  // leaf), so its children participate in matching instead of the parent.
+  // Match the actual destination, including tabs inside combined sidebar entries.
   const leaves: NavItem[] = [];
   for (const item of items) {
     if (item.children && item.children.length) leaves.push(...item.children);
     else leaves.push(item);
   }
   let best: NavItem | null = null;
+  // Per-state catalogue / district pages and group pricing live outside their menu entry's path.
+  const path = /^\/groups\/[^/]+\/(catalogue|districts)(\/|$)/.test(pathname) || matchesPath(pathname, "/masters/product-groups")
+    ? "/masters/product-catalogue" : pathname;
   for (const item of leaves) {
-    if (!matchesPath(pathname, item.href)) continue;
+    if (!matchesPath(path, item.href)) continue;
     if (!best || item.href.length > best.href.length) best = item;
+  }
+  if (!best && matchesPath(pathname, "/planning")) {
+    best = leaves.find(item => item.href === "/planning/create") ?? null;
   }
   return {
     activeHref: best?.href ?? null,

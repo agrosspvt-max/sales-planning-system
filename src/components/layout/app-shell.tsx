@@ -8,14 +8,14 @@ import { usePathname } from "next/navigation";
 import { Role } from "@prisma/client";
 import { Menu, ChevronDown, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { LabelEditHeaderButton, useLabel } from "@/features/labels/label-ui";
-import type { LabelKey } from "@/features/labels/labels";
-import { navForRole } from "@/features/navigation/nav";
+import { L, LabelEditHeaderButton, useLabelResolver } from "@/features/labels/label-ui";
+import { navForRole, SECTION_LABEL_KEYS } from "@/features/navigation/nav";
 import { resolveNavState } from "@/features/navigation/nav-state";
 import { ROLE_LABELS } from "@/lib/rbac";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LogoutButton } from "./logout-button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { NotificationBell } from "@/features/notifications/notification-bell";
 import { GlobalSearch } from "@/features/search/global-search";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
@@ -45,14 +45,15 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
   });
   // Groups the user has manually collapsed. The active section is always forced open
   // regardless of this set, so navigation never hides the current page.
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  // Second-level (nested parent) collapse state, keyed by the parent item's href.
-  const [collapsedSub, setCollapsedSub] = useState<Set<string>>(new Set());
+  const [collapsed, setCollapsed] = useState(() => new Set([
+    "Requests", "Insights", "Team & Access", "Master Data", "Data & Integrations", "Administration",
+  ]));
   const pathname = usePathname();
   const access = useQuery({ queryKey: ["account-access", pathname], enabled: user.role === Role.CUSTOM_ADMIN,
     queryFn: () => api.get<Pick<AppUser, "role" | "designation" | "permissions">>("/api/users/me/access"),
     staleTime: 0, refetchOnWindowFocus: true });
   const identity = access.data ?? user;
+  const t = useLabelResolver();
   const items = navForRole(user.role, calendarEnabled, identity.permissions, user.accountOwner);
 
   // One centralized computation of the active page + its section. The sidebar reuses this
@@ -63,7 +64,7 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
     () =>
       Array.from(
         items.reduce((map, item) => {
-          const key = item.group ?? "";
+          const key = item.group ?? item.href;
           if (!map.has(key)) map.set(key, []);
           map.get(key)!.push(item);
           return map;
@@ -85,17 +86,16 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
       return next;
     });
 
-  const toggleSub = (key: string) =>
-    setCollapsedSub((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  const currentEntry = items.find(item => item.href === navState.activeHref ||
+    item.children?.some(page => page.href === navState.activeHref));
+  // Reports owns its period-sensitive report switcher.
+  const contextPages = currentEntry?.group === "Requests"
+    ? items.filter(item => item.group === "Requests")
+    : currentEntry?.hub !== "Reports" ? currentEntry?.children : undefined;
 
   const leaf = (item: (typeof items)[number]) => {
     const Icon = item.icon;
-    const active = item.href === navState.activeHref;
+    const active = item === currentEntry;
     return (
       <Link
         key={item.href}
@@ -110,48 +110,22 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
         )}
       >
         <Icon className="h-4 w-4" />
-        <NavText item={item} />
+        <L k={item.labelKey} />
       </Link>
     );
   };
 
-  // A nav item with `children` renders as an expandable parent (a toggle, not a link). It auto-expands
-  // when one of its children is the active page.
-  const renderItem = (item: (typeof items)[number]) => {
-    if (!item.children || item.children.length === 0) return leaf(item);
-    const Icon = item.icon;
-    const childActive = item.children.some((c) => c.href === navState.activeHref);
-    const subExpanded = childActive || !collapsedSub.has(item.href);
-    return (
-      <div key={`sub:${item.href}`} className="space-y-1">
-        <button
-          type="button"
-          onClick={() => toggleSub(item.href)}
-          aria-expanded={subExpanded}
-          className={cn(
-            "flex w-full items-center justify-between rounded-md px-2 py-2 text-sm font-medium transition-colors",
-            childActive ? "text-foreground" : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-          )}
-        >
-          <span className="flex items-center gap-2"><Icon className="h-4 w-4" /> <NavText item={item} /></span>
-          <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 transition-transform", subExpanded ? "" : "-rotate-90")} />
-        </button>
-        {subExpanded && <div className="ml-3 space-y-1 border-l border-sidebar-border pl-2">{item.children.map(leaf)}</div>}
-      </div>
-    );
-  };
-
   const sidebar = (
-    <nav className="flex min-h-full flex-col gap-3 p-4">
+    <nav className="flex min-h-full flex-col gap-3 p-4 pb-20">
       <div className="px-2 py-1 text-sm font-bold tracking-tight text-primary">
         AGROSS PLANNING SYSTEM
       </div>
       {groups.map(([group, groupItems]) => {
         // Ungrouped items (e.g. Dashboard) render as plain top-level leaves.
-        if (!group) {
+        if (!groupItems[0].group) {
           return (
-            <div key="__root" className="space-y-1">
-              {groupItems.map(renderItem)}
+            <div key={group} className="space-y-1">
+              {groupItems.map(leaf)}
             </div>
           );
         }
@@ -171,7 +145,7 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
                 containsActive ? "text-foreground" : "text-muted-foreground",
               )}
             >
-              <span>{group}</span>
+              <span>{SECTION_LABEL_KEYS[group] ? t(SECTION_LABEL_KEYS[group]) : group}</span>
               <ChevronDown
                 className={cn(
                   "h-3.5 w-3.5 shrink-0 transition-transform",
@@ -179,7 +153,7 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
                 )}
               />
             </button>
-            {expanded && <div className="space-y-1">{groupItems.map(renderItem)}</div>}
+            {expanded && <div className="space-y-1">{groupItems.map(leaf)}</div>}
           </div>
         );
       })}
@@ -238,13 +212,23 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
             {/* Phones: Edit Labels lives here instead of floating over the page's last rows (tablet / desktop keep the floating toggle). */}
             <LabelEditHeaderButton />
             <ThemeToggle />
-            <div className="hidden text-right sm:block">
-              <p className="text-sm font-medium leading-none">{user.name}</p>
-              <p className="text-xs text-muted-foreground">@{user.username}</p>
-            </div>
-            {/* Account Management accounts show their optional designation, falling back to their name. Other role badges keep their existing rules. */}
-            <Badge variant="secondary">{accountBadgeLabel(user.name, user.role, identity.designation, ROLE_LABELS[user.role])}</Badge>
-            <LogoutButton />
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" aria-label="Profile menu" className="flex items-center gap-2 rounded-md p-1 hover:bg-accent">
+                  <span className="hidden text-right sm:block">
+                    <span className="block text-sm font-medium">{user.name}</span>
+                    <span className="block text-xs text-muted-foreground">@{user.username}</span>
+                  </span>
+                  <Badge variant="secondary">{accountBadgeLabel(user.name, user.role, identity.designation, ROLE_LABELS[user.role])}</Badge>
+                  <ChevronDown className="h-4 w-4" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <DropdownMenuItem asChild><Link href="/account"><L k="nav.profile.my_account" /></Link></DropdownMenuItem>
+                <DropdownMenuItem asChild><Link href="/account#change-password"><L k="nav.profile.change_password" /></Link></DropdownMenuItem>
+                <LogoutButton />
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </header>
 
@@ -252,15 +236,22 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
             OWN root a definite viewport height (see the grids) so the data grid becomes the one bounded
             scroll region and its sticky header can pin; plain pages just scroll here as normal. */}
         <main className="flex-1 overflow-y-auto">
-          <div className="app-content px-4 py-4 md:px-6 md:py-6"><PermissionContext.Provider value={identity}>{children}</PermissionContext.Provider></div>
+          <div className="app-content px-4 py-4 md:px-6 md:py-6"><PermissionContext.Provider value={identity}>
+            {contextPages && contextPages.length > 1 && (
+              // The page header below pulls itself up over the content padding, so this row leaves that much room.
+              <nav aria-label={t(currentEntry?.hub ? currentEntry.labelKey : "nav.section.requests")} className="mb-5 flex gap-1 overflow-x-auto border-b md:mb-8 md:flex-wrap">
+                {contextPages.map(page => (
+                  <Link key={page.href} href={page.href} aria-current={page.href === navState.activeHref ? "page" : undefined}
+                    className="shrink-0 whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:text-foreground">
+                    <L k={page.labelKey} />
+                  </Link>
+                ))}
+              </nav>
+            )}
+            {children}
+          </PermissionContext.Provider></div>
         </main>
       </div>
     </div>
   );
-}
-
-/** A sidebar item's text: its Edit Labels text when it has a `labelKey`, otherwise the fixed label. */
-function NavText({ item }: { item: { label: string; labelKey?: LabelKey } }) {
-  const text = useLabel(item.labelKey ?? "dealer_tags.nav.sidebar");
-  return <>{item.labelKey ? text : item.label}</>;
 }

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent } from "@/components/ui/card";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 
 interface AnnouncementItem {
   id: string;
@@ -45,7 +46,7 @@ export function AnnouncementsPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Announcements"
+        title={<L k="nav.announcements" />}
         subtitle="Messages from your administrators."
         actions={
           <Button variant="outline" size="sm" onClick={() => setShowAll((s) => !s)}>

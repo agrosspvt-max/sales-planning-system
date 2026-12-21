@@ -514,7 +514,7 @@ function ReportView({ view, memory }: { view: ReportViewKey; memory: MutableRefO
  * the nested Current | History tabs. They are navigation (one table at a time), never independent switches; the default is Last Payment, and
  * Billing Exception opens on Current.
  */
-export function LastPaymentReportPage() {
+export function LastPaymentReportPage({ navigation }: { navigation?: React.ReactNode } = {}) {
   const T = useReportText();
   const [main, setMain] = useState<"last-payment" | "billing-exception">("last-payment");
   const [sub, setSub] = useState<ExceptionView>("current");
@@ -528,6 +528,7 @@ export function LastPaymentReportPage() {
         title={T.title}
         subtitle={T.subtitle}
       />
+      {navigation}
 
       <PillNav value={main} onChange={setMain} items={[{ value: "last-payment", label: T.tabLastPayment }, { value: "billing-exception", label: T.tabException }]} />
       {/* Own line below the main switch, above search / filters: the SAME underlined text tabs as Sales Planning's Seasonal / Monthly / Yearly. */}

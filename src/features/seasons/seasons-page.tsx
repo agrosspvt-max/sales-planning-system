@@ -22,6 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { NativeSelect } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import {
   Table,
   TableBody,
@@ -186,7 +187,7 @@ export function SeasonsPage({ canManage }: { canManage: boolean }) {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Seasons"
+        title={<L k="nav.seasons" />}
         subtitle="Define a season by its period; months are generated automatically."
         actions={
           canManage ? (

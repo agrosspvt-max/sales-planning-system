@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DealerFormDialog } from "@/features/planning/dealer-form-dialog";
 import { PageHeader } from "@/components/layout/page-header";
+import { TEAM_DIRECTORY_CRUMB } from "@/components/layout/crumb-trail";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -108,7 +109,7 @@ export function SalesOfficerProfile({ officerId }: { officerId: string }) {
   return (
     <div className="space-y-6">
       <PageHeader
-        crumbs={[{ label: "Masters" }, { label: "Users", href: "/masters/users" }, { label: h.name }]}
+        crumbs={[TEAM_DIRECTORY_CRUMB, { label: h.name }]}
         title={h.name}
         subtitle={
           <span className="flex items-center gap-2">

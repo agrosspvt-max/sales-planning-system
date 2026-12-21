@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
+import { TEAM_DIRECTORY_CRUMB } from "@/components/layout/crumb-trail";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
@@ -43,7 +45,7 @@ export function UsersManagement({ role = Role.SUPER_ADMIN, groupId = null }: { r
     return (
       <div className="space-y-5">
         <PageHeader
-          title="Users"
+          title={<L k="nav.team_directory" />}
           subtitle="Sales Officers in your state."
           actions={
             groupId ? (
@@ -63,7 +65,7 @@ export function UsersManagement({ role = Role.SUPER_ADMIN, groupId = null }: { r
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Users & States" subtitle="Manage users, states and subgroup memberships." />
+      <PageHeader title={<L k="nav.team_directory" />} subtitle="Manage users, states and subgroup memberships." />
       <div className="inline-flex rounded-md border bg-background p-0.5 text-sm">
         {(Object.keys(views) as View[]).map((v) => (
           <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={cn("rounded px-3 py-1.5 font-medium", view === v ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>
@@ -216,7 +218,7 @@ function GroupDetail({ group, onBack }: { group: { id: string; name: string }; o
   return (
     <div className="space-y-5">
       <PageHeader
-        crumbs={[{ label: "Masters" }, { label: "Users", href: "/masters/users" }, { label: group.name }]}
+        crumbs={[TEAM_DIRECTORY_CRUMB, { label: group.name }]}
         title={`${group.name} State`}
         subtitle="Sales Officers in this state. Same actions as All Users."
         actions={

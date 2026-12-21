@@ -1,4 +1,4 @@
-import type { LabelKey } from "@/features/labels/labels";
+import { DEFAULT_LABELS, type LabelKey } from "@/features/labels/labels";
 import { Role } from "@prisma/client";
 import { mayEnterPage, type AdminPermissions } from "@/features/accounts/permissions";
 import {
@@ -34,112 +34,121 @@ import {
 } from "lucide-react";
 
 export interface NavItem {
+  /** Default name; the sidebar, tabs and breadcrumbs show the editable text of `labelKey`. */
   label: string;
-  /** Optional Edit Labels key: when set, the sidebar shows the (editable) label text instead of the default `label`. */
-  labelKey?: LabelKey;
+  labelKey: LabelKey;
   href: string;
   icon: LucideIcon;
   roles: Role[];
   group?: string;
-  /** Optional nested items — renders the item as an expandable parent (a toggle, not a link). */
+  /** Related destinations appear as tabs inside one sidebar entry. */
+  hub?: keyof typeof HUB_LABEL_KEYS;
   children?: NavItem[];
 }
 
 const ADMIN_ONLY = [Role.SUPER_ADMIN];
 const ALL_ROLES = [Role.SUPER_ADMIN, Role.REGIONAL_MANAGER, Role.SALES_OFFICER];
 
+
+/** Editable text of a section heading. The `group` string itself stays a fixed identifier. */
+export const SECTION_LABEL_KEYS: Record<string, LabelKey> = {
+  "My Work": "nav.section.my_work",
+  "Planning": "nav.section.planning",
+  "Requests": "nav.section.requests",
+  "Insights": "nav.section.insights",
+  "Team & Access": "nav.section.team_access",
+  "Master Data": "nav.section.master_data",
+  "Data & Integrations": "nav.section.data_integrations",
+  "Administration": "nav.section.administration",
+};
+
+/** Editable text of a combined sidebar entry. The `hub` string itself stays a fixed identifier. */
+const HUB_LABEL_KEYS = {
+  "Reports": "nav.hub.reports",
+  "Announcements": "nav.announcements",
+  "Assignments": "nav.hub.assignments",
+  "Dealers": "nav.hub.dealers",
+  "Products & Catalogues": "nav.hub.products",
+  "Planning Setup": "nav.hub.planning_setup",
+  "Manual Sales Upload": "nav.manual_sales_upload",
+  "Company Onboarding": "nav.company_onboarding",
+} satisfies Record<string, LabelKey>;
+
+function page(labelKey: LabelKey, href: string, icon: LucideIcon, group?: string, roles: Role[] = ADMIN_ONLY, hub?: keyof typeof HUB_LABEL_KEYS): NavItem {
+  return { label: DEFAULT_LABELS[labelKey], labelKey, href, icon, group, roles, hub };
+}
+
 export const NAV_ITEMS: NavItem[] = [
-  { label: "Account Management", href: "/account-management", icon: Users, roles: ADMIN_ONLY, group: "Organization" },
-  { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, roles: ALL_ROLES },
-  { label: "Company Onboarding", href: "/onboarding", icon: Rocket, roles: ADMIN_ONLY, group: "Setup" },
-  { label: "Onboarding History", href: "/onboarding/history", icon: History, roles: ADMIN_ONLY, group: "Setup" },
-
-  // ONE Planning entry: "Create/View Plans" opens the module picker (Sales, Recovery, Scheme, Party).
-  // Each module has its own [Create New Plan | View Plans] toggle inside, so Create and View are no
-  // longer separate sidebar items. Import + Approvals stay as their own independent entries.
-  { label: "Create/View Plans", href: "/planning/create", icon: ClipboardList, roles: ALL_ROLES, group: "Planning" },
-  // Daily Work Template — a Sales Officer's daily Sales + Recovery execution page. Scope is applied
-  // server-side (SO works only with their own assigned dealers).
-  { label: "Daily Work", href: "/daily-work", icon: CheckSquare, roles: ALL_ROLES, group: "Planning" },
-  // Performance — role-aware, date-range Daily Work performance (Phase 4). SO sees own; RM sees own + team; Admin sees
-  // company-wide. Scope/columns/filters are all enforced server-side by role.
-  { label: "Performance", href: "/performance", icon: BarChart3, roles: ALL_ROLES, group: "Insights" },
-  // Operational calendar over Scheme Planning conversion dates (+ personal notes). All roles; scope is
-  // applied server-side (SO = own, RM = team, Admin = global).
-  { label: "Calendar", href: "/planning/calendar", icon: CalendarDays, roles: ALL_ROLES, group: "Planning" },
-  {
-    label: "Import Seasonal Plan",
-    href: "/planning/sales/import",
-    icon: FileInput,
-    roles: ADMIN_ONLY,
-    group: "Planning",
-  },
-  // Auto Task Management — pending (not created / draft / returned) plans → Daily Work "Planning" tasks for their owners.
-  { label: "Auto Task Management", href: "/planning/auto-tasks", icon: ListChecks, roles: ADMIN_ONLY, group: "Planning" },
-  { label: "Sales Upload", href: "/planning/sales-upload", icon: Upload, roles: ADMIN_ONLY, group: "Planning" },
-  { label: "Dealer Alias", href: "/planning/dealer-alias", icon: Link2, roles: ADMIN_ONLY, group: "Planning" },
-  { label: "Tally Connection", href: "/planning/tally", icon: Link2, roles: [Role.SUPER_ADMIN], group: "Planning" },
-  {
-    label: "Approvals",
-    href: "/planning/approvals",
-    icon: CheckSquare,
-    // Sales Officers see their OWN submitted plans (read-only); RM/Admin see the approval queue.
-    roles: ALL_ROLES,
-    group: "Planning",
-  },
-  // Payment Management — record actual money received on enrolled schemes + browse the payment history.
-  // Admin-only, matching the Enrolled Scheme received-payment authority.
-  { label: "Payments", href: "/payments", icon: Wallet, roles: ADMIN_ONLY, group: "Planning" },
-  // Requests — Sales Officers raise them; RM/Admin act on them. CN Requests is the first type.
-  { label: "CN Requests", href: "/requests/cn", icon: FileText, roles: ALL_ROLES, group: "Requests" },
-  { label: "Dealer Tags", labelKey: "dealer_tags.nav.sidebar", href: "/dealer-tags", icon: Tags, roles: ALL_ROLES, group: "Requests" },
-  { label: "My Account", href: "/account", icon: Users, roles: ALL_ROLES, group: "Insights" },
-  { label: "Reports", href: "/reports", icon: BarChart3, roles: ALL_ROLES, group: "Insights" },
-  // Last Payment Report — read-only; the same Last Payment Recovery Planning shows, scoped server-side per role.
-  { label: "Last Payment Report", href: "/reports/last-payment", icon: Receipt, roles: ALL_ROLES, group: "Insights" },
-  { label: "Announcements", href: "/announcements", icon: Megaphone, roles: ALL_ROLES, group: "Insights" },
-  {
-    label: "Audit Logs",
-    href: "/audit",
-    icon: ScrollText,
-    roles: [Role.SUPER_ADMIN],
-    group: "Insights",
-  },
-
-  {
-    label: "Products and Catalogues",
-    href: "/masters/products",
-    icon: Package,
-    roles: ADMIN_ONLY,
-    group: "Master Data",
-    children: [
-      { label: "Product Master", href: "/masters/products", icon: Package, roles: ADMIN_ONLY, group: "Master Data" },
-      { label: "State Catalogue", href: "/masters/product-catalogue", icon: PackageCheck, roles: ADMIN_ONLY, group: "Master Data" },
-    ],
-  },
-  { label: "Categories", href: "/masters/categories", icon: Tags, roles: ADMIN_ONLY, group: "Master Data" },
-  { label: "Pack Sizes", href: "/masters/packSizes", icon: Ruler, roles: ADMIN_ONLY, group: "Master Data" },
-  { label: "Dealers", href: "/masters/dealers", icon: Store, roles: ADMIN_ONLY, group: "Master Data" },
-  { label: "Tag Master", href: "/masters/dealer-tags", icon: Tags, roles: ADMIN_ONLY, group: "Master Data" },
-  { label: "Users", href: "/masters/users", icon: Users, roles: [Role.SUPER_ADMIN, Role.REGIONAL_MANAGER], group: "Master Data" },
-  { label: "Seasons", href: "/seasons", icon: CalendarRange, roles: ADMIN_ONLY, group: "Master Data" },
-  { label: "Announcements", href: "/masters/announcements", icon: Megaphone, roles: ADMIN_ONLY, group: "Master Data" },
-  { label: "Settings", href: "/masters/settings", icon: Settings, roles: ADMIN_ONLY, group: "Master Data" },
-  { label: "Planning Configuration", href: "/masters/planning-config", icon: SlidersHorizontal, roles: ADMIN_ONLY, group: "Master Data" },
-  { label: "Recovery Settings", href: "/masters/recovery-config", icon: SlidersHorizontal, roles: ADMIN_ONLY, group: "Master Data" },
-  { label: "Scheme Master", href: "/masters/schemes", icon: FileText, roles: ADMIN_ONLY, group: "Master Data" },
-  { label: "Labels", href: "/masters/labels", icon: Tags, roles: ADMIN_ONLY, group: "Master Data" },
-  { label: "Dealer Import Wizard", href: "/masters/dealer-import", icon: FileUp, roles: ADMIN_ONLY, group: "Master Data" },
-  { label: "Product Price Import", href: "/masters/product-price-import", icon: FileSpreadsheet, roles: ADMIN_ONLY, group: "Master Data" },
-  { label: "Import History", href: "/masters/import-history", icon: History, roles: ADMIN_ONLY, group: "Master Data" },
-
-  { label: "Dealer Assignments", href: "/assignments/dealers", icon: Link2, roles: ADMIN_ONLY, group: "Organization" },
-  { label: "RM Assignments", href: "/assignments/rm", icon: Network, roles: ADMIN_ONLY, group: "Organization" },
+  page("nav.home", "/dashboard", LayoutDashboard, undefined, ALL_ROLES),
+  page("daily_work.title", "/daily-work", CheckSquare, "My Work", ALL_ROLES),
+  page("calendar.title", "/planning/calendar", CalendarDays, "My Work", ALL_ROLES),
+  page("nav.create_view_plans", "/planning/create", ClipboardList, "Planning", ALL_ROLES),
+  page("approvals.title", "/planning/approvals", CheckSquare, "Planning", ALL_ROLES),
+  page("nav.auto_tasks", "/planning/auto-tasks", ListChecks, "Planning"),
+  page("nav.import_seasonal_plan", "/planning/sales/import", FileInput, "Planning"),
+  page("cn_requests.page.title", "/requests/cn", FileText, "Requests", ALL_ROLES),
+  page("dealer_tags.nav.sidebar", "/dealer-tags", Tags, "Requests", ALL_ROLES),
+  page("daily_work.performance.title", "/performance", BarChart3, "Insights", ALL_ROLES),
+  page("nav.sales_reports", "/reports", BarChart3, "Insights", ALL_ROLES, "Reports"),
+  page("last_payment.page.title", "/reports/last-payment", Receipt, "Insights", ALL_ROLES, "Reports"),
+  page("nav.bills_payments", "/payments", Wallet),
+  page("nav.announcements", "/announcements", Megaphone, undefined, ALL_ROLES, "Announcements"),
+  page("nav.manage_announcements", "/masters/announcements", Megaphone, undefined, ADMIN_ONLY, "Announcements"),
+  page("nav.team_directory", "/masters/users", Users, "Team & Access", [Role.SUPER_ADMIN, Role.REGIONAL_MANAGER]),
+  page("nav.dealer_assignments", "/assignments/dealers", Link2, "Team & Access", ADMIN_ONLY, "Assignments"),
+  page("nav.rm_assignments", "/assignments/rm", Network, "Team & Access", ADMIN_ONLY, "Assignments"),
+  page("accounts.page.title", "/account-management", Users, "Team & Access"),
+  page("nav.dealer_directory", "/masters/dealers", Store, "Master Data", ADMIN_ONLY, "Dealers"),
+  page("nav.ledger_aliases", "/planning/dealer-alias", Link2, "Master Data", ADMIN_ONLY, "Dealers"),
+  page("dealer_tags.master.title", "/masters/dealer-tags", Tags, "Master Data", ADMIN_ONLY, "Dealers"),
+  page("nav.import_dealers", "/masters/dealer-import", FileUp, "Master Data", ADMIN_ONLY, "Dealers"),
+  page("nav.dealer_import_history", "/masters/import-history", History, "Master Data", ADMIN_ONLY, "Dealers"),
+  page("nav.product_master", "/masters/products", Package, "Master Data", ADMIN_ONLY, "Products & Catalogues"),
+  page("nav.state_catalogue", "/masters/product-catalogue", PackageCheck, "Master Data", ADMIN_ONLY, "Products & Catalogues"),
+  page("nav.categories", "/masters/categories", Tags, "Master Data", ADMIN_ONLY, "Products & Catalogues"),
+  page("nav.pack_sizes", "/masters/packSizes", Ruler, "Master Data", ADMIN_ONLY, "Products & Catalogues"),
+  page("nav.import_prices", "/masters/product-price-import", FileSpreadsheet, "Master Data", ADMIN_ONLY, "Products & Catalogues"),
+  page("nav.seasons", "/seasons", CalendarRange, "Master Data", ADMIN_ONLY, "Planning Setup"),
+  page("nav.planning_configuration", "/masters/planning-config", SlidersHorizontal, "Master Data", ADMIN_ONLY, "Planning Setup"),
+  page("nav.recovery_settings", "/masters/recovery-config", SlidersHorizontal, "Master Data", ADMIN_ONLY, "Planning Setup"),
+  page("scheme_master.page.title", "/masters/schemes", FileText, "Master Data", ADMIN_ONLY, "Planning Setup"),
+  page("nav.tally_connection", "/planning/tally", Link2, "Data & Integrations"),
+  page("nav.manual_sales_upload", "/planning/sales-upload", Upload, "Data & Integrations", ADMIN_ONLY, "Manual Sales Upload"),
+  page("nav.sales_upload_history", "/planning/sales-upload/history", History, "Data & Integrations", ADMIN_ONLY, "Manual Sales Upload"),
+  page("nav.company_onboarding", "/onboarding", Rocket, "Administration", ADMIN_ONLY, "Company Onboarding"),
+  page("nav.onboarding_history", "/onboarding/history", History, "Administration", ADMIN_ONLY, "Company Onboarding"),
+  page("nav.general_settings", "/masters/settings", Settings, "Administration"),
+  page("nav.labels", "/masters/labels", Tags, "Administration"),
+  page("nav.audit_logs", "/audit", ScrollText, "Administration"),
 ];
 
 export function navForRole(role: Role, calendarEnabled = true, permissions?: AdminPermissions, accountOwner = false): NavItem[] {
-  const allowed = (item: NavItem) => item.href === "/account-management" ? accountOwner && role === Role.SUPER_ADMIN :
-    role === Role.CUSTOM_ADMIN ? mayEnterPage({ role, permissions }, item.href) : item.roles.includes(role);
-  return NAV_ITEMS.filter(item => (item.children ? item.children.some(allowed) : allowed(item)) && (calendarEnabled || item.href !== "/planning/calendar"))
-    .map(item => item.children ? { ...item, children: item.children.filter(allowed) } : item);
+  const identity = { role, permissions };
+  const sidebar: NavItem[] = [];
+  const hubs = new Map<string, NavItem>();
+  for (const page of NAV_ITEMS) {
+    if (page.href === "/account-management" && !(role === Role.SUPER_ADMIN && accountOwner)) continue;
+    if (role === Role.CUSTOM_ADMIN ? !mayEnterPage(identity, page.href) : !page.roles.includes(role)) continue;
+    if (page.href === "/planning/calendar" && !calendarEnabled) continue;
+    // A delegated importer may only have access to the import screen itself.
+    if (page.href === "/planning/sales/import" && mayEnterPage(identity, "/planning/sales")) continue;
+    if (page.hub) {
+      const existing = hubs.get(page.hub);
+      if (existing) existing.children!.push(page);
+      else {
+        const labelKey = HUB_LABEL_KEYS[page.hub];
+        const entry = { ...page, label: DEFAULT_LABELS[labelKey], labelKey, children: [page] };
+        hubs.set(page.hub, entry);
+        sidebar.push(entry);
+      }
+    } else if (page.href === "/planning/approvals" && role === Role.SALES_OFFICER) {
+      sidebar.push({ ...page, label: DEFAULT_LABELS["nav.my_submissions"], labelKey: "nav.my_submissions" });
+    } else if (page.href === "/masters/users" && role === Role.REGIONAL_MANAGER) {
+      const announcements = sidebar.findIndex(item => item.href === "/announcements");
+      sidebar.splice(announcements, 0, { ...page, group: undefined });
+    } else {
+      sidebar.push(page);
+    }
+  }
+  return sidebar;
 }

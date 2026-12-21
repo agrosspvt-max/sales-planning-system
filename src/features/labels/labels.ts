@@ -1,5 +1,6 @@
 import { CN_REVIEW_LABELS } from "@/lib/cn-review";
 import { APPROVAL_LABELS } from "@/features/planning/approval-labels";
+import { NAV_LABELS } from "@/features/navigation/nav-labels";
 /**
  * Central Label Dictionary for planning grids (section titles + column headers ONLY — never data).
  * Every planning screen reads labels from here via `useLabel(key)`, so an admin override applied to a
@@ -24,6 +25,7 @@ export const DEFAULT_LABELS = {
   "seasons.remove.party": "Party entries",
   ...CN_REVIEW_LABELS,
   ...APPROVAL_LABELS,
+  ...NAV_LABELS,
   "historical_daybook.tab": "Historical Daybook",
   "historical_daybook.file": "Day Book Excel file",
   "historical_daybook.analyze": "Analyze",
@@ -352,7 +354,7 @@ export const DEFAULT_LABELS = {
 
   // ---- CN Requests workflow ----
   "cn_requests.page.breadcrumb": "Requests",
-  "cn_requests.page.title": "CN Requests",
+  "cn_requests.page.title": "Credit Note Requests",
   "cn_requests.page.subtitle_officer": "Raise and track your Credit Note requests.",
   "cn_requests.page.subtitle_manager": "Raise your own, and review your team's Credit Note requests.",
   "cn_requests.page.subtitle_admin": "Accept, reject, and post Credit Note requests.",
@@ -2018,7 +2020,7 @@ export const DEFAULT_LABELS = {
    * ===================================================================================== */
   // Page
   "daily_work.title": "Daily Work",
-  "daily_work.page.breadcrumb_planning": "Planning",
+  "daily_work.page.breadcrumb_planning": "My Work",
   "daily_work.page.subtitle": "Plan and record your day. Monthly plan and pending are read-only; enter today's plan, then the result after submitting.",
   "daily_work.view.plan": "Daily Plan",
   "daily_work.view.report": "Daily Report",
@@ -2051,9 +2053,9 @@ export const DEFAULT_LABELS = {
   "dealer_tags.dealer.search": "Search dealers",
   "dealer_tags.dealer.empty": "No dealers found",
   // ---- Dealer Tags (/dealer-tags): navigation, page, form, buttons, table, requests, dialogs, messages. Tag NAMES / markers are Tag Master data, never labels. ----
-  "dealer_tags.nav.sidebar": "Dealer Tags",
+  "dealer_tags.nav.sidebar": "Dealer Tag Requests",
   "dealer_tags.crumb.dealer_tags": "Dealer Tags",
-  "dealer_tags.page.title": "Dealer Tags",
+  "dealer_tags.page.title": "Dealer Tag Requests",
   "dealer_tags.page.subtitle_admin": "Direct Admin assignment/revocation takes effect immediately.",
   "dealer_tags.page.subtitle_user": "Request an addition or revocation. Existing markers change only after final approval.",
   "dealer_tags.field.dealer": "Dealer *",
@@ -2652,7 +2654,7 @@ export const DEFAULT_LABELS = {
   "notifications.ui.mark_all_read": "Mark all read",
   "notifications.ui.empty": "No notifications.",
   "notifications.ui.view_all": "View all",
-  "dealer_tags.master.title": "Tag Master",
+  "dealer_tags.master.title": "Tag Definitions",
   "dealer_tags.master.subtitle": "Global dealer markers. Inactive tags retain assignments and history.",
   "dealer_tags.master.module": "Dealer Tags",
   "dealer_tags.master.singular": "Dealer Tag",
@@ -2918,6 +2920,7 @@ export function labelMeta(key: LabelKey): LabelMeta {
             : ["action", "view"].includes(part!) ? "View Buttons" : "Table Columns";
     return { module: "Territory Plan", group };
   }
+  if (key.startsWith("nav.")) return { module: "Sidebar & Page Names", group: key.startsWith("nav.section.") ? "Sections" : "Navigation / Flip Buttons" };
   if (key.startsWith("approvals.")) return { module: "Approvals", group: /^approvals\.(category|cn)\./.test(key) ? "Navigation / Flip Buttons" : "Sections" };
   if (key.startsWith("historical_daybook.")) return { module: "Historical Daybook", group: key.endsWith(".date") || key.endsWith(".voucher") || key.endsWith(".decision") ? "Table Columns" : "View Buttons" };
   // Performance → Requests / Performance / late reports (kept under one understandable module instead of the Daily Work lump).

@@ -908,8 +908,8 @@ async function applyWorkflow() {
 function sidebar() {
   for (const role of [Role.SUPER_ADMIN, Role.REGIONAL_MANAGER, Role.SALES_OFFICER]) {
     const items = navForRole(role);
-    const item = items.find((n) => n.href === "/reports/last-payment");
-    assert.ok(item, `${role}: sidebar item present`);
+    const item = items.find(n => n.hub === "Reports")?.children?.find(n => n.href === "/reports/last-payment");
+    assert.ok(item, `${role}: report tab present`);
     assert.equal(item!.label, "Last Payment Report"); assert.equal(item!.group, "Insights");
     assert.ok(items.some((n) => n.href === "/reports" && n.label === "Reports"), "existing Reports entry unchanged");
     assert.deepEqual(resolveNavState("/reports/last-payment", items), { activeHref: "/reports/last-payment", activeGroup: "Insights" }, "exactly one active leaf");

@@ -6,6 +6,7 @@ import { formatDate } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import {
   Table,
   TableBody,
@@ -39,7 +40,7 @@ export function SalesUploadHistoryPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Sales Upload History" subtitle="Every Tally sales import — audit trail only; workbooks are never stored." />
+      <PageHeader title={<L k="nav.sales_upload_history" />} subtitle="Every Tally sales import — audit trail only; workbooks are never stored." />
       <div className="rounded-lg border bg-background">
         <Table numbered>
           <TableHeader>

@@ -14,6 +14,7 @@ import { api } from "@/lib/api-client";
 import { cn, formatCurrency } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/page-header";
+import { TEAM_DIRECTORY_CRUMB } from "@/components/layout/crumb-trail";
 import { RecoveryQualityView } from "@/features/recovery/quality-page";
 import { ScrollSectionBar, useScrollUpReveal } from "@/components/layout/scroll-section-bar";
 import { NativeSelect } from "@/components/ui/select";
@@ -135,7 +136,7 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
   const activeMode = MODES.find(item => item.key === mode) ?? MODES[0];
   return <div className="space-y-4">
     <div ref={headerRef}>
-      <PageHeader pinned={false} crumbs={access.isAdmin ? [{ label: "Masters" }, { label: "Users", href: "/masters/users" }, { label: groupName }, { label: "Territory Plan" }]
+      <PageHeader pinned={false} crumbs={access.isAdmin ? [TEAM_DIRECTORY_CRUMB, { label: groupName }, { label: "Territory Plan" }]
         : [{ label: "Planning" }, { label: "Sales Planning", href: "/planning/sales" }, { label: groupName }, { label: "Territory Plan" }]}
         title={<span className="sr-only">{`${selectedStateLabel} — Territory Plan`}</span>}>
         <div role="group" aria-label="Territory view" data-territory-mode className="inline-flex flex-wrap gap-0.5 rounded-md border bg-background p-0.5 text-sm">

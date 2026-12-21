@@ -38,7 +38,7 @@ export interface AssignField {
 }
 
 export interface AssignmentConfig {
-  title: string;
+  title: React.ReactNode;
   description: string;
   endpoint: string;
   canManage: boolean;

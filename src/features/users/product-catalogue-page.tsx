@@ -114,7 +114,7 @@ export function ProductCataloguePage({ groupId }: { groupId: string }) {
   return (
     <div className="space-y-5">
       <PageHeader
-        crumbs={[{ label: "Masters" }, { label: "State Catalogue", href: "/masters/product-catalogue" }, { label: data?.groupName ?? "Group" }]}
+        crumbs={[{ label: "Products & Catalogues", labelKey: "nav.hub.products" }, { label: "State Catalogue", labelKey: "nav.state_catalogue", href: "/masters/product-catalogue" }, { label: data?.groupName ?? "Group" }]}
         title={`${data?.groupName ?? "Group"} — State Catalogue`}
         subtitle="Group availability and pricing over the Master Product. Master stays the single product identity."
         actions={

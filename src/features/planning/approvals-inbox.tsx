@@ -19,7 +19,7 @@ import { Table, TableCell, TableHead, TableHeader, TableRow } from "@/components
 import { StatusBadge } from "./status-badge";
 import { AdditionalRequestName } from "./additional-request-name";
 import type { InboxItem, PlanStatus } from "./types";
-import { useLabel, useLabelResolver } from "@/features/labels/label-ui";
+import { L, useLabel, useLabelResolver } from "@/features/labels/label-ui";
 import { DealerTagRequests } from "@/features/dealer-tags/dealer-tag-requests";
 import { CnReviewInbox } from "@/features/cn-requests/cn-review-ui";
 import { MyApprovals } from "./my-approvals";
@@ -80,7 +80,7 @@ export function ApprovalsInbox({ role, userId }: { role: Role; userId: string })
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t("approvals.title")} subtitle={t(isOfficer ? "approvals.subtitle.own" : "approvals.subtitle.review")} />
+      <PageHeader title={isOfficer ? <L k="nav.my_submissions" /> : t("approvals.title")} subtitle={t(isOfficer ? "approvals.subtitle.own" : "approvals.subtitle.review")} />
 
       <div role="group" aria-label={t("approvals.category.label")} className="inline-flex max-w-full flex-wrap rounded-md border bg-background p-0.5 text-sm">
         {categories.map((c) => (

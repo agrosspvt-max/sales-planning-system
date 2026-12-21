@@ -1,5 +1,6 @@
 "use client";
 
+import { useAdminPermission } from "@/features/accounts/permission-ui";
 import { useState } from "react";
 import Link from "next/link";
 import { useMutation } from "@tanstack/react-query";
@@ -10,6 +11,7 @@ import { MigrationReportView } from "./report-view";
 import { loadReport, type LoadedReport } from "./report";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/select";
@@ -34,6 +36,7 @@ const STEPS: { key: Step; label: string }[] = [
 ];
 
 export function OnboardingWizard() {
+  const canReadHistory = useAdminPermission("onboardingHistory");
   const [step, setStep] = useState<Step>("upload");
   const [file, setFile] = useState<File | null>(null);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
@@ -96,7 +99,7 @@ export function OnboardingWizard() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Company Onboarding"
+        title={<L k="nav.company_onboarding" />}
         subtitle="Bring your existing data into the application. Upload a completed planning workbook; the system creates the missing masters (pack sizes, products, dealers, officer), the season, and the seasonal plan — reusing the existing services. Excel is the first supported source."
       />
 
@@ -230,9 +233,9 @@ export function OnboardingWizard() {
             <Button asChild variant="outline">
               <Link href="/planning/sales/plans">View all plans</Link>
             </Button>
-            <Button asChild variant="outline">
+            {canReadHistory && <Button asChild variant="outline">
               <Link href="/onboarding/history">Onboarding history</Link>
-            </Button>
+            </Button>}
             <Button variant="outline" onClick={() => window.location.reload()}>Onboard another workbook</Button>
           </div>
         </div>

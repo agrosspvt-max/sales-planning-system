@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { labelCatalog, type LabelCatalogEntry, type LabelKey } from "./labels";
 
@@ -70,8 +71,8 @@ export function LabelsPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        crumbs={[{ label: "Master Data" }, { label: "Labels" }]}
-        title="Labels"
+        crumbs={[{ label: "Administration", labelKey: "nav.section.administration" }, { label: "Labels", labelKey: "nav.labels" }]}
+        title={<L k="nav.labels" />}
         subtitle="Customize structural UI labels — navigation/flip buttons, view buttons and table column headers. Changes apply globally for every role. Data values are never affected."
         actions={
           <div className="relative">

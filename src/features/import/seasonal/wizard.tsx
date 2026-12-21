@@ -10,6 +10,7 @@ import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { NativeSelect } from "@/components/ui/select";
@@ -174,7 +175,7 @@ export function SeasonalImportWizard() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Import Seasonal Plan"
+        title={<L k="nav.import_seasonal_plan" />}
         subtitle="Load a completed planning workbook (.xlsx / .xls) as a Seasonal Plan. Parsed in memory; nothing is written until you confirm."
       />
 

@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Users2 } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -16,7 +17,7 @@ export function ProductCatalogueSelect() {
   const { data: groups, isLoading } = useQuery<Group[]>({ queryKey: ["groups"], queryFn: () => api.get<Group[]>("/api/groups") });
   return (
     <div className="space-y-5">
-      <PageHeader crumbs={[{ label: "Masters" }, { label: "Products and Catalogues" }, { label: "State Catalogue" }]} title="State Catalogue" subtitle="Select a state/group to manage its product availability and pricing." />
+      <PageHeader crumbs={[{ label: "Master Data", labelKey: "nav.section.master_data" }, { label: "Products & Catalogues", labelKey: "nav.hub.products" }, { label: "State Catalogue", labelKey: "nav.state_catalogue" }]} title={<L k="nav.state_catalogue" />} subtitle="Select a state/group to manage its product availability and pricing." />
       {isLoading ? (
         <Skeleton className="h-24 w-full" />
       ) : (groups?.length ?? 0) === 0 ? (

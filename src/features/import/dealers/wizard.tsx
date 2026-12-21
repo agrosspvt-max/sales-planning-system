@@ -11,6 +11,7 @@ import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -322,7 +323,7 @@ export function DealerImportWizard() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Dealer Import Wizard"
+        title={<L k="nav.import_dealers" />}
         subtitle="Upload a Sales Officer's planning workbook to discover and assign dealers in one step."
         actions={
           <Button variant="outline" size="sm" asChild>

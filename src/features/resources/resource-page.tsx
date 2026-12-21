@@ -12,6 +12,8 @@ import type { ResourceClientConfig } from "./config";
 import { ResourceForm } from "./resource-form";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
+import type { LabelKey } from "@/features/labels/labels";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -26,6 +28,11 @@ import {
 } from "@/components/ui/table";
 
 type Row = Record<string, unknown> & { id: string; isActive?: boolean };
+
+/** Pages named in the sidebar use its (editable) name. */
+const TITLE_KEYS: Partial<Record<string, LabelKey>> = {
+  dealers: "nav.dealer_directory", categories: "nav.categories", packSizes: "nav.pack_sizes", announcements: "nav.manage_announcements", settings: "nav.general_settings",
+};
 
 export function ResourcePage({
   config,
@@ -87,7 +94,7 @@ export function ResourcePage({
   return (
     <div className="space-y-4">
       <PageHeader
-        title={config.label}
+        title={TITLE_KEYS[config.key] ? <L k={TITLE_KEYS[config.key]!} /> : config.label}
         subtitle={`Manage ${config.label.toLowerCase()}.`}
         actions={
           canWrite ? (

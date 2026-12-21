@@ -83,7 +83,7 @@ export function DistrictMasterPage({ groupId }: { groupId: string }) {
   return (
     <div className="space-y-5">
       <PageHeader
-        crumbs={[{ label: "Masters" }, { label: L.crumb, href: "/masters/product-catalogue" }, { label: stateName }]}
+        crumbs={[{ label: "Products & Catalogues", labelKey: "nav.hub.products" }, { label: L.crumb, href: "/masters/product-catalogue" }, { label: stateName }]}
         title={fill(L.title, { state: stateName })}
         subtitle={L.subtitle}
         actions={

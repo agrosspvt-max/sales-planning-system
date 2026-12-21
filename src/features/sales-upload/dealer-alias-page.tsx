@@ -9,6 +9,7 @@ import { api } from "@/lib/api-client";
 import { formatDate } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -74,7 +75,7 @@ export function DealerAliasPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Dealer Alias"
+        title={<L k="nav.ledger_aliases" />}
         subtitle="Map Tally dealer names to system dealers. Sales Upload always checks these aliases before exact / loose / fuzzy matching."
       />
 

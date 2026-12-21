@@ -132,8 +132,8 @@ async function main() {
 
   // 6. Wiring: sidebar, breadcrumb, Th headings (inline Edit Labels), no leftover literals.
   const item = NAV_ITEMS.find((i) => i.href === "/dealer-tags")!;
-  assert.equal(item.labelKey, "dealer_tags.nav.sidebar"); assert.equal(item.label, "Dealer Tags"); assert.equal(DEFAULT_LABELS["dealer_tags.nav.sidebar"], "Dealer Tags");
-  assert.ok(SRC.shell.includes("<NavText item={item} />") && SRC.shell.includes("useLabel(item.labelKey"), "the sidebar renders the editable label");
+  assert.equal(item.labelKey, "dealer_tags.nav.sidebar"); assert.equal(item.label, "Dealer Tag Requests"); assert.equal(DEFAULT_LABELS["dealer_tags.nav.sidebar"], "Dealer Tag Requests");
+  assert.ok(SRC.shell.includes("<L k={item.labelKey} />"), "the sidebar renders the editable label");
   assert.ok((SRC.page.match(/<Th labelKey=/g) ?? []).length === 3 && (SRC.requests.match(/<Th labelKey=/g) ?? []).length === 7, "table headings are inline-editable <Th> label headers");
   assert.ok(SRC.page.includes("crumbs={[{ label: L.crumb }]}"));
   for (const lit of ['"Select a tag…"', '"Assign Tag"', '"Request Revoke"', '"Dealer updated', ">Reject<", ">Cancel<", "No Sales Officers", '"Filter by Sales Officers"']) assert.ok(![SRC.page, SRC.requests].some((s) => s.includes(lit)) && !(lit.includes("Sales Officers") && SRC.filter.includes(lit)), `no literal ${lit}`);

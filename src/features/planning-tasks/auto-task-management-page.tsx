@@ -5,6 +5,7 @@ import { Ban, MoreVertical, Save, Send } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -37,7 +38,7 @@ export function AutoTaskManagementPage() {
   const [view, setView] = useState<View>("plan");
   return (
     <div className="space-y-5">
-      <PageHeader crumbs={[{ label: "Planning" }, { label: "Auto Task Management" }]} title="Auto Task Management" subtitle={VIEW_SUBTITLE[view]}>
+      <PageHeader crumbs={[{ label: "Planning", labelKey: "nav.section.planning" }, { label: "Auto Task Management", labelKey: "nav.auto_tasks" }]} title={<L k="nav.auto_tasks" />} subtitle={VIEW_SUBTITLE[view]}>
         <div role="group" aria-label="Auto Task Management view" data-auto-task-view className="inline-flex flex-wrap gap-0.5 rounded-md border bg-background p-0.5 text-sm">
           {(Object.keys(VIEW_LABEL) as View[]).map((v) => (
             <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}

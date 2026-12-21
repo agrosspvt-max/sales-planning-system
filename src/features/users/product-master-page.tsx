@@ -16,6 +16,7 @@ import { useCategories } from "@/lib/use-categories";
 import { categoryForNbv, matchesCategoryFilter } from "@/lib/product-category";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -57,8 +58,8 @@ export function ProductMasterPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        crumbs={[{ label: "Masters" }, { label: "Products and Catalogues" }, { label: "Product Master" }]}
-        title="Product Master"
+        crumbs={[{ label: "Master Data", labelKey: "nav.section.master_data" }, { label: "Products & Catalogues", labelKey: "nav.hub.products" }, { label: "Product Master", labelKey: "nav.product_master" }]}
+        title={<L k="nav.product_master" />}
         subtitle="Global products, Master price and NBV%, plus each group's price. Group prices save to the Group Catalogue, never to the Master price."
         actions={
           <div className="flex flex-wrap items-center gap-2">

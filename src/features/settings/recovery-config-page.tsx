@@ -11,7 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
-import { useLabel } from "@/features/labels/label-ui";
+import { L, useLabel } from "@/features/labels/label-ui";
 
 interface RecoveryConfig {
   dueValidation: boolean;
@@ -83,7 +83,7 @@ export function RecoveryConfigPage() {
   return (
     <div className="max-w-2xl space-y-5">
       <PageHeader
-        title="Recovery Settings"
+        title={<L k="nav.recovery_settings" />}
         subtitle="Global Recovery and Calendar settings. Changes apply across the system with no deployment needed."
       />
 

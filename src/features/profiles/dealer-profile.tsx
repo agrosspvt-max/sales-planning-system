@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
 import { formatCurrency, formatPercent } from "@/lib/utils";
 import { PageHeader } from "@/components/layout/page-header";
+import { DEALERS_CRUMB } from "@/components/layout/crumb-trail";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -44,7 +45,7 @@ export function DealerProfileView({ dealerId }: { dealerId: string }) {
   return (
     <div className="space-y-6">
       <PageHeader
-        crumbs={[{ label: "Masters" }, { label: "Dealers", href: "/masters/dealers" }, { label: h.name }]}
+        crumbs={[DEALERS_CRUMB, { label: h.name }]}
         title={<DealerName id={dealerId} name={h.name} />}
         subtitle={
           <span className="flex items-center gap-2">

@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { Breadcrumbs } from "./breadcrumbs";
 import { BackButton } from "./back-button";
 import { CrumbTrail, buildProfileCrumbs, type Crumb } from "./crumb-trail";
+import { useLabelResolver } from "@/features/labels/label-ui";
 import { routeParent } from "@/features/navigation/route-parents";
 import { readProfileOrigin, profileKindLabel } from "@/features/navigation/profile-context";
 
@@ -53,6 +54,7 @@ export function PageHeader({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const origin = readProfileOrigin(searchParams);
+  const t = useLabelResolver();
 
   // Resolve breadcrumbs + back target from the priority order above.
   let resolvedCrumbs: Crumb[] | null = null;
@@ -63,7 +65,7 @@ export function PageHeader({
     resolvedCrumbs = crumbs;
     const prev = [...crumbs].reverse().find((c) => c.href);
     backHref = backTo ?? prev?.href;
-    backLabel = prev ? `Back to ${prev.label}` : "Back";
+    backLabel = prev ? `Back to ${prev.labelKey ? t(prev.labelKey) : prev.label}` : "Back";
   } else if (origin) {
     resolvedCrumbs = buildProfileCrumbs(origin);
     backHref = origin.href;

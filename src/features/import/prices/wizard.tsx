@@ -7,6 +7,7 @@ import { api } from "@/lib/api-client";
 import { cn, formatCurrency, formatPercent } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -192,7 +193,7 @@ export function PriceImportWizard() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Product Price Import"
+        title={<L k="nav.import_prices" />}
         subtitle="Import or update the Product Master from a workbook or a standalone PRICELIST sheet."
       />
 

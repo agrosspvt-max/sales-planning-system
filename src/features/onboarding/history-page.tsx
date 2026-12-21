@@ -8,6 +8,7 @@ import { formatDate } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -48,7 +49,7 @@ export function OnboardingHistoryPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Onboarding History"
+        title={<L k="nav.onboarding_history" />}
         subtitle="Every Company Onboarding run is a permanent, auditable migration record. Expand a run for the full report — summary, created/matched masters, skipped rows with reasons, warnings and statistics — and download it as JSON or CSV. Source files themselves are never stored."
       />
 

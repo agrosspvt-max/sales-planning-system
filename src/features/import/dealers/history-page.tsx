@@ -7,6 +7,7 @@ import { formatDate } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/layout/page-header";
+import { L } from "@/features/labels/label-ui";
 import {
   Table,
   TableBody,
@@ -46,7 +47,7 @@ export function ImportHistoryPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Dealer Import History"
+        title={<L k="nav.dealer_import_history" />}
         subtitle="Metadata of past dealer imports (uploaded workbooks are never stored)."
       />
 

@@ -195,7 +195,7 @@ async function run() {
   for (const role of [Role.SALES_OFFICER, Role.REGIONAL_MANAGER, Role.SUPER_ADMIN]) {
     assert(navForRole(role).some((n) => n.href === "/dealer-tags"));
     assert.equal(
-      navForRole(role).some((n) => n.href === "/masters/dealer-tags"),
+      navForRole(role).flatMap(n => n.children ?? [n]).some(n => n.href === "/masters/dealer-tags"),
       role === Role.SUPER_ADMIN,
     );
     assert.equal(can(role, "dealerTags", "update"), role === Role.SUPER_ADMIN);

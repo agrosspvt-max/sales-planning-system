@@ -23,7 +23,7 @@ export function UploadTabs() {
   const historicalTabLabel = useLabel("historical_daybook.tab");
   const labelOf = (t: Tab) => (t === "sales" ? "Sales Upload" : t === "daybook" ? "Daybook Upload" : t === "scheme" ? schemeTabLabel : historicalTabLabel);
   return (
-    <div className="space-y-4">
+    <div className="space-y-8">
       <div className="inline-flex rounded-md border bg-background p-0.5 text-sm">
         {(["sales", "daybook", "scheme", "historical"] as Tab[]).map((t) => (
           <button

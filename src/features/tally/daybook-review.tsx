@@ -27,11 +27,14 @@ export function TallyDaybookReview() {
   });
   const result = review.data;
   return (
-    <section className="space-y-3 rounded border p-3">
-      <h2 className="font-medium">Daybook review</h2>
+    <section className="space-y-3 rounded-lg border border-dashed p-4" data-daybook-review>
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-base font-semibold">Review a local capture</h3>
+        <span className="rounded-full border px-2 py-0.5 text-xs font-medium text-muted-foreground">Read-only preview</span>
+      </div>
       <p className="text-sm text-muted-foreground">
-        Check a local Daybook capture against dealer aliases, Recovery plans and the Last Payment
-        Report. This is a read-only preview.
+        Check a Daybook capture file from the office PC against dealer aliases, Recovery plans and the Last Payment
+        Report. Nothing is saved or published: Recovery figures change only through Sync from Tally.
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <input

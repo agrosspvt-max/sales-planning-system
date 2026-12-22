@@ -2,6 +2,7 @@ import { CN_REVIEW_LABELS } from "@/lib/cn-review";
 import { APPROVAL_LABELS } from "@/features/planning/approval-labels";
 import { NAV_LABELS } from "@/features/navigation/nav-labels";
 import { TAB_HELP_LABELS, TASK_MGMT_LABELS } from "@/features/planning-tasks/task-labels";
+import { TALLY_CONNECTION_LABELS } from "@/features/tally/tally-labels";
 /**
  * Central Label Dictionary for planning grids (section titles + column headers ONLY — never data).
  * Every planning screen reads labels from here via `useLabel(key)`, so an admin override applied to a
@@ -29,6 +30,7 @@ export const DEFAULT_LABELS = {
   ...NAV_LABELS,
   ...TASK_MGMT_LABELS,
   ...TAB_HELP_LABELS,
+  ...TALLY_CONNECTION_LABELS,
   "historical_daybook.tab": "Historical Daybook",
   "historical_daybook.file": "Day Book Excel file",
   "historical_daybook.analyze": "Analyze",
@@ -2959,6 +2961,7 @@ export function labelMeta(key: LabelKey): LabelMeta {
     return { module: "Territory Plan", group };
   }
   if (key.startsWith("tab_help.")) return { module: "Tab Descriptions", group: "Sections" };
+  if (key.startsWith("tally_connection.")) return { module: "Tally Connection", group: key.endsWith("_help") ? "Sections" : "Navigation / Flip Buttons" };
   if (key.startsWith("task_mgmt.")) return { module: "Task Management", group: key.startsWith("task_mgmt.tab.") && !key.endsWith("_help") ? "Navigation / Flip Buttons" : /\.col\./.test(key) ? "Table Columns" : /^task_mgmt\.(status|info\.open|manual\.(assign|cancel|confirm_cancel|back))$/.test(key) || key.startsWith("task_mgmt.status.") ? "View Buttons" : "Form Fields" };
   if (key.startsWith("nav.")) return { module: "Sidebar & Page Names", group: key.startsWith("nav.section.") ? "Sections" : "Navigation / Flip Buttons" };
   if (key.startsWith("approvals.")) return { module: "Approvals", group: /^approvals\.(category|cn)\./.test(key) ? "Navigation / Flip Buttons" : "Sections" };

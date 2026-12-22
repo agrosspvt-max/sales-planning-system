@@ -4,61 +4,64 @@ import { useState, type KeyboardEvent } from "react";
 import { TallyDealerAudit } from "./dealer-audit-panel";
 import { TallyMissingProducts } from "./missing-products-panel";
 
-const tabs = ["Dealers", "Products"] as const;
+type MissingTab = "dealers" | "products";
+const tabs: { value: MissingTab; label: string }[] = [
+  { value: "dealers", label: "Missing Dealers" },
+  { value: "products", label: "Missing Products" },
+];
 
-export function TallyMissingRecords({ canRefresh }: { canRefresh: boolean }) {
-  const [tab, setTab] = useState<(typeof tabs)[number]>("Dealers");
+export function TallyMissingRecords({ canRefresh, tab: chosen, onTab, dealer, product, productMonth, canResolveDealer = false }: {
+  canRefresh: boolean;
+  /** Kept by the page (address bar) so an Issues link opens the right list. */
+  tab?: MissingTab;
+  onTab?: (tab: MissingTab) => void;
+  /** A Tally dealer or product to find and highlight. */
+  dealer?: string;
+  product?: string;
+  productMonth?: string;
+  /** Dealer Alias permission: show Resolve dealer match beside the dealer list. */
+  canResolveDealer?: boolean;
+}) {
+  const [own, setOwn] = useState<MissingTab>("dealers");
+  const tab = chosen ?? own;
+  const setTab = (next: MissingTab) => (onTab ? onTab(next) : setOwn(next));
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
-    const next =
-      event.key === "Home"
-        ? "Dealers"
-        : event.key === "End"
-          ? "Products"
-          : tab === "Dealers"
-            ? "Products"
-            : "Dealers";
+    const next: MissingTab =
+      event.key === "Home" ? "dealers" : event.key === "End" ? "products" : tab === "dealers" ? "products" : "dealers";
     setTab(next);
     document.getElementById("tally-missing-tab-" + next)?.focus();
   }
   return (
-    <section
-      className="space-y-4 rounded-lg border bg-card p-4"
-      aria-labelledby="tally-missing-title"
-    >
-      <h2 id="tally-missing-title" className="text-base font-semibold">
-        Missing Dealers and Products
-      </h2>
-      <div role="tablist" aria-label="Missing records" className="flex gap-4 border-b">
-        {tabs.map((name) => (
+    <section className="space-y-4" aria-label="Missing records">
+      <div role="tablist" aria-label="Missing records" className="flex gap-4 overflow-x-auto border-b">
+        {tabs.map(({ value, label }) => (
           <button
-            key={name}
+            key={value}
             type="button"
             role="tab"
-            id={"tally-missing-tab-" + name}
-            aria-selected={tab === name}
-            aria-controls={"tally-missing-panel-" + name}
-            tabIndex={tab === name ? 0 : -1}
-            onClick={() => setTab(name)}
+            id={"tally-missing-tab-" + value}
+            aria-selected={tab === value}
+            aria-controls={"tally-missing-panel-" + value}
+            tabIndex={tab === value ? 0 : -1}
+            onClick={() => setTab(value)}
             onKeyDown={onKeyDown}
             className={
-              "border-b-2 px-1 py-2 text-sm font-medium " +
-              (tab === name
-                ? "border-primary text-primary"
-                : "border-transparent text-muted-foreground")
+              "shrink-0 border-b-2 px-1 py-2 text-sm font-medium " +
+              (tab === value ? "border-primary text-primary" : "border-transparent text-muted-foreground")
             }
           >
-            {name}
+            {label}
           </button>
         ))}
       </div>
-      <div
-        role="tabpanel"
-        id={"tally-missing-panel-" + tab}
-        aria-labelledby={"tally-missing-tab-" + tab}
-      >
-        {tab === "Dealers" ? <TallyDealerAudit canRefresh={canRefresh} /> : <TallyMissingProducts />}
+      {/* Both lists stay mounted so switching never restarts a scan or drops the chosen month. */}
+      <div role="tabpanel" id="tally-missing-panel-dealers" aria-labelledby="tally-missing-tab-dealers" hidden={tab !== "dealers"}>
+        <TallyDealerAudit canRefresh={canRefresh} focus={dealer} resolveHref={canResolveDealer ? "/planning/dealer-alias" : undefined} />
+      </div>
+      <div role="tabpanel" id="tally-missing-panel-products" aria-labelledby="tally-missing-tab-products" hidden={tab !== "products"}>
+        <TallyMissingProducts focus={product} focusMonth={productMonth} />
       </div>
     </section>
   );

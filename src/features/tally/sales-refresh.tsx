@@ -47,10 +47,15 @@ function SalesMonthRefresh({
   monthKey,
   chooseMonth = false,
   canRefresh = true,
+  onBusy,
+  bare = false,
 }: {
   monthKey?: string;
   chooseMonth?: boolean;
   canRefresh?: boolean;
+  onBusy?: (busy: boolean) => void;
+  /** Inside the Tally Connection Sales tab, which draws its own box. */
+  bare?: boolean;
 }) {
   const [chosen, setChosen] = useState(
     monthKey ?? new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).slice(0, 7),
@@ -79,8 +84,10 @@ function SalesMonthRefresh({
   }, [q.data?.snapshot?.observedAt, qc]);
   const job = q.data?.job,
     summary = salesReportingSummary(q.data?.snapshot?.summary);
+  const running = job?.status === "RUNNING" || job?.status === "QUEUED" || refresh.isPending;
+  useEffect(() => onBusy?.(running), [running, onBusy]);
   return (
-    <div className="my-3 space-y-2 rounded border p-3">
+    <div className={bare ? "space-y-2" : "my-3 space-y-2 rounded border p-3"}>
       {chooseMonth && (
         <label>
           Sales month{" "}
@@ -279,12 +286,21 @@ type RangeStatus = {
     } | null;
   }[];
 };
-function SalesRangeRefresh({ canRefresh }: { canRefresh: boolean }) {
+function SalesRangeRefresh({ canRefresh, month: chosenMonth, onMonth, onBusy }: {
+  canRefresh: boolean;
+  /** The month being inspected; kept by the page (address bar) so it survives tab switches, reload and Back. */
+  month?: string;
+  onMonth?: (month: string) => void;
+  onBusy?: (busy: boolean) => void;
+}) {
   const current = today().slice(0, 7),
     max = current < "2027-03" ? current : "2027-03";
   const [fromMonth, setFrom] = useState(max),
     [toMonth, setTo] = useState(max);
-  const [selected, setSelected] = useState(max);
+  const [ownSelected, setOwnSelected] = useState(max);
+  const selected = chosenMonth && chosenMonth >= "2026-04" && chosenMonth <= max ? chosenMonth : ownSelected;
+  const setSelected = (value: string) => (onMonth ? onMonth(value) : setOwnSelected(value));
+  const [monthBusy, setMonthBusy] = useState(false);
   let months: string[] = [],
     validation = "";
   try {
@@ -326,8 +342,31 @@ function SalesRangeRefresh({ canRefresh }: { canRefresh: boolean }) {
   const allQueued =
     !!q.data?.months.length &&
     q.data.months.every((r) => ["QUEUED", "RUNNING"].includes(r.job?.status ?? ""));
+  const rangeBusy = !!q.data?.months.some((r) => ["QUEUED", "RUNNING"].includes(r.job?.status ?? "")) || refresh.isPending;
+  useEffect(() => onBusy?.(rangeBusy || monthBusy), [rangeBusy, monthBusy, onBusy]);
   return (
-    <div className="my-3 space-y-3 rounded border p-3">
+    <div className="space-y-4">
+      {/* The selected month and its status first; detailed results under ⓘ. */}
+      <section className="space-y-2 rounded-lg border p-4" data-sales-selected={selected}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-base font-semibold">{new Date(selected + "-01T00:00:00Z").toLocaleString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" })}</h3>
+          <label className="flex items-center gap-2 text-sm">
+            Sales month
+            <input
+              aria-label="Sales month"
+              type="month"
+              min="2026-04"
+              max={max}
+              value={selected}
+              onChange={(e) => e.target.value && setSelected(e.target.value)}
+              className="rounded border bg-background p-1"
+            />
+          </label>
+        </div>
+        <SalesMonthRefresh monthKey={selected} canRefresh={canRefresh} onBusy={setMonthBusy} bare />
+      </section>
+      <section className="space-y-3 rounded-lg border p-4" data-sales-range>
+        <h3 className="font-medium">Refresh or compare several months</h3>
       <div className="flex flex-wrap items-center gap-3">
         <label>
           From month{" "}
@@ -426,15 +465,21 @@ function SalesRangeRefresh({ canRefresh }: { canRefresh: boolean }) {
           </table>
         </div>
       )}
-      <p className="text-sm">
-        Sales details for {months.includes(selected) ? selected : fromMonth}
-      </p>
-      {!validation && (
-        <SalesMonthRefresh monthKey={months.includes(selected) ? selected : fromMonth} canRefresh={canRefresh} />
-      )}
+      </section>
     </div>
   );
 }
-export function TallySalesRefresh(props: { monthKey?: string; chooseMonth?: boolean; canRefresh?: boolean }) {
-  return props.chooseMonth ? <SalesRangeRefresh canRefresh={props.canRefresh ?? true} /> : <SalesMonthRefresh {...props} />;
+export function TallySalesRefresh(props: {
+  monthKey?: string;
+  chooseMonth?: boolean;
+  canRefresh?: boolean;
+  month?: string;
+  onMonth?: (month: string) => void;
+  onBusy?: (busy: boolean) => void;
+}) {
+  return props.chooseMonth ? (
+    <SalesRangeRefresh canRefresh={props.canRefresh ?? true} month={props.month} onMonth={props.onMonth} onBusy={props.onBusy} />
+  ) : (
+    <SalesMonthRefresh monthKey={props.monthKey} canRefresh={props.canRefresh} onBusy={props.onBusy} />
+  );
 }

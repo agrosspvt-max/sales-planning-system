@@ -239,9 +239,12 @@ function DiagnosticContent({ ledgerName, jobId }: { ledgerName: string; jobId?: 
 export function RecoveryDiagnosticButton({
   ledgerName,
   jobId,
+  labelled = false,
 }: {
   ledgerName: string;
   jobId?: string;
+  /** Show the words "Recovery balance check" beside the icon (Tally Connection → Issues). */
+  labelled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -251,11 +254,12 @@ export function RecoveryDiagnosticButton({
           type="button"
           variant="ghost"
           size="sm"
-          className="h-7 w-7 shrink-0 p-0"
+          className={labelled ? "h-7 shrink-0 gap-1 px-2" : "h-7 w-7 shrink-0 p-0"}
           aria-label={`Explain Recovery balance for ${ledgerName}`}
           title="Check Recovery against Daybook"
         >
           <Info aria-hidden="true" className="h-4 w-4" />
+          {labelled && <span>Recovery balance check</span>}
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">

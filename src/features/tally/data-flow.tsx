@@ -41,11 +41,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function TallyDataFlow({ daybook, sales = false }: { daybook: boolean; sales?: boolean }) {
+function AgingFlow() {
   return (
-    <details className="rounded-md border bg-background p-4">
-      <summary className="cursor-pointer font-medium">ⓘ Where Tally data goes</summary>
-      <div className="mt-4 space-y-6 text-sm">
         <Section title="Aging (bill-wise outstanding)">
           <p>
             Every 15 minutes, and on Refresh from Tally in a Recovery plan, the connector reads each dealer&apos;s
@@ -61,8 +58,11 @@ export function TallyDataFlow({ daybook, sales = false }: { daybook: boolean; sa
             ]}
           />
         </Section>
+  );
+}
 
-        {daybook && (
+function DaybookFlow() {
+  return (
           <>
             <Section title="Daybook: what each voucher type does">
               <Rows
@@ -118,14 +118,16 @@ export function TallyDataFlow({ daybook, sales = false }: { daybook: boolean; sa
             <Section title="Daybook: months and uploads">
               <ul className="list-disc space-y-1 pl-5">
                 <li>The current month refreshes about every 15 minutes while the connector runs.</li>
-                <li>Earlier months refresh only when requested above; that replaces their Excel Daybook figures.</li>
+                <li>Earlier months refresh only when requested under Sync from Tally; that replaces their Excel Daybook figures.</li>
                 <li>The Excel Daybook upload is refused for any month refreshed from Tally.</li>
               </ul>
             </Section>
           </>
-        )}
+  );
+}
 
-        {sales && (
+function SalesFlow() {
+  return (
           <>
             <Section title="Sales: what each voucher does">
               <Rows
@@ -156,8 +158,11 @@ export function TallyDataFlow({ daybook, sales = false }: { daybook: boolean; sa
               />
             </Section>
           </>
-        )}
+  );
+}
 
+function NotFromTally({ daybook, sales }: { daybook: boolean; sales: boolean }) {
+  return (
         <Section title="Not from Tally yet">
           <ul className="list-disc space-y-1 pl-5">
             {!sales && (
@@ -170,6 +175,39 @@ export function TallyDataFlow({ daybook, sales = false }: { daybook: boolean; sa
             {!daybook && <li>Live Recovery, SR/CR and Last Payment come from the Excel Daybook upload while Daybook sync is off.</li>}
           </ul>
         </Section>
+  );
+}
+
+export type FlowTopic = "aging" | "daybook" | "sales" | "uploads";
+const TOPIC_TITLE: Record<FlowTopic, string> = {
+  aging: "Where Aging data goes",
+  daybook: "Where Daybook data goes",
+  sales: "Where Sales data goes",
+  uploads: "What still comes from uploads",
+};
+
+/** Contextual ⓘ help for one tab of Tally Connection (Sales, Daybook, Aging; Overview for uploads). */
+export function TallyFlowHelp({ topic, daybook = false, sales = false }: { topic: FlowTopic; daybook?: boolean; sales?: boolean }) {
+  return (
+    <details className="rounded-md border bg-background px-3 py-2" data-flow-help={topic}>
+      <summary className="cursor-pointer text-sm font-medium">ⓘ {TOPIC_TITLE[topic]}</summary>
+      <div className="mt-3 space-y-6 text-sm">
+        {topic === "aging" ? <AgingFlow /> : topic === "daybook" ? <DaybookFlow /> : topic === "sales" ? <SalesFlow /> : <NotFromTally daybook={daybook} sales={sales} />}
+      </div>
+    </details>
+  );
+}
+
+/** The whole guide in one place (kept for reference and its test). */
+export function TallyDataFlow({ daybook, sales = false }: { daybook: boolean; sales?: boolean }) {
+  return (
+    <details className="rounded-md border bg-background p-4">
+      <summary className="cursor-pointer font-medium">ⓘ Where Tally data goes</summary>
+      <div className="mt-4 space-y-6 text-sm">
+        <AgingFlow />
+        {daybook && <DaybookFlow />}
+        {sales && <SalesFlow />}
+        <NotFromTally daybook={daybook} sales={sales} />
       </div>
     </details>
   );

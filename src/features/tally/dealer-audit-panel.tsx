@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -8,7 +9,14 @@ import { api } from "@/lib/api-client";
 import type { DealerAuditStatus } from "./dealer-audit";
 import { exportMissingDealers } from "./dealer-audit-export";
 
-export function TallyDealerAudit({ canRefresh = true }: { canRefresh?: boolean }) {
+export function TallyDealerAudit({ canRefresh = true, focus, resolveHref }: {
+  canRefresh?: boolean;
+  /** A Tally dealer to highlight (opened from Issues). */
+  focus?: string;
+  /** Shown beside the list for users with Dealer Alias permission. */
+  resolveHref?: string;
+}) {
+  const focusRow = useRef<HTMLTableRowElement | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const audit = useQuery({
@@ -23,6 +31,10 @@ export function TallyDealerAudit({ canRefresh = true }: { canRefresh?: boolean }
     },
   });
   const { configured, completedAt, failed, summary, refreshState } = audit.data ?? {};
+  const focusFound = !!focus && !!summary?.unmatched.some((row) => row.name === focus);
+  useEffect(() => {
+    if (focusFound) focusRow.current?.scrollIntoView({ block: "nearest" });
+  }, [focusFound, focus]);
   async function exportDealers() {
     if (!summary?.unmatched.length || exporting) return;
     setExporting(true);
@@ -59,7 +71,17 @@ export function TallyDealerAudit({ canRefresh = true }: { canRefresh?: boolean }
           <Download className="h-4 w-4" aria-hidden="true" />
           {exporting ? "Exporting…" : "Export missing dealers"}
         </Button>
+        {resolveHref && (
+          <Button asChild variant="outline">
+            <Link href={resolveHref}>Resolve dealer match</Link>
+          </Button>
+        )}
       </div>
+      {focus && summary && (
+        <p role="status" className="text-sm">
+          {focusFound ? <>Showing <strong>{focus}</strong> in the list below.</> : <><strong>{focus}</strong> is no longer in the missing list.</>}
+        </p>
+      )}
       {exportError && <p role="alert">{exportError}</p>}
       {refreshState && (
         <p role="status" className="text-sm">
@@ -108,7 +130,7 @@ export function TallyDealerAudit({ canRefresh = true }: { canRefresh?: boolean }
                 </thead>
                 <tbody className="divide-y">
                   {summary.unmatched.map(({ name, groups }) => (
-                    <tr key={name}>
+                    <tr key={name} ref={name === focus ? focusRow : undefined} data-focus={name === focus || undefined} className={name === focus ? "bg-primary/10" : undefined}>
                       <td className="px-3 py-2">{name}</td>
                       <td className="px-3 py-2 text-muted-foreground">{groups.join(", ")}</td>
                     </tr>

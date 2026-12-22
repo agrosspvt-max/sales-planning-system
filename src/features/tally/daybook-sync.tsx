@@ -1,7 +1,7 @@
 "use client";
 import { DaybookSalesComparisonDialog } from "./daybook-sales-comparison-dialog";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
@@ -137,14 +137,23 @@ function MonthStatus({ entry, onView, salesComparison = false }: { entry: Dayboo
   );
 }
 
-export function TallyDaybookSync({ currentMonth, salesComparison = false, canRefresh = true }: {
+export function TallyDaybookSync({ currentMonth, salesComparison = false, canRefresh = true, from, to, onRange, onBusy }: {
   currentMonth: string;
   salesComparison?: boolean;
   canRefresh?: boolean;
+  /** The chosen period, kept by the page (address bar) so tab switches, reload and Back return to it. */
+  from?: string;
+  to?: string;
+  onRange?: (from: string, to: string) => void;
+  onBusy?: (busy: boolean) => void;
 }) {
   const lastMonth = currentMonth < "2027-03" ? currentMonth : "2027-03";
-  const [fromMonth, setFromMonth] = useState(lastMonth);
-  const [toMonth, setToMonth] = useState(lastMonth);
+  const [ownFrom, setOwnFrom] = useState(lastMonth);
+  const [ownTo, setOwnTo] = useState(lastMonth);
+  const fromMonth = onRange ? from ?? lastMonth : ownFrom;
+  const toMonth = onRange ? to ?? from ?? lastMonth : ownTo;
+  const setFromMonth = (value: string) => (onRange ? onRange(value, value > toMonth ? value : toMonth) : setOwnFrom(value));
+  const setToMonth = (value: string) => (onRange ? onRange(fromMonth, value) : setOwnTo(value));
   const validMonth = (value: string) =>
     /^\d{4}-(0[1-9]|1[0-2])$/.test(value) && value >= "2026-04" && value <= lastMonth;
   const valid = validMonth(fromMonth) && validMonth(toMonth) && fromMonth <= toMonth;
@@ -165,10 +174,12 @@ export function TallyDaybookSync({ currentMonth, salesComparison = false, canRef
   const entries = status.data?.months ?? [];
   const combined = combineDaybookMonths(entries);
   const busy = entries.some((entry) => ["QUEUED", "RUNNING"].includes(entry.job?.status ?? ""));
+  const working = busy || refresh.isPending;
+  useEffect(() => onBusy?.(working), [working, onBusy]);
   const publication = single ? entries[0]?.published : null;
   return (
-    <section className="space-y-3 rounded border p-4">
-      <h2 className="font-medium">Daybook sync</h2>
+    <section className="space-y-3 rounded-lg border p-4" data-daybook-sync>
+      <h3 className="text-base font-semibold">Sync from Tally</h3>
       <p className="text-sm text-muted-foreground">
         Select one month or a month range. Current-month data refreshes every 15 minutes while the
         office connector is running; selected months are refreshed one at a time on request.
@@ -219,7 +230,7 @@ export function TallyDaybookSync({ currentMonth, salesComparison = false, canRef
       {refresh.error && <p role="alert">{refresh.error.message}</p>}
       <p role="status" className="text-sm">
         {status.data?.configured === false
-          ? "Configure the office connector below."
+          ? "Set up the office connector under Overview → Connection settings."
           : valid && status.isPending
             ? "Loading saved Daybook data…"
             : busy
@@ -247,8 +258,11 @@ export function TallyDaybookSync({ currentMonth, salesComparison = false, canRef
                   salesComparison={salesComparison}
                   entry={entry}
                   onView={() => {
-                    setFromMonth(entry.month);
-                    setToMonth(entry.month);
+                    if (onRange) onRange(entry.month, entry.month);
+                    else {
+                      setOwnFrom(entry.month);
+                      setOwnTo(entry.month);
+                    }
                   }}
                 />
               </div>

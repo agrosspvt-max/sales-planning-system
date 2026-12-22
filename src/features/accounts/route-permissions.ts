@@ -23,7 +23,7 @@ export function apiPermission(path: string, method: string): Rule | "personal" |
     return modules[resource] ? [modules[resource], read ? "read" : p.endsWith("/status") ? "delete" : writeAction(method)] : null;
   }
   if (p.startsWith("tally/")) {
-    if (read && /^tally\/(status|sales-status|daybook-sync|dealer-audit|missing-products|daybook-bill-products|daybook-sales-comparison|recovery-diagnostic)$/.test(p))
+    if (read && /^tally\/(status|issues|sales-status|daybook-sync|dealer-audit|missing-products|daybook-bill-products|daybook-sales-comparison|recovery-diagnostic)$/.test(p))
       return ["tallyConnection", "read"];
     if (method === "POST" && p === "tally/daybook-preview") return ["tallyConnection", "read"]; // Preview reads an uploaded Daybook without publishing it.
     if (method === "POST" && /^tally\/(sales-refresh|daybook-sync|dealer-audit|restart)$/.test(p))

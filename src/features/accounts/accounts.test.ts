@@ -97,7 +97,7 @@ async function main() {
   }
   assert.equal(mayEnterPage(custom({ tallyConnection: ["refresh"] }), tallyPath), false);
   assert.equal(navForRole(Role.SUPER_ADMIN).some(item => item.href === tallyPath), true);
-  for (const route of ["status", "sales-status", "daybook-sync", "dealer-audit", "missing-products",
+  for (const route of ["status", "issues", "sales-status", "daybook-sync", "dealer-audit", "missing-products",
     "daybook-bill-products", "daybook-sales-comparison", "recovery-diagnostic"]) {
     assertApiAccess(tallyView, "/api/tally/" + route, "GET");
     deny(() => assertApiAccess(salesOnly, "/api/tally/" + route, "GET"));

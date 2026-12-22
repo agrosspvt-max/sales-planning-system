@@ -1,18 +1,26 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
 import type { MissingProductsStatus } from "./missing-products";
 
-export function TallyMissingProducts() {
-  const [month, setMonth] = useState("");
+export function TallyMissingProducts({ focus, focusMonth }: { focus?: string; focusMonth?: string } = {}) {
+  const [month, setMonth] = useState(focusMonth ?? "");
+  const focusRow = useRef<HTMLTableRowElement | null>(null);
+  useEffect(() => {
+    if (focusMonth) setMonth(focusMonth);
+  }, [focusMonth]);
   const query = useQuery({
     queryKey: ["tally-missing-products"],
     queryFn: () => api.get<MissingProductsStatus>("/api/tally/missing-products"),
     refetchInterval: 30_000,
   });
   const rows = query.data?.products.filter((row) => !month || row.months.includes(month)) ?? [];
+  const focusFound = !!focus && rows.some((row) => row.stockItemName === focus);
+  useEffect(() => {
+    if (focusFound) focusRow.current?.scrollIntoView({ block: "nearest" });
+  }, [focusFound, focus]);
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
@@ -62,7 +70,12 @@ export function TallyMissingProducts() {
                 </thead>
                 <tbody className="divide-y">
                   {rows.map((row) => (
-                    <tr key={JSON.stringify([row.dealerName, row.stockItemName])}>
+                    <tr
+                      key={JSON.stringify([row.dealerName, row.stockItemName])}
+                      ref={row.stockItemName === focus ? focusRow : undefined}
+                      data-focus={row.stockItemName === focus || undefined}
+                      className={row.stockItemName === focus ? "bg-primary/10" : undefined}
+                    >
                       <td className="px-3 py-2">{row.dealerName}</td>
                       <td className="px-3 py-2">{row.stockItemName}</td>
                       <td className="px-3 py-2 text-muted-foreground">

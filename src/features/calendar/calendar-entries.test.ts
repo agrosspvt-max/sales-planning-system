@@ -54,6 +54,7 @@ const prisma = {
   },
   scheme: { findMany: async () => [{ id: "sch1", schemeName: "Monsoon Offer" }] },
   calendarNote: { findMany: async () => [] },
+  planningTask: { findMany: async () => [] },
   dealerSchemePlan: { findMany: async () => [] },
   dealer: { findMany: async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.filter((id) => DEALERS[id]).map((id) => ({ id, name: DEALERS[id]!.name })) },
   user: {

@@ -162,7 +162,18 @@ export interface CalendarEntryDto {
   assignedBy: { id: string; name: string; roleLabel: string } | null;
   task: CalendarEntryTaskDto | null;
   materialized: boolean; // a TASK already became a Daily Work row
+  /** An Admin cancelled this task (Auto Task Management → Manual Tasks): who, when and why. The task's own details (`text`) are never changed by it. */
+  cancelled: { at: string; by: string | null; reason: string | null } | null;
+  /** The owner abandoned it in a submitted Daily Report. */
+  abandoned: boolean;
   canEdit: boolean; canDelete: boolean; createdAt: string;
+}
+
+/** A Planning task (Auto Task Management → Planning Tasks) on its CURRENT scheduled date — the same PlanningTask row Daily Work → Planning shows. */
+export interface CalendarPlanningTaskDto {
+  id: string; dateKey: string; ownerId: string; ownerName: string; title: string; planType: string; periodLabel: string;
+  status: "OPEN" | "COMPLETED" | "ABANDONED" | "CANCELLED"; rescheduleCount: number; sentBy: string; createdAt: string;
+  cancelled: { at: string; by: string | null; reason: string | null } | null; abandonReason: string | null;
 }
 export interface CalendarOfficerOption { id: string; name: string; role: string; roleLabel: string; groupId: string | null; territory: string | null; state: string | null }
 export interface CalendarStateOption { id: string; name: string }
@@ -177,13 +188,14 @@ type EntryRow = {
   amount: unknown; paymentMode: string | null; typedDealerName: string | null; marketName: string | null;
   dealerVisits: number | null; newPartyVisits: number | null; materializedAt: Date | null; createdAt: Date;
   entryType?: string | null; schemeId?: string | null; createdById?: string | null;
+  abandonedAt?: Date | null; cancelledAt?: Date | null; cancelledByName?: string | null; cancelReason?: string | null;
   owner: { name: string; role: string; group: { id: string; name: string } | null };
   createdBy?: { name: string; role: string } | null;
 };
 const ENTRY_SELECT = {
   id: true, ownerId: true, date: true, kind: true, text: true, taskSection: true, dealerId: true, amount: true, paymentMode: true,
   typedDealerName: true, marketName: true, dealerVisits: true, newPartyVisits: true, materializedAt: true, createdAt: true,
-  entryType: true, schemeId: true, createdById: true,
+  entryType: true, schemeId: true, createdById: true, abandonedAt: true, cancelledAt: true, cancelledByName: true, cancelReason: true,
   owner: { select: { name: true, role: true, group: { select: { id: true, name: true } } } },
   createdBy: { select: { name: true, role: true } },
 } as const;
@@ -215,8 +227,10 @@ async function toEntryDtos(ctx: AuthContext, rows: EntryRow[]): Promise<Calendar
       entryType: r.entryType ?? null, schemeName: r.schemeId ? (schemeNames.get(r.schemeId) ?? null) : null,
     } : null,
     materialized: r.materializedAt != null,
+    cancelled: r.cancelledAt ? { at: r.cancelledAt.toISOString(), by: r.cancelledByName ?? null, reason: r.cancelReason ?? null } : null,
+    abandoned: r.abandonedAt != null,
     canEdit: creatorOf(r) === ctx.userId && r.kind !== "TASK",
-    canDelete: creatorOf(r) === ctx.userId && r.materializedAt == null,
+    canDelete: creatorOf(r) === ctx.userId && r.materializedAt == null && r.cancelledAt == null,
     createdAt: r.createdAt.toISOString(),
   }));
 }
@@ -229,10 +243,50 @@ async function loadEntries(ctx: AuthContext, gte: Date, lt: Date, ownerIds: stri
   return toEntryDtos(ctx, rows);
 }
 
+type PlanningRow = {
+  id: string; officerId: string; taskDate: Date; title: string; planType: string; periodLabel: string; status: string; rescheduleCount: number; createdByName: string; createdAt: Date;
+  cancelledAt: Date | null; cancelledByName: string | null; cancelReason: string | null; abandonReason: string | null; officer: { name: string };
+};
+/** Planning tasks on their current date in [gte, lt) for the resolved owners. A task the system closed (UNAVAILABLE) is not work that was ever done or cancelled, so it is left out. */
+async function loadPlanningTasks(gte: Date, lt: Date, ownerIds: string[] | null, opts: { openOnly?: boolean } = {}): Promise<CalendarPlanningTaskDto[]> {
+  if (ownerIds && ownerIds.length === 0) return [];
+  const rows = (await prisma.planningTask.findMany({
+    where: { taskDate: { gte, lt }, ...(ownerIds ? { officerId: { in: ownerIds } } : {}), status: opts.openOnly ? "OPEN" : { in: ["OPEN", "COMPLETED", "ABANDONED", "CANCELLED"] } },
+    select: { id: true, officerId: true, taskDate: true, title: true, planType: true, periodLabel: true, status: true, rescheduleCount: true, createdByName: true, createdAt: true, cancelledAt: true, cancelledByName: true, cancelReason: true, abandonReason: true, officer: { select: { name: true } } },
+    orderBy: [{ taskDate: "asc" }, { createdAt: "asc" }],
+  })) as unknown as PlanningRow[];
+  return rows.map((t) => ({
+    id: t.id, dateKey: dateKey(t.taskDate)!, ownerId: t.officerId, ownerName: t.officer.name, title: t.title, planType: t.planType, periodLabel: t.periodLabel,
+    status: t.status as CalendarPlanningTaskDto["status"], rescheduleCount: t.rescheduleCount, sentBy: t.createdByName, createdAt: t.createdAt.toISOString(),
+    cancelled: t.cancelledAt ? { at: t.cancelledAt.toISOString(), by: t.cancelledByName, reason: t.cancelReason } : null,
+    abandonReason: t.status === "ABANDONED" ? t.abandonReason : null,
+  }));
+}
+
+/**
+ * OPEN Manual tasks in [gte, lt): not cancelled, not abandoned and not already reported in a finalized Daily Report (a completed, abandoned or rescheduled task has left
+ * its date by then — a rescheduled one is back on its new date, unlinked).
+ */
+async function loadOpenManualTasks(ctx: AuthContext, gte: Date, lt: Date, ownerIds: string[] | null): Promise<CalendarEntryDto[]> {
+  if (ownerIds && ownerIds.length === 0) return [];
+  const owners = ownerIds ? Prisma.sql`AND ce."ownerId" IN (${Prisma.join(ownerIds)})` : Prisma.empty;
+  const ids = await prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+    SELECT ce."id" FROM "CalendarEntry" ce
+    LEFT JOIN "DailyWorkEntry" w ON w."id" = ce."dailyWorkEntryId"
+    LEFT JOIN "DailyWorkDay" dd ON dd."officerId" = w."officerId" AND dd."workDate" = w."workDate" AND dd."status" = 'FINALIZED'
+    WHERE ce."kind" = 'TASK' AND ce."date" >= ${dateKey(gte)}::date AND ce."date" < ${dateKey(lt)}::date
+      AND ce."cancelledAt" IS NULL AND ce."abandonedAt" IS NULL AND dd."id" IS NULL ${owners}`);
+  if (ids.length === 0) return [];
+  const rows = (await prisma.calendarEntry.findMany({ where: { id: { in: ids.map((r) => r.id) } }, select: ENTRY_SELECT, orderBy: [{ date: "asc" }, { createdAt: "asc" }] })) as unknown as EntryRow[];
+  return toEntryDtos(ctx, rows);
+}
+
 export interface CalendarPayload {
   events: ConversionEvent[]; partyEvents: PartyAppointmentEvent[]; notes: CalendarNoteDto[]; entries: CalendarEntryDto[];
   /** Scheduled Billing Exception recovery tasks (read-only projection of the ONE task row; see billing-task-visibility.server.ts). */
   billingTasks: CalendarBillingTaskDto[];
+  /** Planning tasks (sent manually or automatically from Auto Task Management) on their current date. */
+  planningTasks: CalendarPlanningTaskDto[];
   canFilterOfficers: boolean; officers: CalendarOfficerOption[]; states: CalendarStateOption[];
   view: CalendarView; canTeamView: boolean; taskSections: string[]; paymentModes: string[];
   /** The caller's OWN assigned dealers (for the Daily Task form's Sales / Recovery dealer choice). [] when they cannot add tasks. */
@@ -264,18 +318,19 @@ export async function calendarMonth(ctx: AuthContext, opts: { year: number; mont
   const notes = await loadNotes(ctx, gte, lt, ownerIds);
   const entries = await loadEntries(ctx, gte, lt, ownerIds);
   const billingTasks = await loadCalendarBillingTasks(ctx, gte, lt, ownerIds);
+  const planningTasks = await loadPlanningTasks(gte, lt, ownerIds);
   // Filter options come from the caller's scope ONLY (never the whole company): Sales Officers AND Regional Managers.
   const canFilterOfficers = ctx.role !== Role.SALES_OFFICER && !(isRm && effectiveView === "mine");
   const options = canFilterOfficers ? await officerOptions(ctx) : [];
   const states = [...new Map(options.filter((o) => o.group).map((o) => [o.group!.id, { id: o.group!.id, name: o.group!.name }])).values()].sort((a, b) => a.name.localeCompare(b.name));
   const myDealers = canOwnDailyTask(ctx.role) ? await loadMyDealers(ctx.userId) : [];
   const peopleIds = [...new Set([
-    ...events.map((e) => e.salesOfficerId), ...partyEvents.map((e) => e.salesOfficerId), ...billingTasks.map((t) => t.ownerId), ...entries.map((e) => e.ownerId), ...notes.map((n) => n.ownerId),
+    ...events.map((e) => e.salesOfficerId), ...partyEvents.map((e) => e.salesOfficerId), ...billingTasks.map((t) => t.ownerId), ...entries.map((e) => e.ownerId), ...notes.map((n) => n.ownerId), ...planningTasks.map((t) => t.ownerId),
   ])];
   const people = await loadPeople(peopleIds);
   return {
     myDealers, people, canAssign: canAssignWork(ctx),
-    events, partyEvents, notes, entries, billingTasks, canFilterOfficers,
+    events, partyEvents, notes, entries, billingTasks, planningTasks, canFilterOfficers,
     officers: options.map((o) => ({ id: o.id, name: o.name, role: o.role, roleLabel: roleLabel(o.role), groupId: o.group?.id ?? null, territory: o.territory?.trim() || null, state: o.group?.name ?? null })),
     states, view: effectiveView, canTeamView: isRm, taskSections: [...MANDATORY_SECTIONS], paymentModes: [...RECOVERY_PAYMENT_MODES],
   };
@@ -303,7 +358,7 @@ async function loadMyDealers(userId: string): Promise<{ id: string; name: string
 }
 
 /** Filter options — Sales Officers AND Regional Managers inside the caller's scope (RM: self + their group; Admin: everyone). */
-async function officerOptions(ctx: AuthContext): Promise<{ id: string; name: string; role: string; territory: string | null; group: { id: string; name: string } | null }[]> {
+export async function officerOptions(ctx: AuthContext): Promise<{ id: string; name: string; role: string; territory: string | null; group: { id: string; name: string } | null }[]> {
   const scope = await getOfficerScope(ctx);
   const where = scope.all
     ? { role: { in: [Role.SALES_OFFICER, Role.REGIONAL_MANAGER] }, isActive: true, deletedAt: null }
@@ -312,16 +367,19 @@ async function officerOptions(ctx: AuthContext): Promise<{ id: string; name: str
 }
 
 export interface UpcomingItem {
-  kind: "CONVERSION" | "PARTY_APPOINTMENT" | "NOTE" | "BILLING_TASK";
+  kind: "CONVERSION" | "PARTY_APPOINTMENT" | "NOTE" | "BILLING_TASK" | "MANUAL_TASK" | "PLANNING_TASK";
   dateKey: string;
   billingTask?: CalendarBillingTaskDto;
+  /** An open Manual task (created in Calendar, or assigned by an Admin from Calendar or Auto Task Management) — one CalendarEntry, listed once. */
+  manualTask?: CalendarEntryDto;
+  planningTask?: CalendarPlanningTaskDto;
   event?: ConversionEvent;
   partyEvent?: PartyAppointmentEvent;
   note?: CalendarNoteDto;
 }
 
 /** Sort priority within a day: conversions first, then party appointments, then notes. */
-const UPCOMING_KIND_ORDER: Record<UpcomingItem["kind"], number> = { CONVERSION: 0, PARTY_APPOINTMENT: 1, BILLING_TASK: 2, NOTE: 3 };
+const UPCOMING_KIND_ORDER: Record<UpcomingItem["kind"], number> = { CONVERSION: 0, PARTY_APPOINTMENT: 1, BILLING_TASK: 2, PLANNING_TASK: 3, MANUAL_TASK: 4, NOTE: 5 };
 
 /** Upcoming conversions + party appointments + notes within [today, today+days) for the caller's scope —
  *  future-only, sorted by date then kind. */
@@ -338,7 +396,12 @@ export async function calendarUpcoming(ctx: AuthContext, days = 5): Promise<Upco
   const partyEvents = projectPartyAppointmentEvents(await loadPartyAppointments(gte, lt, ownerIds));
   const notes = await loadNotes(ctx, gte, lt);
   const billingTasks = await loadCalendarBillingTasks(ctx, gte, lt, ownerIds);
+  // Open tasks only: completing or cancelling a task takes it off Upcoming (its history stays in Calendar and Performance → Tasks); a reschedule shows it on its new date.
+  const planningTasks = await loadPlanningTasks(gte, lt, ownerIds, { openOnly: true });
+  const manualTasks = await loadOpenManualTasks(ctx, gte, lt, ownerIds);
   const items: UpcomingItem[] = [
+    ...planningTasks.map((t): UpcomingItem => ({ kind: "PLANNING_TASK", dateKey: t.dateKey, planningTask: t })),
+    ...manualTasks.map((t): UpcomingItem => ({ kind: "MANUAL_TASK", dateKey: t.dateKey, manualTask: t })),
     ...events.map((e): UpcomingItem => ({ kind: "CONVERSION", dateKey: e.dateKey, event: e })),
     ...partyEvents.map((e): UpcomingItem => ({ kind: "PARTY_APPOINTMENT", dateKey: e.dateKey, partyEvent: e })),
     ...billingTasks.map((t): UpcomingItem => ({ kind: "BILLING_TASK", dateKey: t.dateKey, billingTask: t })),
@@ -432,6 +495,23 @@ async function dailyWorkDayFinalized(ownerId: string, workDate: string): Promise
  */
 export async function createCalendarEntry(ctx: AuthContext, raw: unknown): Promise<CalendarEntryDto> {
   await assertCalendarEnabled();
+  return createEntry(ctx, raw, "calendar");
+}
+
+/**
+ * Auto Task Management → Manual Tasks: an Admin with the Auto Task Management Send grant assigns a Manual Task to a Sales Officer or Regional Manager. It is the SAME record a
+ * Calendar assignment makes (a CalendarEntry TASK owned by the recipient, created by the Admin), so it shows once in their Calendar, Upcoming, Daily Work and Performance → Tasks.
+ */
+export async function createAssignedManualTask(ctx: AuthContext, raw: unknown): Promise<CalendarEntryDto> {
+  const body = (raw ?? {}) as Record<string, unknown>;
+  if (body.kind !== "TASK" || typeof body.ownerId !== "string" || !body.ownerId || body.ownerId === ctx.userId) throw new ApiError(422, (await alertLabels())["calendar.error.select_recipient"]);
+  return createEntry(ctx, raw, "autoTasks");
+}
+
+/** Who may assign: the Calendar create grant (Calendar) or the Auto Task Management Send grant (Manual Tasks tab). */
+const mayAssignVia = (ctx: AuthContext, via: "calendar" | "autoTasks") => via === "calendar" ? canAssignWork(ctx) : isAdministrativeRole(ctx.role) && hasAdminPermission(ctx, "autoTaskManagement", "send");
+
+async function createEntry(ctx: AuthContext, raw: unknown, via: "calendar" | "autoTasks"): Promise<CalendarEntryDto> {
   const parsed = entryInput.safeParse(raw);
   if (!parsed.success) throw new ApiError(422, parsed.error.issues[0]?.message ?? "Invalid calendar entry");
   const data = parsed.data;
@@ -442,7 +522,7 @@ export async function createCalendarEntry(ctx: AuthContext, raw: unknown): Promi
   let ownerId = ctx.userId;
   const assigning = !!data.ownerId && data.ownerId !== ctx.userId;
   if (assigning) {
-    if (!canAssignWork(ctx)) throw new ApiError(403, L["calendar.error.assign_forbidden"]);
+    if (!mayAssignVia(ctx, via)) throw new ApiError(403, L["calendar.error.assign_forbidden"]);
     const recipientUser = (await prisma.user.findUnique({ where: { id: data.ownerId! }, select: { id: true, role: true, isActive: true, deletedAt: true } })) as { id: string; role: string; isActive: boolean; deletedAt: Date | null } | null;
     if (!recipientUser || !recipientUser.isActive || recipientUser.deletedAt || !canOwnDailyTask(recipientUser.role as Role)) throw new ApiError(422, L["calendar.error.recipient_invalid"]);
     await assertOfficerInScope(ctx, recipientUser.id);
@@ -471,8 +551,9 @@ export async function createCalendarEntry(ctx: AuthContext, raw: unknown): Promi
       Object.assign(create, { dealerVisits: dv, newPartyVisits: npv });
     } else if (section === "OTHERS") {
       if (!data.text?.trim()) throw new ApiError(422, "Enter the task details");
-      create.text = data.text.trim();
     }
+    // Details: every section keeps the creator's instructions (required for Others, whose whole task they are). Rescheduling, completion and cancellation never change them.
+    create.text = data.text?.trim() || null;
   } else {
     create = { kind: data.kind, text: data.text };
   }
@@ -497,10 +578,10 @@ export async function createCalendarEntry(ctx: AuthContext, raw: unknown): Promi
 }
 
 /** The dealers an ADMIN may choose when assigning a Sales / Recovery task to `ownerId` — that employee's own current dealers, never the Admin's. */
-export async function recipientDealers(ctx: AuthContext, ownerId: string): Promise<{ id: string; name: string }[]> {
-  await assertCalendarEnabled();
+export async function recipientDealers(ctx: AuthContext, ownerId: string, via: "calendar" | "autoTasks" = "calendar"): Promise<{ id: string; name: string }[]> {
+  if (via === "calendar") await assertCalendarEnabled();
   const L = await alertLabels();
-  if (!canAssignWork(ctx)) throw new ApiError(403, L["calendar.error.assign_forbidden"]);
+  if (!mayAssignVia(ctx, via)) throw new ApiError(403, L["calendar.error.assign_forbidden"]);
   const user = (await prisma.user.findUnique({ where: { id: ownerId }, select: { id: true, role: true, isActive: true, deletedAt: true } })) as { id: string; role: string; isActive: boolean; deletedAt: Date | null } | null;
   if (!user || !user.isActive || user.deletedAt || !canOwnDailyTask(user.role as Role)) throw new ApiError(422, L["calendar.error.recipient_invalid"]);
   await assertOfficerInScope(ctx, user.id);

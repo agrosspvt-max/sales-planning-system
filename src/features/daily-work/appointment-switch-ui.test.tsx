@@ -46,6 +46,7 @@ runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.Modul
   NativeSelect: (p: { onChange: (e: { target: { value: string } }) => void }) => { selectProps.push(p); return <select />; },
   SearchableDropdown: (p: { onChange: (value: string) => void }) => { dropdown = p; return <div data-testid="market-dropdown" />; },
   Button: (p: { children?: React.ReactNode }) => { buttons.push(p); return <button>{p.children}</button>; },
+  RowTaskInfo: () => null, // task ⓘ notes are covered by manual-tasks tests
   Plus: () => null, Trash2: () => null, Skeleton: () => null, AppointedPopup: () => <div data-testid="monthly-popup" />,
 });
 const Section = mod.exports.AppointmentSection;

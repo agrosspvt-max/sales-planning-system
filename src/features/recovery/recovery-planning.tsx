@@ -13,6 +13,7 @@ import { formatDateTimeDMY } from "@/lib/date-format";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/layout/page-header";
+import { TabHelp } from "@/components/layout/tab-help";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { StatusBadge } from "@/features/planning/status-badge";
@@ -166,6 +167,7 @@ export function RecoveryPlanning({ role, userId, mode }: { role: Role; userId: s
           <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Plan Type</div>
           <div className="flex flex-wrap items-center gap-3">
             <PillNav value={viewSub} onChange={setViewSub} items={VIEW_SUBS} />
+            <TabHelp className="basis-full" k={viewSub === "SUBMITTED" ? "tab_help.view_plans.submitted" : viewSub === "APPROVED" ? "tab_help.view_plans.approved" : "tab_help.view_plans.history"} />
             {isHistory && <AddFilterBar defs={historyDefs} value={historyFilters} onChange={setHistoryFilters} />}
           </div>
         </div>

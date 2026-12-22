@@ -16,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { RmBadge } from "@/components/ui/rm-badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/layout/page-header";
+import { TabHelp } from "@/components/layout/tab-help";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Th, useLabel } from "@/features/labels/label-ui";
 import { ColumnFilterHeader } from "@/components/ui/column-filter-header";
@@ -162,6 +163,7 @@ export function PerformancePage({ role }: { role: Role }) {
             className={cn("rounded px-4 py-1.5 font-medium", mode === value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>{label}</button>
         ))}
       </div>
+      <TabHelp k={mode === "tasks" ? "tab_help.performance.tasks" : mode === "requests" ? "tab_help.performance.requests" : "tab_help.performance.performance"} />
       {requestsOpened && canReviewRequests && <div hidden={mode !== "requests"}><LateRequestsView active={mode === "requests"} /></div>}
       {tasksOpened && <div hidden={mode !== "tasks"}><TaskAnalysisView role={role} filters={taskFilters} onFilters={setTaskFilters} /></div>}
 

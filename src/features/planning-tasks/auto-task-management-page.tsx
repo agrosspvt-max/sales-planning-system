@@ -5,7 +5,9 @@ import { Ban, MoreVertical, Save, Send } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/layout/page-header";
-import { L } from "@/features/labels/label-ui";
+import { L, useLabel } from "@/features/labels/label-ui";
+import { useLabels } from "@/features/party-planning/party-labels";
+import { ManualTasksTab } from "./manual-tasks-tab";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,26 +29,30 @@ const rowKey = (r: { officerId: string; planKey: string }) => `${r.officerId}|${
 const STATUS_TONE: Record<PendingStatus, "muted" | "warning" | "destructive"> = { NOT_CREATED: "muted", DRAFT: "warning", RETURNED: "destructive" };
 type TaskFilter = "ALL" | "NOT_SENT" | "SENT";
 
-type View = "plan" | "daily";
-const VIEW_LABEL: Record<View, string> = { plan: "Plan Auto Task", daily: "Daily Task" };
-const VIEW_SUBTITLE: Record<View, string> = {
-  plan: "Plans still not created, in Draft or Returned. Send their owners a Planning task in Daily Work.",
-  daily: "Limit how many days ahead Sales Officers can reschedule a Daily Work task — by section, state or Sales Officer.",
-};
+type View = "plan" | "manual" | "daily";
+/** Each tab names what it does and says so under the page title (Edit Labels: Auto Task Management). */
+const VIEWS = {
+  plan: { label: "task_mgmt.tab.planning", help: "task_mgmt.tab.planning_help" },
+  manual: { label: "task_mgmt.tab.manual", help: "task_mgmt.tab.manual_help" },
+  daily: { label: "task_mgmt.tab.rescheduling", help: "task_mgmt.tab.rescheduling_help" },
+} as const;
 
 export function AutoTaskManagementPage() {
   const [view, setView] = useState<View>("plan");
+  const T = useLabels({ plan: VIEWS.plan.label, manual: VIEWS.manual.label, daily: VIEWS.daily.label });
+  const help = useLabel(VIEWS[view].help);
+  const group = useLabel("task_mgmt.tab.group");
   return (
     <div className="space-y-5">
-      <PageHeader crumbs={[{ label: "Planning", labelKey: "nav.section.planning" }, { label: "Auto Task Management", labelKey: "nav.auto_tasks" }]} title={<L k="nav.auto_tasks" />} subtitle={VIEW_SUBTITLE[view]}>
-        <div role="group" aria-label="Auto Task Management view" data-auto-task-view className="inline-flex flex-wrap gap-0.5 rounded-md border bg-background p-0.5 text-sm">
-          {(Object.keys(VIEW_LABEL) as View[]).map((v) => (
-            <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}
-              className={cn("rounded px-3 py-1.5 font-medium transition-colors", view === v ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>{VIEW_LABEL[v]}</button>
+      <PageHeader crumbs={[{ label: "Planning", labelKey: "nav.section.planning" }, { label: "Auto Task Management", labelKey: "nav.auto_tasks" }]} title={<L k="nav.auto_tasks" />} subtitle={help}>
+        <div role="group" aria-label={group} data-auto-task-view className="inline-flex flex-wrap gap-0.5 rounded-md border bg-background p-0.5 text-sm">
+          {(Object.keys(VIEWS) as View[]).map((v) => (
+            <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} data-view={v}
+              className={cn("rounded px-3 py-1.5 font-medium transition-colors", view === v ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>{T[v]}</button>
           ))}
         </div>
       </PageHeader>
-      {view === "plan" ? <PlanAutoTasks /> : <DailyTaskLimits />}
+      {view === "plan" ? <PlanAutoTasks /> : view === "manual" ? <ManualTasksTab /> : <DailyTaskLimits />}
     </div>
   );
 }
@@ -201,6 +207,8 @@ function AutomaticSendSchedule() {
   const [draft, setDraft] = useState<AutomaticSchedule | null>(null);
   const [saved, setSaved] = useState(false);
   const schedule = draft ?? config.data?.schedule;
+  const datePrefix = useLabel("task_mgmt.schedule.date_prefix");
+  const dateSuffix = useLabel("task_mgmt.schedule.date_suffix");
   const save = useMutation({
     mutationFn: (next: AutomaticSchedule) => api.put<AutomaticSchedule>("/api/auto-tasks/schedule", next),
     onSuccess: (next) => {
@@ -226,12 +234,14 @@ function AutomaticSendSchedule() {
                   }} />
                   {label}
                 </label>
-                <label className="flex items-center gap-2">Day
-                  <Input aria-label={`${label} day of month`} className="w-20" type="number" min={1} max={31} required
+                {/* "Date [2] of the month": the editable number is the date of each month the rule sends on. */}
+                <label className="flex items-center gap-2" data-schedule-date={ruleKey}>{datePrefix}
+                  <Input aria-label={`${label}: ${datePrefix} ${dateSuffix}`} className="w-20" type="number" min={1} max={31} required
                     value={schedule[ruleKey].day || ""} onChange={(event) => {
                       setSaved(false);
                       setDraft({ ...schedule, [ruleKey]: { ...schedule[ruleKey], day: Number(event.target.value) } });
                     }} />
+                  {dateSuffix}
                 </label>
               </div>
             ))}

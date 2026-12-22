@@ -11,6 +11,7 @@ import { formatDate } from "@/lib/utils";
 import { fillLabel } from "@/lib/label-fill";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
 import { PageHeader } from "@/components/layout/page-header";
+import { TabHelp } from "@/components/layout/tab-help";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -88,6 +89,7 @@ export function AdditionalPlanPage({ role, userId, initialTab = "draft" }: { rol
         {canCreate && <Button onClick={() => setCreating(true)}><Plus className="h-4 w-4" /> {L.create}</Button>}
       </div>
     </div>
+    <TabHelp k={tab === "draft" ? "tab_help.additional.draft" : tab === "submitted" ? "tab_help.additional.submitted" : "tab_help.additional.approved"} />
     {isError ? <p role="alert" className="text-destructive">{L.loadFailed} <Button variant="link" onClick={() => void refetch()}>{L.retry}</Button></p>
       : <div className="space-y-6">{sections.map(section => <RequestTable key={section.key} title={section.title} rows={section.rows} tab={tab} loading={isLoading} showOfficer={role !== Role.SALES_OFFICER}
         filterKeys={filterKeys} filters={filters} onFilters={setFilters} options={options} L={L} />)}</div>}

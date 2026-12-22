@@ -1189,6 +1189,11 @@ model CalendarEntry {
   createdById           String?
   /// Set when the owner abandoned this task in a submitted Daily Report (it is never materialized again).
   abandonedAt           DateTime?
+  /// Set when an Admin cancelled this task (Auto Task Management → Manual Tasks). Kept apart from `text` (the task's own details), which is never overwritten.
+  cancelledAt           DateTime?
+  cancelledById         String?
+  cancelledByName       String?
+  cancelReason          String?
   owner                 User      @relation("CalendarEntryOwner", fields: [ownerId], references: [id])
   createdBy             User?     @relation("CalendarEntryCreator", fields: [createdById], references: [id])
 
@@ -1768,6 +1773,11 @@ model PlanningTask {
   abandonedById     String?
   abandonedByName   String?
   abandonReason     String?
+  /// Admin cancellation (Auto Task Management → Manual Tasks): status CANCELLED, with its own actor, date and reason.
+  cancelledAt       DateTime?
+  cancelledById     String?
+  cancelledByName   String?
+  cancelReason      String?
   createdById       String
   createdByName     String
   createdAt         DateTime  @default(now())

@@ -76,6 +76,7 @@ function makeFake(opts: { party: PartyRow[]; conv: ConvRow[]; scope: Scope }) {
       },
     },
     calendarNote: { findMany: async () => [] },
+    planningTask: { findMany: async () => [] },
     calendarEntry: { findMany: async () => [] }, // Calendar entries (Task / Meeting / Reminder / Other) are covered by calendar-entries.test.ts
     dealer: { findMany: async () => [] },
     user: { findMany: async () => [] },

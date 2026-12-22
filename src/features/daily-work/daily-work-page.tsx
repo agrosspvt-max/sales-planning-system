@@ -42,6 +42,7 @@ import { MonthlyRecoveryPlanHeader, RecoveryPaymentModeField } from "./recovery-
 import { AdminDailyWorkViewer } from "./admin-daily-work-viewer";
 import { PlanningTasksSection } from "@/features/planning-tasks/planning-tasks-section";
 import { CnRequestDetailDialog } from "@/features/cn-requests/cn-request-detail-dialog";
+import { RowTaskInfo, TaskNotesStrip } from "./task-notes-ui";
 import { isCnSundayDateKey } from "@/lib/cn-request";
 import {
   combineDailyWorkRows, combineAppointmentRows, combineConversionRows, rowTaskType,
@@ -400,7 +401,10 @@ function OwnerDailyWorkPage() {
             <ConversionSection key={`conv-${activeDate}-${view}`} workDate={activeDate} view={view} locked={sectionLocked} />
           ) : section === "VISITS" || section === "OTHERS" ? (
             // Visits + Others share one SUMMARY record per planning batch; the toggle focuses the visible fields.
-            <SummarySection key={`summary-${activeDate}-${view}`} workDate={activeDate} focus={section} view={view} locked={sectionLocked} />
+            <div className="space-y-3">
+              <TaskNotesStrip date={activeDate} section={section} />
+              <SummarySection key={`summary-${activeDate}-${view}`} workDate={activeDate} focus={section} view={view} locked={sectionLocked} />
+            </div>
           ) : (
             <DailyWorkSection key={`${section}-${activeDate}-${view}`} section={section} workDate={activeDate} view={view} locked={sectionLocked} />
           )}
@@ -928,7 +932,7 @@ function DailyWorkSection({ section, workDate, view, locked }: { section: "SALES
                 const rowAutoTasks = (data?.materializedCnTasks ?? []).filter((task) => task.entryId === r.entryId);
                 return (
                   <TableRow data-dealer-id={r.dealerId} data-entry-id={r.entryId} data-row-kind={r.rowKind} key={r.entryId}>
-                    <TableCell className={cn("font-medium", (compactSales || compactRecovery || showResults) && "break-words")}><DealerName id={r.dealerId} name={r.dealerName} />{view === DailyWorkView.PLAN && r.rowKind === "MANUAL" && r.followUpType && <Badge variant="info" className="ml-2 whitespace-nowrap px-2 text-[11px] font-normal" data-follow-up={r.followUpType} title={`${L.followUp}: ${r.followUpType === "VISIT" ? L.followVisit : L.followTelephonic}`}>{r.followUpType === "VISIT" ? L.followVisit : L.followTele}</Badge>}{(data?.rescheduledEntryIds ?? []).includes(r.entryId) && <><Badge variant="warning" className="ml-2" data-testid="rescheduled-row-badge">{L.badgeRescheduled}</Badge>{(data?.rescheduleCounts?.[r.entryId] ?? 0) > 0 && (() => { const n = data!.rescheduleCounts![r.entryId]!; const tip = `${(n === 1 ? L.badgeRescheduledOne : L.badgeRescheduledMany).replace("{n}", String(n))}. ${L.badgeRescheduledNote}`; return <span role="img" aria-label={tip} title={tip} data-testid="rescheduled-count" className="ml-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-warning/15 px-1 text-[11px] font-semibold leading-none tabular-nums text-warning ring-1 ring-inset ring-warning/40">{n}</span>; })()}</>}{!isSales && !showTaskType && billingEntrySet.has(r.entryId) && <span className="ml-2 rounded bg-purple-500/15 px-1.5 py-0.5 text-xs font-normal text-purple-700 dark:text-purple-300">{taskTypeL.auto}</span>}</TableCell>
+                    <TableCell className={cn("font-medium", (compactSales || compactRecovery || showResults) && "break-words")}><DealerName id={r.dealerId} name={r.dealerName} /><RowTaskInfo date={workDate} entryId={r.entryId} />{view === DailyWorkView.PLAN && r.rowKind === "MANUAL" && r.followUpType && <Badge variant="info" className="ml-2 whitespace-nowrap px-2 text-[11px] font-normal" data-follow-up={r.followUpType} title={`${L.followUp}: ${r.followUpType === "VISIT" ? L.followVisit : L.followTelephonic}`}>{r.followUpType === "VISIT" ? L.followVisit : L.followTele}</Badge>}{(data?.rescheduledEntryIds ?? []).includes(r.entryId) && <><Badge variant="warning" className="ml-2" data-testid="rescheduled-row-badge">{L.badgeRescheduled}</Badge>{(data?.rescheduleCounts?.[r.entryId] ?? 0) > 0 && (() => { const n = data!.rescheduleCounts![r.entryId]!; const tip = `${(n === 1 ? L.badgeRescheduledOne : L.badgeRescheduledMany).replace("{n}", String(n))}. ${L.badgeRescheduledNote}`; return <span role="img" aria-label={tip} title={tip} data-testid="rescheduled-count" className="ml-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-warning/15 px-1 text-[11px] font-semibold leading-none tabular-nums text-warning ring-1 ring-inset ring-warning/40">{n}</span>; })()}</>}{!isSales && !showTaskType && billingEntrySet.has(r.entryId) && <span className="ml-2 rounded bg-purple-500/15 px-1.5 py-0.5 text-xs font-normal text-purple-700 dark:text-purple-300">{taskTypeL.auto}</span>}</TableCell>
                     {/* Task Type — derived from the authoritative Auto Task contribution link (Daily Plan only). */}
                     {showTaskType && <TableCell data-task-type>{taskTypeCell(r.entryId)}</TableCell>}
                     {/* Monthly plan + pending are SOURCED and non-editable. */}
@@ -1463,6 +1467,7 @@ function AppointmentSection({ workDate, view, locked }: { workDate: string; view
                     ) : (
                       <SearchableDropdown ariaLabel={L.market} searchLabel={L.searchMarket} searchPlaceholder={L.searchMarketPlaceholder} placeholder={L.selectMarket} emptyText={L.noApproved} noMatchText={L.noMarketsFound} options={options} value={r.monthlyPlanId} disabled={busy || locked} onChange={(v) => pickMarket(i, v)} />
                     )}
+                    <RowTaskInfo date={workDate} entryId={r.entryId} />
                   </TableCell>
                   {/* Task Type — Dealer Appointment has no Auto Task source: a row is Calendar (from a Calendar Daily Task) or Manual. */}
                   {showTaskType && <TableCell className="align-middle">{taskTypeText(rowTaskType(false, (data?.calendarEntryIds ?? []).includes(r.entryId)), taskTypeL)}</TableCell>}

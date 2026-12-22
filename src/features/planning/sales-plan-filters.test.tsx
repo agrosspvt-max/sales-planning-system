@@ -182,8 +182,20 @@ async function main() {
 
   /* ---------- rendered tables ---------- */
   const MONTHLY = { 0: "MONTHLY" }, YEARLY = { 0: "YEARLY" };
-  for (const mode of ["create", "view"] as const) {
-    const sub = mode === "view" ? { 1: "SUBMITTED" } : {};
+  // Create New Plan: the Monthly, Seasonal and Yearly files are three sections of ONE page (no plan-type tabs) with one Create New Plan button,
+  // so each role sees the union of its column filters there.
+  {
+    const html = await draw(Role.SUPER_ADMIN, "admin", "create");
+    assert.deepEqual([...html.matchAll(/data-plan-files="([a-z]+)"/g)].map((m) => m[1]), ["monthly", "seasonal", "yearly"], "Create: Monthly → Seasonal → Yearly sections");
+    assert.deepEqual(filterButtons(html), ["Month", "Sales Officer", "State"], "Create: admin filters");
+    assert.equal((html.match(/data-create-new-plan/g) ?? []).length, 1, "one Create New Plan button");
+    assert.ok(!html.includes("Create New Monthly Plan") && !html.includes("Create Seasonal Plan</button>"), "the per-type create buttons are replaced by the shared one");
+    assert.ok(!/<button[^>]*>Seasonal<\/button>/.test(html) && !/<button[^>]*>Yearly<\/button>/.test(html), "no Seasonal / Monthly / Yearly tab selector on Create");
+    assert.deepEqual(filterButtons(await draw(Role.REGIONAL_MANAGER, "rm-1", "create")), ["Month", "Sales Officer"], "Create: RM filters");
+    assert.deepEqual(filterButtons(await draw(Role.SALES_OFFICER, "arjun", "create")), ["Month"], "Create: SO filters");
+  }
+  for (const mode of ["view"] as const) {
+    const sub = { 1: "SUBMITTED" };
     // Admin — Monthly shows all three filters in the existing column order.
     let html = await draw(Role.SUPER_ADMIN, "admin", mode, { ...MONTHLY, ...sub });
     assert.deepEqual(filterButtons(html), ["Month", "Sales Officer", "State"], `1–3 (${mode})`);

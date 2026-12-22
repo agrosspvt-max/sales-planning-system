@@ -14,6 +14,7 @@ import { api } from "@/lib/api-client";
 import { cn, formatCurrency } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/page-header";
+import { TabHelp } from "@/components/layout/tab-help";
 import { TEAM_DIRECTORY_CRUMB } from "@/components/layout/crumb-trail";
 import { RecoveryQualityView } from "@/features/recovery/quality-page";
 import { ScrollSectionBar, useScrollUpReveal } from "@/components/layout/scroll-section-bar";
@@ -68,6 +69,10 @@ type Mode = "sales" | "recovery";
 const MODE_TABS: Record<Mode, { key: Tab; labelKey: LabelKey }[]> = {
   sales: [{ key: "territory", labelKey: "territory.tab.dealerSummary" }, { key: "product", labelKey: "territory.tab.productPlan" }, { key: "dealer-plan", labelKey: "territory.tab.dealerPlan" }],
   recovery: [{ key: "recovery", labelKey: "territory.tab.recovery" }, { key: "quality", labelKey: "territory.tab.recoveryQuality" }],
+};
+const TAB_HELP: Record<Tab, LabelKey> = {
+  territory: "tab_help.territory_plan.territory", product: "tab_help.territory_plan.product", "dealer-plan": "tab_help.territory_plan.dealer_plan",
+  recovery: "tab_help.territory_plan.recovery", quality: "tab_help.territory_plan.quality",
 };
 const MODES: { key: Mode; labelKey: LabelKey }[] = [{ key: "sales", labelKey: "territory.tab.modeSales" }, { key: "recovery", labelKey: "territory.tab.modeRecovery" }];
 const qtyFmt = (n: number) => new Intl.NumberFormat("en-IN", { maximumFractionDigits: 6 }).format(n);
@@ -154,6 +159,7 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
     <div className="flex flex-wrap gap-1 border-b">
       {tabs.map(item => <button key={item.key} id={`territory-tab-${item.key}`} type="button" aria-pressed={tab === item.key} onClick={() => setTab(item.key)} className={cn("border-b-2 px-3 py-2 text-sm font-medium transition-colors",tab === item.key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>{t(item.labelKey)}</button>)}
     </div>
+    <TabHelp k={TAB_HELP[tab]} />
     <section className="space-y-4" aria-labelledby={`territory-tab-${tab}`}>
       {qualityOpened && <div hidden={tab !== "quality"}><RecoveryQualityView key={groupId} initialState={groupId} shared={qualityShared} /></div>}
       {tab !== "quality" && <>

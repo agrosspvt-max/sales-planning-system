@@ -15,6 +15,7 @@ import { WorkspaceHeader } from "@/components/layout/workspace-header";
 import { useLabels } from "@/features/party-planning/party-labels";
 import { AutosaveStatus } from "./autosave-status";
 import { AdditionalRequestGrid } from "./additional-request-grid";
+import { AdditionalRequestSummary } from "./additional-request-summary";
 import { AdditionalRequestName, useRequestTypeLabels } from "./additional-request-name";
 import { detailDealerHasQty } from "./dealer-completion";
 import { PlanActions } from "./plan-actions";
@@ -37,7 +38,10 @@ const LABELS = {
   addTitle: "sales_planning.additional.add.title", addSelect: "sales_planning.additional.add.select", addNone: "sales_planning.additional.add.none", addNoneHint: "sales_planning.additional.add.none_hint",
   season: "sales_planning.additional.col.season", officer: "sales_planning.additional.col.officer", dealerType: "sales_planning.additional.col.dealer_type",
   planType: "sales_planning.additional.col.plan_type", month: "sales_planning.additional.col.month",
+  viewEntry: "sales_planning.additional.view.entry", viewDealers: "sales_planning.additional.view.dealer_summary", viewProducts: "sales_planning.additional.view.product_plan",
+  viewGroup: "sales_planning.additional.view.group",
 } as const;
+type RequestView = "entry" | "dealers" | "products";
 /** The wording of every reason a request can be stopped for (the server sends the code and its values). */
 const ISSUES = {
   seasonal_required: "sales_planning.additional.error.seasonal_required", month_closed: "sales_planning.additional.error.month_closed", month_not_approved: "sales_planning.additional.error.month_not_approved",
@@ -72,6 +76,7 @@ function RequestEditor({ detail, role, userId, dealerId, setDealerId, onRemoved 
   const [candidate, setCandidate] = useState("");
   const [confirming, setConfirming] = useState<"remove" | "delete" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<RequestView>("entry");
   const isNew = request.dealerType === "NEW";
   const listHref = `/planning/sales/additional?tab=${additionalTabOf(detail.status)}`;
 
@@ -153,8 +158,17 @@ function RequestEditor({ detail, role, userId, dealerId, setDealerId, onRemoved 
       </ul>}
       <p className="text-xs text-muted-foreground">{detail.status === "APPROVED" ? L.approved : L.review}</p>
     </div>
-    {dealer ? <AdditionalRequestGrid key={dealer.dealerId} dealerId={dealer.dealerId} />
-      : <p className="rounded-md border border-dashed bg-muted/20 p-6 text-center text-sm text-muted-foreground">{isNew ? L.addNew : L.chooseExisting}</p>}
+    {/* The entry grid, plus the request grouped by dealer (Dealer Summary) or by product (Product Plan), like the normal Sales Plan views. */}
+    <div role="group" aria-label={L.viewGroup} className="sticky left-0 inline-flex rounded-md border bg-background p-0.5 text-sm" data-request-view>
+      {([["entry", L.viewEntry], ["dealers", L.viewDealers], ["products", L.viewProducts]] as const).map(([value, label]) => (
+        <button key={value} type="button" aria-pressed={view === value} data-view={value} onClick={() => void afterSave(() => setView(value))}
+          className={`rounded px-3 py-1.5 font-medium ${view === value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{label}</button>
+      ))}
+    </div>
+    {view === "dealers" ? <AdditionalRequestSummary by="dealer" />
+      : view === "products" ? <AdditionalRequestSummary by="product" />
+        : dealer ? <AdditionalRequestGrid key={dealer.dealerId} dealerId={dealer.dealerId} />
+          : <p className="rounded-md border border-dashed bg-muted/20 p-6 text-center text-sm text-muted-foreground">{isNew ? L.addNew : L.chooseExisting}</p>}
     <details className="sticky left-0 max-w-3xl rounded-lg border bg-background p-3">
       <summary className="cursor-pointer text-sm font-medium">{L.history}</summary>
       <div className="mt-3"><PlanHistory planId={detail.id} timelineOnly /></div>

@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/layout/page-header";
+import { TabHelp } from "@/components/layout/tab-help";
 import { L } from "@/features/labels/label-ui";
 import { TEAM_DIRECTORY_CRUMB } from "@/components/layout/crumb-trail";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -73,6 +74,7 @@ export function UsersManagement({ role = Role.SUPER_ADMIN, groupId = null }: { r
           </button>
         ))}
       </div>
+      <TabHelp k={view === "group" ? "tab_help.team_directory.group" : view === "all" ? "tab_help.team_directory.all" : "tab_help.team_directory.subgroup"} />
       {view === "group" && <GroupCards onOpen={setGroup} />}
       {view === "all" && <AllUsersPanel />}
       {view === "subgroup" && <SubgroupUsersView />}

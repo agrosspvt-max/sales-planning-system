@@ -16,6 +16,7 @@ import { NativeSelect } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/layout/page-header";
+import { TabHelp } from "@/components/layout/tab-help";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useLabel } from "@/features/labels/label-ui";
@@ -88,6 +89,7 @@ export function TerritoryMappingPage({ role }: { role: Role }) {
         </div>
         {tab === "retailer" && canAddRetailer && <Button className="shrink-0" onClick={() => setRetailerAddOpen(true)}><Plus className="mr-1 h-4 w-4" />{addRetailer}</Button>}
       </div>
+      <TabHelp k={tab === "existing" ? "tab_help.territory_mapping.existing" : tab === "add" ? "tab_help.territory_mapping.add" : tab === "retailer" ? "tab_help.territory_mapping.retailer" : "tab_help.territory_mapping.request"} />
       {tab === "existing" ? <ExistingDealers role={role} /> : tab === "retailer" ? <RetailerMappingTab role={role} addOpen={retailerAddOpen} onAddClose={() => setRetailerAddOpen(false)} /> : tab === "request" && isAdmin ? <TerritoryRequests /> : <AddMarket role={role} />}
     </div>
   );

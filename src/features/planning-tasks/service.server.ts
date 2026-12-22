@@ -157,6 +157,7 @@ export interface PlanningTaskDto {
   id: string; officerId: string; planType: PlanType; planKey: string; title: string; periodLabel: string;
   taskDate: string; originalDate: string; status: PlanningTaskStatus; rescheduleCount: number; maxReschedules: number; maxRescheduleDays: number;
   createdByName: string; createdAt: string; completedAt: string | null; completedBy: string | null; abandonedAt: string | null; abandonedByName: string | null; abandonReason: string | null;
+  cancelledAt: string | null; cancelledByName: string | null; cancelReason: string | null;
 }
 
 export interface AutoTaskBoardRow extends PendingPlan { openTask: PlanningTaskDto | null; lastTask: PlanningTaskDto | null }
@@ -181,6 +182,7 @@ export function toTaskDto(t: TaskRow): PlanningTaskDto {
     createdByName: t.createdByName, createdAt: t.createdAt.toISOString(),
     completedAt: t.completedAt?.toISOString() ?? null, completedBy: t.completedBy, abandonedAt: t.abandonedAt?.toISOString() ?? null,
     abandonedByName: t.abandonedByName, abandonReason: t.abandonReason,
+    cancelledAt: t.cancelledAt?.toISOString() ?? null, cancelledByName: t.cancelledByName, cancelReason: t.cancelReason,
   };
 }
 
@@ -188,7 +190,7 @@ export async function getAutoTaskBoard(ctx: AuthContext): Promise<AutoTaskBoard>
   assertAutoTaskAdmin(ctx, "read");
   const { pending } = await reconcilePlanningTasks(prisma);
   const [tasks, states, limits, unavailable] = await Promise.all([
-    prisma.planningTask.findMany({ where: { OR: [{ status: "OPEN" }, { status: "ABANDONED" }] }, orderBy: { createdAt: "desc" } }),
+    prisma.planningTask.findMany({ where: { status: { in: ["OPEN", "ABANDONED", "CANCELLED"] } }, orderBy: { createdAt: "desc" } }),
     prisma.userGroup.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } }),
     getRescheduleLimits(),
     prisma.planningTask.findMany({ where: { status: "UNAVAILABLE" }, include: { officer: { select: { name: true } } }, orderBy: { updatedAt: "desc" }, take: 50 }),
@@ -442,7 +444,7 @@ async function lockOwnTask(tx: Prisma.TransactionClient, ctx: AuthContext, id: s
   if (rows.length === 0) throw new ApiError(404, "Planning task not found");
   const t = await tx.planningTask.findUniqueOrThrow({ where: { id } });
   if (t.officerId !== ctx.userId) throw new ApiError(403, "This planning task belongs to someone else");
-  if (t.status !== "OPEN") throw new ApiError(409, t.status === "COMPLETED" ? "This planning task is already completed" : "This planning task was abandoned");
+  if (t.status !== "OPEN") throw new ApiError(409, t.status === "COMPLETED" ? "This planning task is already completed" : t.status === "CANCELLED" ? "This planning task was cancelled by an Admin" : "This planning task was abandoned");
   if (iso(t.taskDate) > today()) throw new ApiError(409, `This planning task is scheduled for ${formatDmy(iso(t.taskDate))}`);
   return t;
 }

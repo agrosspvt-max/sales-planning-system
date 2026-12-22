@@ -25,7 +25,9 @@ import { type LabelKey } from "@/features/labels/labels";
 import { dateKey, dayTotals, employeeHeaderText, groupDayByEmployee, orderedDayItems, taskSubtype, type ConversionEvent, type TaskSubtype, type TaskTypeKind, type ConversionStatus, type PartyAppointmentEvent } from "@/lib/calendar";
 import { BillingTaskDetailDialog } from "@/features/daily-work/billing-task-ui";
 import type { CalendarBillingTaskDto } from "@/features/daily-work/billing-task-visibility.server";
-import type { CalendarPayload, CalendarNoteDto, CalendarEntryDto, CalendarEntryKind } from "@/features/calendar/calendar.server";
+import type { CalendarPayload, CalendarNoteDto, CalendarEntryDto, CalendarEntryKind, CalendarPlanningTaskDto } from "@/features/calendar/calendar.server";
+import { TaskInfoButton } from "@/features/tasks/task-info-button";
+import { PLAN_TYPE_LABEL, type PlanType } from "@/features/planning-tasks/planning-tasks";
 
 const STATUS_META: Record<ConversionStatus, { key: LabelKey; variant: "muted" | "secondary" | "default" | "success" | "warning" | "destructive" }> = {
   PLANNED: { key: "calendar.status.planned", variant: "muted" },
@@ -136,6 +138,9 @@ export function CalendarView({ role, partyPlanningEnabled = false }: { role: Rol
     save: useLabel("calendar.save"),
     delete: useLabel("calendar.delete"),
     inDailyWork: useLabel("calendar.in_daily_work"),
+    planningTask: useLabel("task_mgmt.calendar.planning_task"), sentBy: useLabel("task_mgmt.calendar.sent_by"),
+    stOPEN: useLabel("task_mgmt.status.open"), stCOMPLETED: useLabel("task_mgmt.status.completed"), stABANDONED: useLabel("task_mgmt.status.abandoned"), stCANCELLED: useLabel("task_mgmt.status.cancelled"),
+    detailsOptional: useLabel("task_mgmt.field.details_optional"),
     billingTask: useLabel("daily_work.task_type.billing_exception"),
     colTaskType: useLabel("daily_work.col.task_type"), taskTypeAuto: useLabel("daily_work.task_type.auto"),
     colRecoveryType: useLabel("daily_work.col.recovery_type"), sourceBilling: useLabel("daily_work.recovery_source.billing_exception"),
@@ -192,6 +197,11 @@ export function CalendarView({ role, partyPlanningEnabled = false }: { role: Rol
   const billingByDate = useMemo(() => {
     const m = new Map<string, CalendarBillingTaskDto[]>();
     for (const t of data?.billingTasks ?? []) { const a = m.get(t.dateKey) ?? []; a.push(t); m.set(t.dateKey, a); }
+    return m;
+  }, [data]);
+  const planningByDate = useMemo(() => {
+    const m = new Map<string, CalendarPlanningTaskDto[]>();
+    for (const t of data?.planningTasks ?? []) { const a = m.get(t.dateKey) ?? []; a.push(t); m.set(t.dateKey, a); }
     return m;
   }, [data]);
   const partyEventsByDate = useMemo(() => {
@@ -292,17 +302,19 @@ export function CalendarView({ role, partyPlanningEnabled = false }: { role: Rol
               const notes = notesByDate.get(dk) ?? [];
               const dayEntries = entriesByDate.get(dk) ?? [];
               const dayBilling = billingByDate.get(dk) ?? [];
-              const totalEvs = evs.length + partyEvs.length + dayEntries.length + dayBilling.length;
+              const dayPlanning = planningByDate.get(dk) ?? [];
+              const totalEvs = evs.length + partyEvs.length + dayEntries.length + dayBilling.length + dayPlanning.length;
               const total = totalEvs + notes.length;
               const shownParty = partyEvs.slice(0, Math.max(0, 1 - evs.length));
               const shownBilling = dayBilling.slice(0, Math.max(0, 1 - evs.length - shownParty.length));
-              const shownEntries = dayEntries.slice(0, Math.max(0, 1 - evs.length - shownParty.length - shownBilling.length));
+              const shownPlanning = dayPlanning.slice(0, Math.max(0, 1 - evs.length - shownParty.length - shownBilling.length));
+              const shownEntries = dayEntries.slice(0, Math.max(0, 1 - evs.length - shownParty.length - shownBilling.length - shownPlanning.length));
               const isToday = dk === todayKey;
               const isSelected = dk === selected;
               // One small coloured dot per entry on the phone (the same entry-type colours as the desktop chips).
               const dots = [
                 ...evs.map((e) => DOT_CLASS[e.status]), ...partyEvs.map(() => "bg-warning"), ...dayBilling.map((t) => (t.status === "OVERDUE" ? "bg-destructive" : "bg-purple-500")),
-                ...dayEntries.map((e) => ENTRY_DOT[e.kind]), ...notes.map(() => "bg-warning"),
+                ...dayPlanning.map(() => "bg-sky-500"), ...dayEntries.map((e) => ENTRY_DOT[e.kind]), ...notes.map(() => "bg-warning"),
               ];
               return (
                 <button
@@ -345,6 +357,12 @@ export function CalendarView({ role, partyPlanningEnabled = false }: { role: Rol
                         <span className="truncate">{groupByOfficer ? `${t.ownerName} · ${L.billingTask}` : <DealerName id={t.dealerId} name={t.dealerName} />}</span>
                       </div>
                     ))}
+                    {shownPlanning.map((t) => (
+                      <div key={t.id} data-testid="calendar-planning-chip" className={cn("flex items-center gap-1 truncate rounded bg-sky-500/10 px-1 py-0.5 text-[11px] leading-tight", t.status !== "OPEN" && "opacity-60")}>
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500" />
+                        <span className="truncate">{groupByOfficer ? `${t.ownerName} · ${L.planningTask}` : L.planningTask}</span>
+                      </div>
+                    ))}
                     {shownEntries.map((e) => (
                       <div key={e.id} className="flex items-center gap-1 truncate rounded bg-muted/60 px-1 py-0.5 text-[11px] leading-tight">
                         <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", ENTRY_DOT[e.kind])} />
@@ -372,6 +390,7 @@ export function CalendarView({ role, partyPlanningEnabled = false }: { role: Rol
             notes={notesByDate.get(selected) ?? []}
             entries={entriesByDate.get(selected) ?? []}
             billingTasks={billingByDate.get(selected) ?? []}
+            planningTasks={planningByDate.get(selected) ?? []}
             payload={data}
             loading={isLoading}
             role={role}
@@ -403,9 +422,9 @@ function taskHeading(L: Labels, type: TaskTypeKind, section: string, subtype: Ta
  * entries directly. Inside each employee ONE numbered list (1, 2, 3… for the date) replaces the per-task boxes. Admin / RM also see the day's totals. Admin may add a Manual Task or
  * Reminder for a Sales Officer. Expanding / collapsing and picking a date only change the view; every entry keeps its own permitted actions.
  */
-function DayDetails({ dateKey: dk, title, events, partyEvents, notes, entries, billingTasks, payload, loading, role, groupByOfficer, partyPlanningEnabled, labels: L, onChanged }: {
+function DayDetails({ dateKey: dk, title, events, partyEvents, notes, entries, billingTasks, planningTasks, payload, loading, role, groupByOfficer, partyPlanningEnabled, labels: L, onChanged }: {
   partyPlanningEnabled: boolean; loading: boolean;
-  dateKey: string; title: string; events: ConversionEvent[]; partyEvents: PartyAppointmentEvent[]; notes: CalendarNoteDto[]; entries: CalendarEntryDto[]; billingTasks: CalendarBillingTaskDto[];
+  dateKey: string; title: string; events: ConversionEvent[]; partyEvents: PartyAppointmentEvent[]; notes: CalendarNoteDto[]; entries: CalendarEntryDto[]; billingTasks: CalendarBillingTaskDto[]; planningTasks: CalendarPlanningTaskDto[];
   payload: CalendarPayload | undefined; role: Role; groupByOfficer: boolean; labels: Labels; onChanged: () => void;
 }) {
   const [adding, setAdding] = useState<CalendarEntryKind | null>(null);
@@ -418,7 +437,7 @@ function DayDetails({ dateKey: dk, title, events, partyEvents, notes, entries, b
     ...(canTask ? [{ kind: "TASK" as const, label: L.addTask, disabled: isPast, hint: isPast ? L.taskPastDate : undefined }] : []),
     { kind: "REMINDER", label: L.addReminder },
   ];
-  const groups = useMemo(() => groupDayByEmployee({ events, partyEvents, billingTasks, entries, notes }), [events, partyEvents, billingTasks, entries, notes]);
+  const groups = useMemo(() => groupDayByEmployee({ events, partyEvents, billingTasks, entries, notes, planningTasks }), [events, partyEvents, billingTasks, entries, notes, planningTasks]);
   const total = groups.reduce((n, g) => n + g.count, 0);
   const totals = useMemo(() => dayTotals(groups, (id) => people[id]?.role), [groups, people]);
   const showTotals = role !== Role.SALES_OFFICER; // Admin and RM
@@ -433,6 +452,7 @@ function DayDetails({ dateKey: dk, title, events, partyEvents, notes, entries, b
             {it.type === "event" && <ConversionItem e={it.data as ConversionEvent} labels={L} />}
             {it.type === "party" && <PartyAppointmentItem e={it.data as PartyAppointmentEvent} labels={L} linked={partyPlanningEnabled} />}
             {it.type === "billing" && <BillingTaskItem t={it.data as CalendarBillingTaskDto} labels={L} />}
+            {it.type === "planning" && <PlanningTaskItem t={it.data as CalendarPlanningTaskDto} labels={L} />}
             {(it.type === "task" || it.type === "entry") && <EntryItem e={it.data as CalendarEntryDto} labels={L} onChanged={onChanged} />}
             {it.type === "note" && <NoteItem n={it.data as CalendarNoteDto} labels={L} onChanged={onChanged} />}
           </div>
@@ -511,6 +531,25 @@ function BillingTaskItem({ t, labels: L }: { t: CalendarBillingTaskDto; labels: 
   );
 }
 
+/** A Planning task from Auto Task Management, on its current date: the plan to finish, who sent it and its state. Read-only here; the officer acts on it in Daily Work → Planning. */
+function PlanningTaskItem({ t, labels: L }: { t: CalendarPlanningTaskDto; labels: Labels }) {
+  const variant = t.status === "COMPLETED" ? "success" : t.status === "OPEN" ? "secondary" : t.status === "CANCELLED" ? "muted" : "destructive";
+  return (
+    <div data-testid="calendar-planning-task">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className={itemHeading} data-testid="item-heading">{L.planningTask}</span>
+        <div className="flex items-center gap-1">
+          <Badge variant={variant}>{L[`st${t.status}`] ?? t.status}</Badge>
+          <TaskInfoButton details={null} cancellation={t.cancelled ?? (t.abandonReason ? { at: null, by: null, reason: t.abandonReason } : null)} heading={t.title} />
+        </div>
+      </div>
+      <div className={cn("mt-0.5 text-sm font-medium", t.status === "CANCELLED" && "line-through decoration-muted-foreground/60")}>{t.title}</div>
+      <div className="text-xs text-muted-foreground">{PLAN_TYPE_LABEL[t.planType as PlanType] ?? t.planType} · {t.periodLabel}</div>
+      <div className="mt-1 text-xs text-muted-foreground">{L.sentBy}: {t.sentBy}</div>
+    </div>
+  );
+}
+
 /** One Calendar entry. A Daily Task is a MANUAL task (deliberately created by its owner or by an Admin) — also after it moves into Daily Work; a reminder / meeting / other keeps its own name. */
 function EntryItem({ e, labels: L, onChanged }: { e: CalendarEntryDto; labels: Labels; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
@@ -524,7 +563,8 @@ function EntryItem({ e, labels: L, onChanged }: { e: CalendarEntryDto; labels: L
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className={itemHeading} data-testid="item-heading">{heading}</span>
         <div className="flex items-center gap-1">
-          {e.materialized && <Badge variant="success">{L.inDailyWork}</Badge>}
+          {e.cancelled ? <Badge variant="muted" data-testid="cancelled-badge">{L.stCANCELLED}</Badge> : e.abandoned ? <Badge variant="destructive">{L.stABANDONED}</Badge> : e.materialized && <Badge variant="success">{L.inDailyWork}</Badge>}
+          {t && <TaskInfoButton details={e.text} cancellation={e.cancelled} heading={heading} />}
           {e.canEdit && !editing && <Button variant="ghost" size="sm" title={L.editNote} onClick={() => { setEditing(true); setText(e.text ?? ""); }}><Pencil className="h-3.5 w-3.5" /></Button>}
           {e.canDelete && <Button variant="ghost" size="sm" title={L.delete} onClick={() => remove.mutate()}><Trash2 className="h-3.5 w-3.5" /></Button>}
         </div>
@@ -536,7 +576,7 @@ function EntryItem({ e, labels: L, onChanged }: { e: CalendarEntryDto; labels: L
           {t.paymentMode && <div className="text-muted-foreground">{L.paymentMode}: {L[`pm${t.paymentMode}`] ?? t.paymentMode}</div>}
           {t.typedDealerName && <div className="font-medium">{t.typedDealerName}{t.marketName ? ` · ${t.marketName}` : ""}</div>}
           {(t.dealerVisits != null || t.newPartyVisits != null) && <div>{L.dealerVisits}: {t.dealerVisits ?? 0} · {L.newPartyVisits}: {t.newPartyVisits ?? 0}</div>}
-          {e.text && <p className="whitespace-pre-wrap">{e.text}</p>}
+          {e.text && <p className="line-clamp-2 whitespace-pre-wrap text-muted-foreground" data-testid="task-details-preview">{e.text}</p>}
         </div>
       ) : editing ? (
         <div className="mt-1 space-y-2">
@@ -590,7 +630,7 @@ function AddEntryForm({ kind, dateKey: dk, payload, labels: L, onCancel, onSaved
     ...(dealerSection ? { dealerId, amount: amount === "" ? undefined : Number(amount), ...(section === "RECOVERY" && paymentMode ? { paymentMode } : {}) } : {}),
     ...(section === "APPOINTMENT" ? { dealerName: dealerName.trim(), marketName: marketName.trim() } : {}),
     ...(section === "VISITS" ? { dealerVisits: dealerVisits === "" ? 0 : Number(dealerVisits), newPartyVisits: newPartyVisits === "" ? 0 : Number(newPartyVisits) } : {}),
-    ...(section === "OTHERS" ? { text: text.trim() } : {}),
+    ...(text.trim() ? { text: text.trim() } : {}),
   };
   const valid = (needsRecipient ? recipientId !== "" : true) && (kind !== "TASK" ? text.trim() !== ""
     : dealerSection ? dealerId !== "" && Number(amount) > 0
@@ -650,7 +690,11 @@ function AddEntryForm({ kind, dateKey: dk, payload, labels: L, onCancel, onSaved
               <div className="space-y-1"><label className="text-xs font-medium text-muted-foreground">{L.newPartyVisits}</label><Input inputMode="numeric" value={newPartyVisits} onChange={whole(setNewPartyVisits)} placeholder="0" /></div>
             </>
           )}
-          {section === "OTHERS" && <Textarea rows={3} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} placeholder={L.taskDetailsPlaceholder} />}
+          {/* Details: every section keeps the creator's instructions (required for Others). Readable later through ⓘ in Calendar, Daily Work and Performance → Tasks. */}
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-muted-foreground" htmlFor={`task-details-${dk}`}>{section === "OTHERS" ? L.details : L.detailsOptional}</label>
+            <Textarea id={`task-details-${dk}`} rows={3} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} placeholder={L.taskDetailsPlaceholder} />
+          </div>
         </>
       ) : (
         <Textarea rows={3} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} autoFocus />

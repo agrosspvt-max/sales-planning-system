@@ -48,6 +48,10 @@ export interface TaskRow {
   category: VisitCategory | null; target: number | null;
   /** ABANDONED tasks: the saved category (null for a record made before codes existed) and the explanation (Other, or the legacy free text). */
   abandonReasonCode: string | null; abandonReason: string | null;
+  /** Manual tasks: the creator's instructions (the Details box), never changed by a reschedule, completion or cancellation. */
+  details: string | null;
+  /** CANCELLED by an Admin: who, when and why (kept apart from the details). A Planning task the system closed has only its reason. */
+  cancellation: { at: string | null; by: string | null; reason: string | null } | null;
 }
 
 interface RawTask {
@@ -122,7 +126,7 @@ const calendarSql = (owners: readonly string[] | null) => Prisma.sql`
   SELECT 'CALENDAR_ENTRY' AS "sourceType", ce."id" AS "taskId", ce."ownerId", ce."dealerId", COALESCE(d."name", ce."typedDealerName") AS "dealerName", ce."marketName", ce."text" AS "description", ce."amount"::text AS "amount",
     ce."taskSection" AS "section", ce."entryType", sc."schemeName", 'MANUAL' AS "taskType", NULL::text AS "category", NULL::text AS "target",
     COALESCE(ev."first", ce."date")::text AS "originalDate", true AS "originalVerified", ce."date"::text AS "currentDate", COALESCE(ev."moves", 0) AS "moves", false AS "gap",
-    (oc."met" OR (${manualDone} AND oc."n" = 0)) AS "completed", false AS "cancelled", (oc."ab" OR ce."abandonedAt" IS NOT NULL) AS "abandoned"
+    (oc."met" OR (${manualDone} AND oc."n" = 0)) AS "completed", (ce."cancelledAt" IS NOT NULL) AS "cancelled", (oc."ab" OR ce."abandonedAt" IS NOT NULL) AS "abandoned"
   FROM "CalendarEntry" ce LEFT JOIN "Dealer" d ON d."id" = ce."dealerId" LEFT JOIN "Scheme" sc ON sc."id" = ce."schemeId"
   LEFT JOIN "DailyWorkEntry" w ON w."id" = ce."dailyWorkEntryId"
   LEFT JOIN "DailyWorkDay" dd ON dd."officerId" = w."officerId" AND dd."workDate" = w."workDate" AND dd."status" = 'FINALIZED'
@@ -218,7 +222,7 @@ const planningSql = () => Prisma.sql`
     NULL::text AS "category", NULL::text AS "target", t."originalDate"::text AS "originalDate", true AS "originalVerified",
     t."taskDate"::text AS "currentDate", t."rescheduleCount" AS "moves",
     (jsonb_array_length(${planningHistory}) <> t."rescheduleCount") AS "gap",
-    (t."status" = 'COMPLETED') AS "completed", (t."status" = 'UNAVAILABLE') AS "cancelled",
+    (t."status" = 'COMPLETED') AS "completed", (t."status" IN ('UNAVAILABLE', 'CANCELLED')) AS "cancelled",
     (t."status" = 'ABANDONED') AS "abandoned"
   FROM "PlanningTask" t`;
 
@@ -279,6 +283,16 @@ async function hydrate(raw: RawTask[], scope: TaskScope, today: string, periodMo
     });
     for (const task of found) reasons.set(`PLANNING_TASK:${task.id}`, { code: null, reason: task.abandonReason });
   }
+  // Details and cancellations of Manual / Planning tasks, in ONE query each for the page of results.
+  const extra = new Map<string, { details: string | null; cancellation: TaskRow["cancellation"] }>();
+  const calIds = raw.filter((r) => r.sourceType === "CALENDAR_ENTRY").map((r) => r.taskId);
+  if (calIds.length) for (const e of await prisma.calendarEntry.findMany({ where: { id: { in: calIds } }, select: { id: true, text: true, cancelledAt: true, cancelledByName: true, cancelReason: true } })) {
+    extra.set(`CALENDAR_ENTRY:${e.id}`, { details: e.text?.trim() || null, cancellation: e.cancelledAt ? { at: e.cancelledAt.toISOString(), by: e.cancelledByName, reason: e.cancelReason } : null });
+  }
+  const cancelledPlanning = raw.filter((r) => r.sourceType === "PLANNING_TASK" && r.cancelled).map((r) => r.taskId);
+  if (cancelledPlanning.length) for (const t of await prisma.planningTask.findMany({ where: { id: { in: cancelledPlanning } }, select: { id: true, status: true, cancelledAt: true, cancelledByName: true, cancelReason: true, abandonReason: true } })) {
+    extra.set(`PLANNING_TASK:${t.id}`, { details: null, cancellation: t.status === "CANCELLED" ? { at: t.cancelledAt?.toISOString() ?? null, by: t.cancelledByName, reason: t.cancelReason } : { at: null, by: null, reason: t.abandonReason } });
+  }
   return raw.map((r): TaskRow => {
     const key = `${r.sourceType}:${r.taskId}`;
     const person = people.get(r.ownerId);
@@ -291,6 +305,7 @@ async function hydrate(raw: RawTask[], scope: TaskScope, today: string, periodMo
       daysMoved: daysMoved(r.originalDate, r.currentDate, r.originalVerified), status, historyState: deriveHistoryState({ gap: r.gap, moves: r.moves }), periodMoves: periodMoves ? (periodMoves.get(key) ?? 0) : null,
       category: r.category, target: r.target == null ? null : Number(r.target),
       abandonReasonCode: status === "ABANDONED" ? reasons.get(key)?.code ?? null : null, abandonReason: status === "ABANDONED" ? reasons.get(key)?.reason ?? null : null,
+      details: extra.get(key)?.details ?? null, cancellation: status === "CANCELLED" ? extra.get(key)?.cancellation ?? null : null,
     };
   });
 }

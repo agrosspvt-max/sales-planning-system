@@ -22,6 +22,7 @@ import { Th, useLabel } from "@/features/labels/label-ui";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
 import { RescheduleCalendar, type SelectedTask } from "./reschedule-calendar";
 import { TaskHistoryPanel } from "./task-history-panel";
+import { TaskInfoButton } from "./task-info-button";
 import { useTaskText } from "./task-text";
 import { useAbandonText } from "@/features/daily-work/abandon-text";
 import type { TaskAnalysisPayload, TaskHistoryPayload, TaskRow } from "./task-analysis.server";
@@ -157,7 +158,7 @@ export function TaskAnalysisView({ role, filters, onFilters }: { role: Role; fil
                 <TableRow key={r.key} data-task-key={r.key}>
                   <TableCell className="min-w-[10rem] font-medium">{employeeHeaderText(r.ownerName, r.territory, r.state)}</TableCell>
                   <TableCell className="whitespace-nowrap">{T.short(r)}</TableCell>
-                  <TableCell className="min-w-[9rem]">{T.detail(r, (id, name) => <DealerName id={id} name={name} />)}{r.marketName ? ` · ${r.marketName}` : ""}</TableCell>
+                  <TableCell className="min-w-[9rem]">{T.detail(r, (id, name) => <DealerName id={id} name={name} />)}{r.marketName ? ` · ${r.marketName}` : ""}<TaskInfoButton className="ml-1 align-middle" details={r.details} cancellation={r.cancellation} heading={T.heading(r)} /></TableCell>
                   <TableCell className="whitespace-nowrap tabular-nums">{r.amount != null ? formatCurrency(r.amount) : "—"}</TableCell>
                   <TableCell className="whitespace-nowrap tabular-nums">{formatDMY(r.originalDate)}{!r.originalVerified && " *"}</TableCell>
                   <TableCell className="whitespace-nowrap tabular-nums">{formatDMY(r.currentDate)}</TableCell>

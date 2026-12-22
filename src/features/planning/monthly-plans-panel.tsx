@@ -4,7 +4,7 @@ import { isAdministrativeRole } from "@/features/accounts/permissions";
 
 import { monthLabel, type MonthIdentity } from "@/lib/season-calendar";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -107,6 +107,8 @@ export function MonthlyPlansPanel({
   columnFilters = {},
   onColumnFiltersChange = () => {},
   filterKeys = [],
+  hideCreateButton = false,
+  createSignal = 0,
 }: {
   role: Role;
   userId: string;
@@ -117,6 +119,10 @@ export function MonthlyPlansPanel({
   columnFilters?: PlanFilters;
   onColumnFiltersChange?: (next: PlanFilters) => void;
   filterKeys?: PlanFilterKey[];
+  /** Create New Plan has one shared button (it asks Monthly or Seasonal), so this panel's own button is hidden there… */
+  hideCreateButton?: boolean;
+  /** …and each increase of this number opens the Monthly creation flow instead. */
+  createSignal?: number;
 }) {
   const router = useRouter();
   const isAdmin = isAdministrativeRole(role);
@@ -214,16 +220,20 @@ export function MonthlyPlansPanel({
   }
 
   const canCreate = isCreate && (isAdmin || isOfficer);
+  const lastSignal = useRef(createSignal);
+  useEffect(() => {
+    if (createSignal !== lastSignal.current) { lastSignal.current = createSignal; if (canCreate) openCreate(); }
+  });
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-end">
+      {!hideCreateButton && <div className="flex items-center justify-end">
         {canCreate && (
           <Button onClick={openCreate}>
             <Plus className="h-4 w-4" /> Create New Monthly Plan
           </Button>
         )}
-      </div>
+      </div>}
 
       <div className="space-y-6">
         {sections.map((sec) => (

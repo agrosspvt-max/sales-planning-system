@@ -26,7 +26,7 @@ export const PLAN_TYPE_LABEL: Record<PlanType, string> = {
 export type PendingStatus = "NOT_CREATED" | "DRAFT" | "RETURNED";
 export const PENDING_STATUS_LABEL: Record<PendingStatus, string> = { NOT_CREATED: "Not created", DRAFT: "Draft", RETURNED: "Returned" };
 
-export type PlanningTaskStatus = "OPEN" | "COMPLETED" | "ABANDONED" | "UNAVAILABLE";
+export type PlanningTaskStatus = "OPEN" | "COMPLETED" | "ABANDONED" | "UNAVAILABLE" | "CANCELLED";
 
 export interface RescheduleLimits { maxRescheduleDays: number; maxReschedules: number }
 export const DEFAULT_RESCHEDULE_LIMITS: RescheduleLimits = { maxRescheduleDays: 7, maxReschedules: 3 };

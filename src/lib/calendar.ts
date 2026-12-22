@@ -215,14 +215,18 @@ export interface DayGroupInput {
   billingTasks: readonly { ownerId: string; ownerName: string }[];
   entries: readonly { ownerId: string; ownerName: string }[];
   notes: readonly { ownerId: string; ownerName: string }[];
+  /** Planning tasks from Auto Task Management (optional: older callers have none). */
+  planningTasks?: readonly { ownerId: string; ownerName: string }[];
 }
+type PlanningOf<I extends DayGroupInput> = NonNullable<I["planningTasks"]>[number];
 export interface DayEmployeeGroup<I extends DayGroupInput> {
   employeeId: string; employeeName: string; count: number;
   events: I["events"][number][]; partyEvents: I["partyEvents"][number][]; billingTasks: I["billingTasks"][number][]; entries: I["entries"][number][]; notes: I["notes"][number][];
+  planningTasks: PlanningOf<I>[];
 }
 export function groupDayByEmployee<I extends DayGroupInput>(day: I): DayEmployeeGroup<I>[] {
   const map = new Map<string, DayEmployeeGroup<I>>();
-  const slot = (id: string, name: string) => { let g = map.get(id); if (!g) { g = { employeeId: id, employeeName: name, count: 0, events: [], partyEvents: [], billingTasks: [], entries: [], notes: [] }; map.set(id, g); } return g; };
+  const slot = (id: string, name: string) => { let g = map.get(id); if (!g) { g = { employeeId: id, employeeName: name, count: 0, events: [], partyEvents: [], billingTasks: [], entries: [], notes: [], planningTasks: [] }; map.set(id, g); } return g; };
   // ONE underlying item is counted once: the same record handed over twice (e.g. through its source AND a Daily Work link) is kept a single time, while genuinely separate
   // records — even with the same dealer, section and amount — keep their own ids and stay separate.
   const seen = new Set<string>();
@@ -232,6 +236,7 @@ export function groupDayByEmployee<I extends DayGroupInput>(day: I): DayEmployee
   for (const t of day.billingTasks) { const x = t as { id?: string }; if (!once("billing", x.id)) continue; const g = slot(t.ownerId, t.ownerName); g.billingTasks.push(t); g.count++; }
   for (const e of day.entries) { const x = e as { id?: string }; if (!once("entry", x.id)) continue; const g = slot(e.ownerId, e.ownerName); g.entries.push(e); g.count++; }
   for (const n of day.notes) { const x = n as { id?: string }; if (!once("note", x.id)) continue; const g = slot(n.ownerId, n.ownerName); g.notes.push(n); g.count++; }
+  for (const t of day.planningTasks ?? []) { const x = t as { id?: string }; if (!once("planning", x.id)) continue; const g = slot(t.ownerId, t.ownerName); g.planningTasks.push(t as PlanningOf<I>); g.count++; }
   return [...map.values()].sort((a, b) => a.employeeName.localeCompare(b.employeeName) || a.employeeId.localeCompare(b.employeeId));
 }
 
@@ -260,9 +265,9 @@ export const employeeHeaderText = (name: string, territory: string | null | unde
   return [p.name, p.territory ? `[${p.territory}]` : null, p.state].filter(Boolean).join(" ");
 };
 
-export type DayItemType = "event" | "party" | "billing" | "task" | "entry" | "note";
-export interface DayItem<I extends DayGroupInput> { type: DayItemType; id: string; data: I["events"][number] | I["partyEvents"][number] | I["billingTasks"][number] | I["entries"][number] | I["notes"][number] }
-const ITEM_RANK: Record<DayItemType, number> = { event: 0, party: 1, billing: 2, task: 3, entry: 4, note: 5 };
+export type DayItemType = "event" | "party" | "billing" | "planning" | "task" | "entry" | "note";
+export interface DayItem<I extends DayGroupInput> { type: DayItemType; id: string; data: I["events"][number] | I["partyEvents"][number] | I["billingTasks"][number] | I["entries"][number] | I["notes"][number] | PlanningOf<I> }
+const ITEM_RANK: Record<DayItemType, number> = { event: 0, party: 1, billing: 2, planning: 3, task: 4, entry: 5, note: 6 };
 /**
  * One employee's agenda as ONE ordered list (numbered 1, 2, 3… for the selected date). The order is deterministic — kind, then creation time, then id — so a refresh never
  * reshuffles the numbers, and nothing is merged: every record keeps its own entry.
@@ -275,6 +280,7 @@ export function orderedDayItems<I extends DayGroupInput>(g: DayEmployeeGroup<I>)
   for (const t of g.billingTasks) items.push({ type: "billing", id: String((t as { id?: string }).id), data: t, sort: "" });
   for (const e of g.entries) items.push({ type: (e as { kind?: string }).kind === "TASK" ? "task" : "entry", id: String((e as { id?: string }).id), data: e, sort: at(e) });
   for (const n of g.notes) items.push({ type: "note", id: String((n as { id?: string }).id), data: n, sort: at(n) });
+  for (const t of g.planningTasks ?? []) items.push({ type: "planning", id: String((t as { id?: string }).id), data: t, sort: at(t) });
   return items.sort((a, b) => ITEM_RANK[a.type] - ITEM_RANK[b.type] || a.sort.localeCompare(b.sort) || a.id.localeCompare(b.id)).map(({ sort: _s, ...rest }) => rest as DayItem<I>); // eslint-disable-line @typescript-eslint/no-unused-vars
 }
 

@@ -29,6 +29,7 @@ async function main() {
   const { getTaskHistory } = testLoader({
     "@/lib/prisma": { prisma: {
       user: { findMany: async () => [] },
+      calendarEntry: { findMany: async () => [] }, planningTask: { findMany: async () => [] },
       $queryRaw: async (q: Prisma.Sql) => {
         const text = q.strings.join("?");
         if (text.startsWith('SELECT "sourceType","taskId"') && text.includes("SELECT 'CALENDAR_ENTRY'")) return [{ ...raw, ownerId: allowed ? "so1" : "someone-else" }];

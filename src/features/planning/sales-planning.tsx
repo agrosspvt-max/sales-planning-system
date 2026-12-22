@@ -23,6 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHeader } from "@/components/layout/page-header";
+import { TabHelp } from "@/components/layout/tab-help";
 import { PlanStateBadge } from "./status-badge";
 import { PlanColumnHeader } from "./plan-column-filter-header";
 import { applyPlanFilters, planFilterKeys, planFilterOptions, type PlanFilterKey, type PlanFilters } from "./plan-column-filters";
@@ -62,7 +63,8 @@ const VIEW_SUBS: { value: ViewSub; label: string }[] = [
  * Sales Planning — one workspace with a [Create New Plan | View Plans] toggle.
  *  • Create New Plan: only editable (Draft / Returned / Rejected) plans, split into role sections.
  *  • View Plans: Submitted / Approved / History sub-tabs. History uses a dynamic "+ Add Filter".
- * Seasonal / Monthly / Yearly tabs are kept throughout; rows are always newest-first.
+ * Create New Plan shows the Monthly, Seasonal and Yearly files as three sections of one page (one Create New Plan button asks which plan to start);
+ * View Plans keeps its Seasonal / Monthly / Yearly tabs. Rows are always newest-first.
  */
 export function SalesPlanning({ role, userId, mode, territoryHref = null }: { role: Role; userId: string; mode: SalesMode; territoryHref?: string | null }) {
   const router = useRouter();
@@ -121,10 +123,10 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
 
   const isHistory = !isCreate && viewSub === "HISTORY";
 
-  // Filter by tab + bucket (Create / Submitted / Approved / History) + admin/history filters, newest-first.
-  const rows = useMemo(() => {
+  // Filter by plan type + bucket (Create / Submitted / Approved / History) + admin/history filters, newest-first.
+  const rowsOf = useMemo(() => (type: Tab) => {
     const out = allPlans.filter((p) => {
-      if (p.planningType !== tab) return false;
+      if (p.planningType !== type) return false;
       const lifecycle = p.lifecycleState ?? "ACTIVE";
       if (lifecycle === "DEACTIVATED") return false;
       if (isCreate) {
@@ -149,15 +151,15 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
     // Seasonal / Yearly rows have no Month column, so the Month filter belongs to the Monthly tab only.
     const rowKeys = filterKeys.filter((key) => key !== "month");
     return applyPlanFilters(out, columnFilters, rowKeys).sort(bySeasonNewestFirst);
-  }, [allPlans, tab, isCreate, viewSub, isHistory, historyFilters, isAdmin, officerFilter, columnFilters, filterKeys]);
+  }, [allPlans, isCreate, viewSub, isHistory, historyFilters, isAdmin, officerFilter, columnFilters, filterKeys]);
+  const rows = useMemo(() => rowsOf(tab), [rowsOf, tab]);
 
-  // Filter options come from the plans the caller already received for this tab (their own role scope).
-  const tabPlans = useMemo(() => allPlans.filter((p) => p.planningType === tab), [allPlans, tab]);
-  const filterOptions = useMemo<Record<PlanFilterKey, { value: string; label: string }[]>>(() => ({
-    month: [],
-    officer: planFilterOptions(tabPlans, "officer"),
-    state: planFilterOptions(tabPlans, "state"),
-  }), [tabPlans]);
+  // Filter options come from the plans the caller already received for that plan type (their own role scope).
+  const optionsOf = useMemo(() => (type: Tab): Record<PlanFilterKey, { value: string; label: string }[]> => {
+    const typed = allPlans.filter((p) => p.planningType === type);
+    return { month: [], officer: planFilterOptions(typed, "officer"), state: planFilterOptions(typed, "state") };
+  }, [allPlans]);
+  const filterOptions = useMemo(() => optionsOf(tab), [optionsOf, tab]);
 
   // Role sections (SO → own; RM → My + Team; Admin → all) with bucket-specific titles.
   const sectionLabels = isCreate
@@ -178,7 +180,19 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
     ];
   }, [allPlans, tab]);
 
-  const canCreateSeasonal = isCreate && tab === "SEASONAL" && (isAdmin || isOfficer || isManager);
+  const canCreateSeasonal = isCreate && (isAdmin || isOfficer || isManager);
+  const canCreateMonthly = isCreate && (isAdmin || isOfficer); // the same rule as the Monthly panel's own create flow
+  const [choosing, setChoosing] = useState(false); // "Monthly Plan or Seasonal Plan?"
+  const [monthlySignal, setMonthlySignal] = useState(0); // opens the Monthly creation flow
+  const C = useLabels({
+    create: "sales_planning.create.button", chooseTitle: "sales_planning.create.choose_title", chooseHelp: "sales_planning.create.choose_help",
+    monthly: "sales_planning.create.choose_monthly", monthlyHelp: "sales_planning.create.choose_monthly_help", monthlyUnavailable: "sales_planning.create.choose_monthly_unavailable",
+    seasonal: "sales_planning.create.choose_seasonal", seasonalHelp: "sales_planning.create.choose_seasonal_help", cancel: "sales_planning.create.cancel",
+    secMonthly: "sales_planning.create.section.monthly", secMonthlyHelp: "sales_planning.create.section.monthly_help",
+    secSeasonal: "sales_planning.create.section.seasonal", secSeasonalHelp: "sales_planning.create.section.seasonal_help",
+    secYearly: "sales_planning.create.section.yearly", secYearlyHelp: "sales_planning.create.section.yearly_help",
+    subtitleCreate: "sales_planning.create.subtitle", subtitleView: "sales_planning.view.subtitle",
+  });
   // Export Seasonal Plan: administrators with the Sales Planning export grant (Super Admin always). The server re-checks.
   const importGranted = useAdminPermission("planImport");
   const exportGranted = useAdminPermission("salesPlanning", "export");
@@ -229,7 +243,7 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
       <PageHeader
         crumbs={[{ label: "Planning" }, { label: "Create/View Plans", href: "/planning/create" }, { label: "Sales Planning" }]}
         title="Sales Planning"
-        subtitle={isCreate ? "Create or continue editable plans (Draft, Returned, Rejected)." : "Submitted, approved and historical plans."}
+        subtitle={isCreate ? C.subtitleCreate : C.subtitleView}
         actions={
           (isAdmin || isManager || territoryHref) ? (
             <div className="flex flex-wrap gap-2">
@@ -266,46 +280,84 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
           <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Plan Type</div>
           <div className="flex flex-wrap items-center gap-3">
             <PillNav value={viewSub} onChange={setViewSub} items={VIEW_SUBS} />
+            <TabHelp className="basis-full" k={viewSub === "SUBMITTED" ? "tab_help.view_plans.submitted" : viewSub === "APPROVED" ? "tab_help.view_plans.approved" : "tab_help.view_plans.history"} />
             {isHistory && <AddFilterBar defs={historyDefs} value={historyFilters} onChange={setHistoryFilters} />}
           </div>
         </div>
       )}
 
-      {/* Level 3 — Seasonal / Monthly / Yearly */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-1 border-b">
-          {TABS.map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={`border-b-2 px-3 py-2 text-sm font-medium transition-colors ${tab === t ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
-            >
-              {PLANNING_TYPE_LABELS[t]}
-            </button>
+      {isCreate ? (
+        <>
+          {/* Create New Plan: the three plan files on one page — Monthly, Seasonal, Yearly — with ONE Create New Plan button that asks which plan to start. */}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {isAdmin && (
+              <NativeSelect
+                className="w-56"
+                options={[{ value: "", label: "All Sales Officers" }, ...(options?.officers ?? []).map((o) => ({ value: o.id, label: o.name }))]}
+                value={officerFilter}
+                onChange={(e) => setOfficerFilter(e.target.value)}
+              />
+            )}
+            {(canCreateSeasonal || canCreateMonthly) && <Button onClick={() => setChoosing(true)} data-create-new-plan><Plus className="h-4 w-4" /> {C.create}</Button>}
+          </div>
+          <FileSection id="monthly" title={C.secMonthly} help={C.secMonthlyHelp}>
+            <MonthlyPlansPanel role={role} userId={userId} mode={mode} subView="CREATE" officerFilter={officerFilter} historyFilters={historyFilters} columnFilters={columnFilters} onColumnFiltersChange={setColumnFilters} filterKeys={filterKeys} hideCreateButton createSignal={monthlySignal} />
+          </FileSection>
+          {(["SEASONAL", "YEARLY"] as const).map((type) => (
+            <FileSection key={type} id={type.toLowerCase()} title={type === "SEASONAL" ? C.secSeasonal : C.secYearly} help={type === "SEASONAL" ? C.secSeasonalHelp : C.secYearlyHelp}>
+              <div className="space-y-6">
+                {roleSections(rowsOf(type), roleKey, userId, sectionLabels).map((sec) => (
+                  <PlanSection key={sec.key} title={sec.title} showTitle rows={sec.rows} isOfficer={isOfficer} loading={isLoading} filterKeys={filterKeys} filters={columnFilters} onFilters={setColumnFilters} options={optionsOf(type)} />
+                ))}
+              </div>
+            </FileSection>
           ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Admin officer selector for Create New Plan. On View Plans the Sales Officer column header is the filter. */}
-          {isAdmin && isCreate && !isHistory && (
-            <NativeSelect
-              className="w-56"
-              options={[{ value: "", label: "All Sales Officers" }, ...(options?.officers ?? []).map((o) => ({ value: o.id, label: o.name }))]}
-              value={officerFilter}
-              onChange={(e) => setOfficerFilter(e.target.value)}
-            />
-          )}
-          {canCreateSeasonal && <Button onClick={openCreate}><Plus className="h-4 w-4" /> Create Seasonal Plan</Button>}
-        </div>
-      </div>
-
-      {tab === "MONTHLY" ? (
-        <MonthlyPlansPanel role={role} userId={userId} mode={mode} subView={isCreate ? "CREATE" : viewSub} officerFilter={officerFilter} historyFilters={historyFilters} columnFilters={columnFilters} onColumnFiltersChange={setColumnFilters} filterKeys={filterKeys} />
+          <Dialog open={choosing} onOpenChange={setChoosing}>
+            <DialogContent className="max-w-md">
+              <DialogHeader><DialogTitle>{C.chooseTitle}</DialogTitle></DialogHeader>
+              <p className="text-sm text-muted-foreground">{C.chooseHelp}</p>
+              <div className="grid gap-2" role="group" aria-label={C.chooseTitle}>
+                <button type="button" disabled={!canCreateMonthly} data-choose="monthly" onClick={() => { setChoosing(false); setMonthlySignal((n) => n + 1); }}
+                  className="rounded-md border p-3 text-left hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60">
+                  <div className="font-medium">{C.monthly}</div>
+                  <div className="text-xs text-muted-foreground">{canCreateMonthly ? C.monthlyHelp : C.monthlyUnavailable}</div>
+                </button>
+                <button type="button" disabled={!canCreateSeasonal} data-choose="seasonal" onClick={() => { setChoosing(false); openCreate(); }}
+                  className="rounded-md border p-3 text-left hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60">
+                  <div className="font-medium">{C.seasonal}</div>
+                  <div className="text-xs text-muted-foreground">{C.seasonalHelp}</div>
+                </button>
+              </div>
+              <DialogFooter><Button variant="outline" onClick={() => setChoosing(false)}>{C.cancel}</Button></DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </>
       ) : (
-        <div className="space-y-6">
-          {sections.map((sec) => (
-            <PlanSection key={sec.key} title={sec.title} showTitle rows={sec.rows} isOfficer={isOfficer} loading={isLoading} filterKeys={filterKeys} filters={columnFilters} onFilters={setColumnFilters} options={filterOptions} />
-          ))}
-        </div>
+        <>
+          {/* View Plans keeps its file layout: Seasonal / Monthly / Yearly */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex gap-1 border-b">
+              {TABS.map((t) => (
+                <button
+                  key={t}
+                  onClick={() => setTab(t)}
+                  className={`border-b-2 px-3 py-2 text-sm font-medium transition-colors ${tab === t ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+                >
+                  {PLANNING_TYPE_LABELS[t]}
+                </button>
+              ))}
+            </div>
+          </div>
+          {tab === "MONTHLY" ? (
+            <MonthlyPlansPanel role={role} userId={userId} mode={mode} subView={viewSub} officerFilter={officerFilter} historyFilters={historyFilters} columnFilters={columnFilters} onColumnFiltersChange={setColumnFilters} filterKeys={filterKeys} />
+          ) : (
+            <div className="space-y-6">
+              {sections.map((sec) => (
+                <PlanSection key={sec.key} title={sec.title} showTitle rows={sec.rows} isOfficer={isOfficer} loading={isLoading} filterKeys={filterKeys} filters={columnFilters} onFilters={setColumnFilters} options={filterOptions} />
+              ))}
+            </div>
+          )}
+        </>
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>
@@ -381,15 +433,28 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
   );
 }
 
-/** [Create New Plan | View Plans] toggle rendered as links (each side is its own route). */
+/** [Create New Plan | Additional Plan | View Plans] — the same order on all three screens (each is its own route). */
 export function PillNavLinks({ isCreate, createHref = "/planning/sales", viewHref = "/planning/sales/plans", additional = false }: { isCreate?: boolean; createHref?: string; viewHref?: string; additional?: boolean }) {
   const L = { create: useLabel("sales_planning.nav.create"), view: useLabel("sales_planning.nav.view"), additional: useLabel("sales_planning.nav.additional") };
   return (
     <div className="inline-flex rounded-md border bg-background p-0.5 text-sm">
-      <Link href={createHref} className={`rounded px-3 py-1.5 font-medium ${isCreate && !additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{L.create}</Link>
-      <Link href={viewHref} className={`rounded px-3 py-1.5 font-medium ${!isCreate && !additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{L.view}</Link>
-      <Link href="/planning/sales/additional" className={`rounded px-3 py-1.5 font-medium ${additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{L.additional}</Link>
+      <Link href={createHref} data-sales-nav="create" className={`rounded px-3 py-1.5 font-medium ${isCreate && !additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{L.create}</Link>
+      <Link href="/planning/sales/additional" data-sales-nav="additional" className={`rounded px-3 py-1.5 font-medium ${additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{L.additional}</Link>
+      <Link href={viewHref} data-sales-nav="view" className={`rounded px-3 py-1.5 font-medium ${!isCreate && !additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{L.view}</Link>
     </div>
+  );
+}
+
+/** One plan-file section of Create New Plan (Monthly / Seasonal / Yearly): a heading, what it holds, then its files. */
+function FileSection({ id, title, help, children }: { id: string; title: string; help: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-3" aria-labelledby={`plan-files-${id}`} data-plan-files={id}>
+      <div className="border-b pb-2">
+        <h2 id={`plan-files-${id}`} className="text-base font-semibold">{title}</h2>
+        <p className="text-xs text-muted-foreground">{help}</p>
+      </div>
+      {children}
+    </section>
   );
 }
 

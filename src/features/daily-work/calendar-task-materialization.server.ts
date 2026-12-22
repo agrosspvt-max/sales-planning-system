@@ -46,7 +46,7 @@ export async function materializeDueCalendarTasksInTransaction(
     SELECT "id", "taskSection", "dealerId", "amount"::text AS "amount", "entryType", "schemeId", "paymentMode",
            "typedDealerName", "marketName", "dealerVisits", "newPartyVisits", "text"
     FROM "CalendarEntry"
-    WHERE "ownerId" = ${officerId} AND "kind" = 'TASK' AND "date" = ${workDate}::date AND "materializedAt" IS NULL AND "abandonedAt" IS NULL
+    WHERE "ownerId" = ${officerId} AND "kind" = 'TASK' AND "date" = ${workDate}::date AND "materializedAt" IS NULL AND "abandonedAt" IS NULL AND "cancelledAt" IS NULL
     ORDER BY "createdAt", "id"
     FOR UPDATE`);
   let materialized = 0;
@@ -141,7 +141,7 @@ export async function materializeDueCalendarTasks(ctx: AuthContext): Promise<Cal
   const workDate = currentBusinessDate();
   // A read takes the day lock only when a Calendar task is actually due (a cheap, non-locking look first), so routine reads never queue on it.
   const due = await prisma.$queryRaw<Array<{ due: boolean }>>(Prisma.sql`
-    SELECT EXISTS (SELECT 1 FROM "CalendarEntry" WHERE "ownerId" = ${ctx.userId} AND "kind" = 'TASK' AND "date" = ${workDate}::date AND "materializedAt" IS NULL AND "abandonedAt" IS NULL) AS "due"`);
+    SELECT EXISTS (SELECT 1 FROM "CalendarEntry" WHERE "ownerId" = ${ctx.userId} AND "kind" = 'TASK' AND "date" = ${workDate}::date AND "materializedAt" IS NULL AND "abandonedAt" IS NULL AND "cancelledAt" IS NULL) AS "due"`);
   if (!(due[0]?.due ?? true)) return { materialized: 0 };
   return prisma.$transaction(async (tx) => {
     const day = await lockDailyWorkDay(tx, ctx.userId, workDate);
@@ -156,4 +156,26 @@ export async function calendarLinkedEntryIds(entryIds: string[]): Promise<string
     SELECT DISTINCT "dailyWorkEntryId" AS "id" FROM "CalendarEntry"
     WHERE "kind" = 'TASK' AND "dailyWorkEntryId" IN (${Prisma.join(entryIds)})`);
   return rows.map((r) => r.id);
+}
+
+export interface DailyTaskNote {
+  id: string; section: string; dailyWorkEntryId: string | null; label: string | null; details: string; assignedBy: string | null;
+}
+
+/**
+ * The caller's own Manual tasks of one day that carry Details (the creator's instructions) — Daily Work shows them through ⓘ on the task's row, and above Visits / Others, whose
+ * tasks are added to the day's shared Visits / Others record. Cancelled tasks are left out. Owner-only: the date is the only input.
+ */
+export async function listMyTaskNotes(ctx: AuthContext, rawDate: string | null): Promise<DailyTaskNote[]> {
+  if (!autoTasksApplyToRole(ctx.role)) return [];
+  const date = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : currentBusinessDate();
+  const rows = await prisma.$queryRaw<Array<{ id: string; taskSection: string | null; dailyWorkEntryId: string | null; text: string; label: string | null; assignedBy: string | null }>>(Prisma.sql`
+    SELECT ce."id", ce."taskSection", ce."dailyWorkEntryId", ce."text",
+           COALESCE(d."name", NULLIF(TRIM(CONCAT_WS(' · ', ce."typedDealerName", ce."marketName")), '')) AS "label",
+           CASE WHEN ce."createdById" IS NOT NULL AND ce."createdById" <> ce."ownerId" THEN u."name" END AS "assignedBy"
+    FROM "CalendarEntry" ce LEFT JOIN "Dealer" d ON d."id" = ce."dealerId" LEFT JOIN "User" u ON u."id" = ce."createdById"
+    WHERE ce."ownerId" = ${ctx.userId} AND ce."kind" = 'TASK' AND ce."cancelledAt" IS NULL AND COALESCE(TRIM(ce."text"), '') <> ''
+      AND (ce."date" = ${date}::date OR ce."dailyWorkEntryId" IN (SELECT w."id" FROM "DailyWorkEntry" w WHERE w."officerId" = ${ctx.userId} AND w."workDate" = ${date}::date))
+    ORDER BY ce."createdAt", ce."id"`);
+  return rows.map((r) => ({ id: r.id, section: r.taskSection ?? "", dailyWorkEntryId: r.dailyWorkEntryId, label: r.label, details: r.text, assignedBy: r.assignedBy }));
 }

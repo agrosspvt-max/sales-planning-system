@@ -1,6 +1,7 @@
 import { CN_REVIEW_LABELS } from "@/lib/cn-review";
 import { APPROVAL_LABELS } from "@/features/planning/approval-labels";
 import { NAV_LABELS } from "@/features/navigation/nav-labels";
+import { TAB_HELP_LABELS, TASK_MGMT_LABELS } from "@/features/planning-tasks/task-labels";
 /**
  * Central Label Dictionary for planning grids (section titles + column headers ONLY — never data).
  * Every planning screen reads labels from here via `useLabel(key)`, so an admin override applied to a
@@ -26,6 +27,8 @@ export const DEFAULT_LABELS = {
   ...CN_REVIEW_LABELS,
   ...APPROVAL_LABELS,
   ...NAV_LABELS,
+  ...TASK_MGMT_LABELS,
+  ...TAB_HELP_LABELS,
   "historical_daybook.tab": "Historical Daybook",
   "historical_daybook.file": "Day Book Excel file",
   "historical_daybook.analyze": "Analyze",
@@ -1597,6 +1600,39 @@ export const DEFAULT_LABELS = {
   "sales_planning.nav.create": "Create New Plan",
   "sales_planning.nav.view": "View Plans",
   "sales_planning.nav.additional": "Additional Plan",
+  "sales_planning.additional.view.group": "Request view",
+  "sales_planning.additional.view.entry": "Entry",
+  "sales_planning.additional.view.dealer_summary": "Dealer Summary",
+  "sales_planning.additional.view.product_plan": "Product Plan",
+  "sales_planning.additional.summary.dealer": "Dealer",
+  "sales_planning.additional.summary.product": "Product",
+  "sales_planning.additional.summary.old_qty": "Old Qty",
+  "sales_planning.additional.summary.added_qty": "Qty added by this request",
+  "sales_planning.additional.summary.result_qty": "Resulting qty",
+  "sales_planning.additional.summary.total": "Total",
+  "sales_planning.additional.summary.note_proposed": "Resulting qty is the proposed result if this request is approved.",
+  "sales_planning.additional.summary.note_approved": "Old Qty is the approved quantity before this request; its addition is counted once.",
+  "sales_planning.additional.summary.period_month": "Approved quantity for {month}",
+  "sales_planning.additional.summary.period_season": "Approved quantity for the {season} season",
+  "sales_planning.additional.summary.none": "No dealers or products in this request yet.",
+  "sales_planning.additional.summary.no_quantity": "This season is planned by value, so quantities are not available (—).",
+  "sales_planning.create.subtitle": "Plans you can still edit (Draft, Returned or Rejected), by plan file. Use Create New Plan to start a Monthly or Seasonal Plan.",
+  "sales_planning.view.subtitle": "Submitted, approved and older plans.",
+  "sales_planning.create.button": "Create New Plan",
+  "sales_planning.create.choose_title": "Monthly Plan or Seasonal Plan?",
+  "sales_planning.create.choose_help": "Choose the plan to create. Yearly plans are not created here; their files stay in the Yearly section.",
+  "sales_planning.create.choose_monthly": "Monthly Plan",
+  "sales_planning.create.choose_monthly_help": "Plan one month of an approved Seasonal Plan.",
+  "sales_planning.create.choose_monthly_unavailable": "Monthly Plans are created by Sales Officers and Admins.",
+  "sales_planning.create.choose_seasonal": "Seasonal Plan",
+  "sales_planning.create.choose_seasonal_help": "Plan a whole open season.",
+  "sales_planning.create.cancel": "Cancel",
+  "sales_planning.create.section.monthly": "Monthly",
+  "sales_planning.create.section.monthly_help": "Monthly plan files.",
+  "sales_planning.create.section.seasonal": "Seasonal",
+  "sales_planning.create.section.seasonal_help": "Seasonal plan files.",
+  "sales_planning.create.section.yearly": "Yearly",
+  "sales_planning.create.section.yearly_help": "Yearly plan files.",
   "sales_planning.additional.title": "Sales Planning",
   "sales_planning.additional.crumb_planning": "Planning",
   "sales_planning.additional.crumb": "Additional Plan",
@@ -2920,6 +2956,8 @@ export function labelMeta(key: LabelKey): LabelMeta {
             : ["action", "view"].includes(part!) ? "View Buttons" : "Table Columns";
     return { module: "Territory Plan", group };
   }
+  if (key.startsWith("tab_help.")) return { module: "Tab Descriptions", group: "Sections" };
+  if (key.startsWith("task_mgmt.")) return { module: "Task Management", group: key.startsWith("task_mgmt.tab.") && !key.endsWith("_help") ? "Navigation / Flip Buttons" : /\.col\./.test(key) ? "Table Columns" : /^task_mgmt\.(status|info\.open|manual\.(assign|cancel|confirm_cancel|back))$/.test(key) || key.startsWith("task_mgmt.status.") ? "View Buttons" : "Form Fields" };
   if (key.startsWith("nav.")) return { module: "Sidebar & Page Names", group: key.startsWith("nav.section.") ? "Sections" : "Navigation / Flip Buttons" };
   if (key.startsWith("approvals.")) return { module: "Approvals", group: /^approvals\.(category|cn)\./.test(key) ? "Navigation / Flip Buttons" : "Sections" };
   if (key.startsWith("historical_daybook.")) return { module: "Historical Daybook", group: key.endsWith(".date") || key.endsWith(".voucher") || key.endsWith(".decision") ? "Table Columns" : "View Buttons" };

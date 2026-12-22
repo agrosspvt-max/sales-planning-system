@@ -15,6 +15,7 @@ import { DateRangeFilterHeader } from "@/components/ui/date-range-filter-header"
 import { Badge } from "@/components/ui/badge";
 import { RmBadge } from "@/components/ui/rm-badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { LoadingStatus } from "@/components/layout/page-skeletons";
 import { PageHeader } from "@/components/layout/page-header";
 import { TabHelp } from "@/components/layout/tab-help";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -156,6 +157,7 @@ export function PerformancePage({ role }: { role: Role }) {
   return (
     <div className="space-y-5">
       <PageHeader crumbs={[{ label: L.breadcrumb }, { label: title }]} title={title} />
+      {isLoading && <LoadingStatus>Loading performance…</LoadingStatus>}
 
       <div className="inline-flex rounded-md border bg-background p-0.5 text-sm" role="group" aria-label={`${L.modePerformance} / ${L.modeTasks}${canReviewRequests ? ` / ${L.modeRequests}` : ""}`} data-testid="mode-switch">
         {([["performance", L.modePerformance], ["tasks", L.modeTasks], ...(canReviewRequests ? [["requests", L.modeRequests] as const] : [])] as const).map(([value, label]) => (

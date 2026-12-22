@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { testLoader, TestApiError } from "../dealer-tags/test-loader";
+import { planSourceTestDb } from "./plan-source-test-db";
 import { computePlanSplits } from "./product-plan-views";
 
 // Territory Plan actuals from the uploaded Sales Register months (no Tally).
@@ -53,7 +54,7 @@ const july = { monthKey: "2026-07", complete: true, coveredDealerIds: [], actual
 
 function service(uploads: unknown[], tally?: { snapshots: unknown[] }) {
   return testLoader({
-    "@/lib/prisma": { prisma: fakePrisma(uploads, tally) },
+    "@/lib/prisma": { prisma: planSourceTestDb(fakePrisma(uploads, tally), { assignments: [[A, O1], [B, O1]] }) },
     "@/features/tally/rollout": { salesSyncEnabled: () => !!tally },
     "@/lib/http": { ApiError: TestApiError },
     "@/lib/scope": { getCurrentOwnerByDealer: async (ids: string[]) => new Map(ids.map((id) => [id, O1])) },

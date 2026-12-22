@@ -1,17 +1,13 @@
-import { inOpenPlanningPeriod } from "@/lib/open-planning-period";
 import "server-only";
 
 import { configuredSeasonMonths } from "./group-report-period";
-import { SEASON_MONTH_ORDER, calendarRows } from "@/lib/season-calendar";
-import { Role, PlanStatus } from "@prisma/client";
+import { calendarRows } from "@/lib/season-calendar";
+import { PlanStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { territoryScope } from "./territory-access";
 import { ApiError, type AuthContext } from "@/lib/http";
 import { figuresForMode, nbv as calcNbv, isQuantityMode, type PlanningMode } from "@/lib/calc";
-import { clearanceMapForGroup } from "@/features/users/catalogue.server";
-import { loadEffectiveProduct } from "@/features/products/merge.server";
-import { loadDealerAliasNameMap } from "@/lib/dealer-display-name.server";
-import { getCurrentOwnerByDealer } from "@/lib/scope";
+import { createGroupPlanSource, type GroupPlanSource } from "./group-plan-source.server";
 import { isCurrentlyOwnedBy } from "@/lib/dealer-ownership";
 import { compareSalesPlans, includesTerritorySale, isSeasonalPlanMember, seasonalBucketByDealer } from "./territory-sales";
 import { deriveTerritoryPlanMetrics } from "./group-plan-metrics";
@@ -91,6 +87,15 @@ export interface GroupPlanFilter {
   // APPROVED monthly plans regardless of the selected buckets. "filters" → they follow the selected buckets.
   // Either way the period columns (This Period / Financials) always follow the selected buckets + view.
   seasonMetrics?: "approved" | "filters";
+  /**
+   * Product View detail level. "summary" builds only what the Product Plan table, totals, credit summary and
+   * export use: no per-product drawer records and no contribution lists (officer counts are kept as sets).
+   * "dealers" does the same and, in addition, accumulates only `productId` (one product's dealer breakdown).
+   * Omitted = full report (Category / Plan views and every other caller).
+   */
+  detail?: "summary" | "dealers";
+  /** With detail "dealers": the effective (survivor) product id whose dealer rows are wanted. */
+  productId?: string;
 }
 
 export interface Contribution {
@@ -150,6 +155,8 @@ export interface GroupProductRow {
   // measures. Built from the baseline (Approved by default) seasonal plans + their monthly actuals, so it
   // sums to the grid's season columns. The drawer's metric switcher just picks which triple to display.
   drawer: DrawerContribution[];
+  /** Summary/dealer detail only (internal, never sent): officers per bucket, replacing the contribution list. */
+  officerIds?: Record<StatusBucket, string[]>;
   // Product Plan "Plan View" only: this product split by whether the dealer holds a seasonal target.
   planSplit?: PlanSplit;
 }
@@ -209,7 +216,12 @@ const emptyBucketTotals = (): Record<StatusBucket, BucketTotal> => ({
 
 type SeasonPlanRow = { id: string; officerId: string; version: number; status: string; isActiveVersion: boolean };
 
-export async function getGroupProductPlan(ctx: AuthContext, groupId: string, seasonId: string, filter: GroupPlanFilter, billDealerId?: string): Promise<GroupProductPlan> {
+/**
+ * `source` carries the reads. A report with several states or seasons passes ONE source to all of its parts so
+ * their reads are combined (see group-plan-source.server.ts); a single call gets its own.
+ */
+export async function getGroupProductPlan(ctx: AuthContext, groupId: string, seasonId: string, filter: GroupPlanFilter, billDealerId?: string,
+  source: GroupPlanSource = createGroupPlanSource()): Promise<GroupProductPlan> {
   // Admin: any state. Regional Manager: own state. Sales Officer: own state, own figures only.
   const scoped = territoryScope(ctx, groupId);
   if (scoped.officerId) filter = { ...filter, officerId: scoped.officerId };
@@ -220,18 +232,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
   const buckets = filter.buckets.length || includeUnplanned ? filter.buckets : (["approved"] as StatusBucket[]);
   const selected = new Set(buckets);
 
-  const [group, season, packSizes] = (await Promise.all([
-    prisma.userGroup.findUnique({ where: { id: groupId }, select: { name: true } }),
-    prisma.season.findUnique({
-      where: inOpenPlanningPeriod("season", { id: seasonId }),
-      select: { startMonth: true, startYear: true, endMonth: true, endYear: true, name: true, year: true, seasonalMode: true, monthlyMode: true, months: { where: { status: "OPEN" }, orderBy: SEASON_MONTH_ORDER, select: { id: true, name: true, order: true, calendarMonth: true, calendarYear: true } } },
-    }),
-    prisma.packSize.findMany({ where: { isActive: true, isPlanning: true }, orderBy: { displayOrder: "asc" }, select: { id: true, name: true } }),
-  ])) as [
-    { name: string } | null,
-    { name: string; year: number; seasonalMode: string | null; monthlyMode: string | null; months: { id: string; name: string; order: number; calendarMonth?: number | null; calendarYear?: number | null }[] } | null,
-    { id: string; name: string }[],
-  ];
+  const [group, season, packSizes] = await Promise.all([source.groupName(groupId), source.season(seasonId), source.packSizes()]);
   if (!group) throw new ApiError(404, "Group not found");
   if (!season) throw new ApiError(404, "Season not found");
 
@@ -261,11 +262,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
   // Contributors to a state's Territory Plan = every Sales Officer in the group PLUS the group's own
   // Regional Manager (the RM also plans their own dealers). The groupId constraint stays, so an officerId
   // outside this group (or an RM probing another group's officer) simply matches nothing — no leakage.
-  const officers = (await prisma.user.findMany({
-    where: { groupId, role: { in: [Role.SALES_OFFICER, Role.REGIONAL_MANAGER] }, isActive: true, ...(filter.officerId ? { id: filter.officerId } : {}) },
-    orderBy: { name: "asc" },
-    select: { id: true, name: true },
-  })) as OfficerRef[];
+  const officers: OfficerRef[] = await source.officers(groupId, filter.officerId);
   const officerName = new Map(officers.map((o) => [o.id, o.name] as const));
 
   const emptyOfficers = (): GroupOfficerBreakdown => ({
@@ -277,11 +274,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
   if (officers.length === 0) return { ...base, officers: emptyOfficers(), products: [] };
 
   // Every ACTIVE-lifecycle seasonal plan (all versions/statuses) for these officers this season.
-  const seasonPlans = (await prisma.seasonPlan.findMany({
-    where: inOpenPlanningPeriod("seasonPlan", { seasonId, officerId: { in: officers.map((o) => o.id) }, planningType: "SEASONAL", lifecycleState: "ACTIVE" }),
-    select: { id: true, officerId: true, version: true, status: true, isActiveVersion: true },
-    orderBy: { version: "desc" },
-  })) as SeasonPlanRow[];
+  const seasonPlans: SeasonPlanRow[] = await source.seasonPlans(seasonId, officers.map((o) => o.id));
   const planById = new Map(seasonPlans.map((p) => [p.id, p] as const));
 
   // One representative plan per (officer, bucket). Plans are pre-sorted version DESC, so the first match
@@ -315,7 +308,16 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
   // merged source (e.g. TAANDAB) aggregates into its survivor (TANDAB) as ONE territory row. Figures
   // are still computed per line with the line's own snapshot rate and summed, so combined amounts equal
   // the sum of the sources' amounts. Display metadata (name/technical/rate/NBV%) is the survivor's.
-  const eff = await loadEffectiveProduct();
+  const eff = await source.effectiveProduct();
+  // Product View detail levels skip drawer records and contribution lists entirely (see GroupPlanFilter.detail).
+  const light = (filter.detail === "summary" || filter.detail === "dealers") && filter.groupBy !== "dealer" && !filter.dealerSummary;
+  const onlyProduct = light && filter.detail === "dealers" ? filter.productId ?? "" : undefined;
+  const otherProduct = (productId: string) => onlyProduct !== undefined && eff.effId(productId) !== onlyProduct;
+  const productOfficers = new Map<string, Record<StatusBucket, Set<string>>>();
+  // One product's breakdown reads plan entries and sales of that product (and products merged into it) only.
+  const productScope = onlyProduct === undefined ? undefined
+    : [...new Set([onlyProduct, ...(await source.productIds()).filter(id => eff.effId(id) === onlyProduct)])];
+  const contributionOfficers: Record<StatusBucket, Set<string>> = { approved: new Set(), submitted: new Set(), draft: new Set() };
 
   const productRows = new Map<string, GroupProductRow>();
   const contributions: Contribution[] = [];
@@ -355,7 +357,11 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
 
   // Drawer dataset accumulator: productId → key(`bucket:officer:dealer`) → DrawerContribution.
   const drawerByProduct = new Map<string, Map<string, DrawerContribution>>();
+  // Summary/dealer detail: one throwaway record absorbs the drawer arithmetic so nothing is stored.
+  const discardedDrawer: DrawerContribution = { bucket: "approved", officerId: "", officerName: "", dealerId: "", dealerName: "",
+    seasonPlan: { qty: 0, amount: 0, nbv: 0 }, seasonSales: { qty: 0, amount: 0, nbv: 0 }, periodSales: { qty: 0, amount: 0, nbv: 0 } };
   const ensureDrawer = (productId: string, bucket: DrawerContribution["bucket"], officerId: string, dealerId: string, dealerName: string): DrawerContribution => {
+    if (light) return discardedDrawer;
     let m = drawerByProduct.get(productId);
     if (!m) { m = new Map(); drawerByProduct.set(productId, m); }
     const key = `${bucket}:${officerId}:${dealerId}`;
@@ -368,8 +374,15 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
     return dc;
   };
   const addContribution = (row: GroupProductRow, c: Contribution) => {
-    row.contributions.push(c);
-    contributions.push(c);
+    if (light) {
+      let officers = productOfficers.get(row.productId);
+      if (!officers) { officers = { approved: new Set(), submitted: new Set(), draft: new Set() }; productOfficers.set(row.productId, officers); }
+      officers[c.bucket].add(c.officerId);
+      contributionOfficers[c.bucket].add(c.officerId);
+    } else {
+      row.contributions.push(c);
+      contributions.push(c);
+    }
     row.total.qty += c.qty;
     row.total.amount += c.amount;
     row.total.nbv += c.nbv;
@@ -405,55 +418,32 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
     isExcludedSalesProduct(line.product.name) ||
     isExcludedSalesProduct(eff.meta(eff.effId(line.productId))?.name ?? "");
 
+  // Every plan dealer of the season is read ONCE: the seasonal pass uses the representative plans' active,
+  // non-defaulter dealers from this same list, and the monthly pass uses all of it.
+  const allPlanIds = seasonPlans.map((p) => p.id);
+  // Lines carry only this report's months (every use checks monthNameById) and, for one product's
+  // breakdown, only that product's packs and entries.
+  // Sales of this part's months for dealers in its plans or assigned to its officers: read alongside the plans.
+  const actualReads = source.actuals({
+    monthKeys: season.months.flatMap((m) => m.calendarYear && m.calendarMonth ? [`${m.calendarYear}-${String(m.calendarMonth).padStart(2, "0")}`] : []),
+    planIds: allPlanIds, officerIds: officers.map((o) => o.id), productScope,
+  }, tallySales);
+  const [monthlyPlans, monthlyDealers] = await Promise.all([
+    source.monthlyPlans(allPlanIds),
+    source.planDealers(allPlanIds, [...monthNameById.keys()], productScope),
+  ]);
+  const monthlyOwnerByDealer = await source.currentOwners(monthlyDealers.map((pd) => pd.dealer.id));
   // Seasonal plans supply dealer membership, season baselines and Seasonal Total figures.
   const approvedByDealer = new Map<string, SeasonPlanRow>();
   const repIds = [...new Set([...baselineRepIds, ...repPlanBucket.keys(), ...approvedPlanIds])];
   if (repIds.length > 0) {
-    const planDealers = (await prisma.planDealer.findMany({
-      where: { seasonPlanId: { in: repIds }, dealer: { isActive: true, deletedAt: null, status: { not: "DEFAULTER" } } },
-      select: {
-        seasonPlanId: true,
-        noPlan: true,
-        fromMonthlyPlan: true,
-        dealer: { select: { id: true, name: true } },
-        lines: {
-          select: {
-            productId: true,
-            inputMode: true,
-            isAdditional: true,
-            isAutoAdded: true,
-            inputValue: true,
-            rateSnapshot: true,
-            nbvPercentSnapshot: true,
-            product: { select: { name: true, technicalName: true, rate: true, nbvPercent: true } },
-            packs: { select: { quantity: true } },
-            monthlyEntries: { select: { seasonMonthId: true, saleQty: true, saleValue: true } },
-          },
-        },
-      },
-    })) as {
-      seasonPlanId: string;
-      noPlan: boolean;
-      fromMonthlyPlan: boolean;
-      dealer: { id: string; name: string };
-      lines: {
-        productId: string;
-        inputMode: string | null;
-        isAdditional: boolean;
-        isAutoAdded: boolean;
-        inputValue: unknown;
-        rateSnapshot: unknown;
-        nbvPercentSnapshot: unknown;
-        product: { name: string; technicalName: string | null; rate: unknown; nbvPercent: unknown };
-        packs: { quantity: number }[];
-        monthlyEntries: { seasonMonthId: string; saleQty: unknown; saleValue: unknown }[];
-      }[];
-    }[];
+    const repSet = new Set(repIds);
+    const planDealers = monthlyDealers.filter(pd => repSet.has(pd.seasonPlanId) && pd.dealer.isActive && pd.dealer.status !== "DEFAULTER");
 
     // CURRENT-OWNERSHIP filter: skip a plan's dealer that no longer belongs to that plan's officer (reassigned
     // away). This prevents a reassigned dealer from appearing — and being counted — under its OLD officer.
     // Historical PlanDealer rows are preserved; they are just excluded from this current-ownership aggregation.
-    const seasonalOwnerByDealer = await getCurrentOwnerByDealer(planDealers.map((pd) => pd.dealer.id));
+    const seasonalOwnerByDealer = monthlyOwnerByDealer;
     const ownedMembers = planDealers.filter(pd => {
       const plan = planById.get(pd.seasonPlanId);
       return plan && isCurrentlyOwnedBy(seasonalOwnerByDealer.get(pd.dealer.id), plan.officerId)
@@ -478,7 +468,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
       const inPeriod = isTotal && !!periodBucket;
       for (const l of pd.lines) {
         const approvedProduct = markApprovedProducts && !l.isAdditional && !l.isAutoAdded;
-        if ((!isBaseline && !inPeriod && !approvedProduct) || excludedProduct(l)) continue;
+        if ((!isBaseline && !inPeriod && !approvedProduct) || excludedProduct(l) || otherProduct(l.productId)) continue;
         const row = ensureRow(l);
         if (approvedProduct) dealerFinancials(pd.dealer, row).approvedSeasonProduct = true;
         if (classifyPlanView && inPeriod) dealerFinancials(pd.dealer, row);
@@ -517,34 +507,6 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
   // ===== SEASON-LEVEL · MONTHLY pass (ALWAYS runs). Every month's MonthlyPlan gated by its OWN status
   // bucket → Planned (All Months) for every product (sum across ALL months). In Month/Range view this
   // SAME pass also emits the period columns from the SELECTED months. Reuses figuresForMode / calcNbv.
-  const allPlanIds = seasonPlans.map((p) => p.id);
-  const [monthlyPlans, monthlyDealers] = await Promise.all([
-    prisma.monthlyPlan.findMany({
-      where: inOpenPlanningPeriod("monthlyPlan", { seasonPlanId: { in: allPlanIds } }),
-      select: { seasonPlanId: true, seasonMonthId: true, status: true },
-    }),
-    prisma.planDealer.findMany({
-        where: { seasonPlanId: { in: allPlanIds }, dealer: { deletedAt: null } },
-        select: {
-          seasonPlanId: true,
-          noPlan: true,
-          fromMonthlyPlan: true,
-          dealer: { select: { id: true, name: true, isActive: true, status: true } },
-          lines: {
-            select: {
-              productId: true,
-              isAdditional: true,
-              isAutoAdded: true,
-              rateSnapshot: true,
-              nbvPercentSnapshot: true,
-              product: { select: { name: true, technicalName: true, rate: true, nbvPercent: true } },
-              monthlyEntries: { select: { seasonMonthId: true, planQty: true, saleQty: true, planValue: true, saleValue: true } },
-            },
-          },
-        },
-    }),
-  ]);
-  const monthlyOwnerByDealer = await getCurrentOwnerByDealer(monthlyDealers.map((pd) => pd.dealer.id));
   // Approved membership is recorded across versions above. The other buckets use their representative plans.
   const repPlanStatus = new Map<string, StatusBucket>();
   for (const [key, p] of repByOfficerBucket) {
@@ -577,7 +539,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
       const dealerInPeriod = includesTerritorySale(dealerBucket, selected, includeUnplanned);
       if (!dealerInBaseline && !dealerInPeriod) continue;
       for (const l of pd.lines) {
-        if (excludedProduct(l) || !l.monthlyEntries.some(entry => monthNameById.has(entry.seasonMonthId))) continue;
+        if (excludedProduct(l) || otherProduct(l.productId) || !l.monthlyEntries.some(entry => monthNameById.has(entry.seasonMonthId))) continue;
         const row = ensureRow(l);
         // Snapshot-first pricing (frozen on the line) with live-Master fallback.
         const rate = num(l.rateSnapshot ?? l.product.rate);
@@ -638,68 +600,17 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
 
     const monthByKey = new Map<string, string>(season.months.flatMap((m) => m.calendarYear && m.calendarMonth
       ? [[`${m.calendarYear}-${String(m.calendarMonth).padStart(2, "0")}`, m.id] as const] : []));
-    const snapshots = !tallySales ? [] : await prisma.tallySalesSnapshot.findMany({
-      where: { monthKey: { in: [...monthByKey.keys()] }, actualDealerIds: { isEmpty: false } },
-      orderBy: [{ observedAt: "desc" }, { id: "desc" }],
-      distinct: ["monthKey"],
-      select: {
-        id: true,
-        monthKey: true,
-        actualDealerIds: true,
-        summary: true,
-        jobId: true,
-        observedAt: true,
-        actuals: {
-          where: {
-            dealer: {
-              deletedAt: null,
-              OR: [
-                { id: { in: [...dealerPlans.keys()] } },
-                { assignments: { some: { officerId: { in: [...officerName.keys()] }, effectiveTo: null } } },
-              ],
-            },
-          },
-          select: {
-            dealerId: true, productId: true, quantity: true, amount: true,
-            dealer: { select: { id: true, name: true } },
-            product: { select: { name: true, technicalName: true, rate: true, nbvPercent: true } },
-          },
-        },
-      },
-    });
+    // Actuals of this part's months for the dealers it plans or that are currently assigned to its officers.
+    const [snapshots, uploads] = await Promise.all([actualReads.snapshots([...dealerPlans.keys()]), actualReads.uploads([...dealerPlans.keys()])]);
     const coverageByMonth = new Map(snapshots.map((snapshot) =>
       [monthByKey.get(snapshot.monthKey)!, new Set(snapshot.actualDealerIds)]));
-    const uploads = await prisma.salesUploadMonth.findMany({
-      where: { monthKey: { in: [...monthByKey.keys()] } },
-      select: {
-        monthKey: true,
-        complete: true,
-        coveredDealerIds: true,
-        actuals: {
-          where: {
-            dealer: {
-              deletedAt: null,
-              OR: [
-                { id: { in: [...dealerPlans.keys()] } },
-                { assignments: { some: { officerId: { in: [...officerName.keys()] }, effectiveTo: null } } },
-              ],
-            },
-          },
-          select: {
-            dealerId: true, productId: true, quantity: true, amount: true,
-            dealer: { select: { id: true, name: true } },
-            product: { select: { name: true, technicalName: true, rate: true, nbvPercent: true } },
-          },
-        },
-      },
-    });
     const uploadByMonth = new Map(uploads.map((upload) => [monthByKey.get(upload.monthKey)!, upload]));
     const uploadCovered = (monthId: string, dealerId: string) => {
       const upload = uploadByMonth.get(monthId);
       return !!upload && (upload.complete || upload.coveredDealerIds.includes(dealerId));
     };
     const tallyCovered = (monthId: string, dealerId: string) => !!coverageByMonth.get(monthId)?.has(dealerId);
-    const actualOwners = await getCurrentOwnerByDealer([
+    const actualOwners = await source.currentOwners([
       ...snapshots.flatMap((snap) =>
         [...snap.actuals.map((actual) => actual.dealerId), ...(salesProductReview(snap.summary)?.pendingProducts.map(row => row.dealerId) ?? [])]),
       ...uploads.flatMap((upload) => upload.actuals.map((actual) => actual.dealerId)),
@@ -714,7 +625,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
       uploadedWithoutBills = false,
       review?: { notice?: string; nbvPending?: boolean; units: { unit: string; quantity: string }[] },
     ) {
-      if (excludedProduct(line)) return;
+      if (excludedProduct(line) || otherProduct(line.productId)) return;
       if (!qty && !amount) return;
       const pd = dealerPlans.get(dealer.id);
       const officerId = actualOwners.get(dealer.id) ?? monthlyOwnerByDealer.get(dealer.id)
@@ -788,7 +699,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
     // Bill reads reuse the same ownership, month and seasonal-status policy as the
     // actuals below. This internal scope is only requested by the dealer bill API.
     const billPlan = billDealerId ? dealerPlans.get(billDealerId) : undefined;
-    const billOwner = billDealerId ? (await getCurrentOwnerByDealer([billDealerId])).get(billDealerId)
+    const billOwner = billDealerId ? (await source.currentOwners([billDealerId])).get(billDealerId)
       ?? monthlyOwnerByDealer.get(billDealerId)
       ?? (billPlan ? planById.get(billPlan.seasonPlanId)?.officerId : undefined) : undefined;
     for (const snapshot of snapshots) {
@@ -842,19 +753,17 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
       }
     }
 
-    if (tallySales) {
+    // One product's dealer breakdown carries no dealer-level credit notes.
+    if (tallySales && onlyProduct === undefined) {
       // Dealer-level financial notes have no stock lines and therefore cannot be
       // deducted again through product actuals. Read them once for this report,
       // using the same exact names, current owner and seasonal-status policy.
-      const [allDealers, aliases] = await Promise.all([
-        prisma.dealer.findMany({ where: { deletedAt: null }, select: { id: true, name: true } }),
-        prisma.dealerAlias.findMany({ select: { tallyName: true, systemDealerId: true } }),
-      ]);
+      const [allDealers, aliases] = await Promise.all([source.allDealers(), source.allAliases()]);
       const names = new Map(salesPartyNames(allDealers, aliases, true)
         .filter((entry) => entry.dealerIds.length === 1)
         .map((entry) => [entry.name, entry.dealerIds[0]]));
       const dealersById = new Map(allDealers.map((dealer) => [dealer.id, dealer]));
-      const owners = await getCurrentOwnerByDealer(allDealers.map((dealer) => dealer.id));
+      const owners = await source.currentOwners(allDealers.map((dealer) => dealer.id));
       const records = new Map<string, DealerCreditRecord>();
       const recordFor = (dealerId: string) => {
         let record = records.get(dealerId);
@@ -873,10 +782,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
       };
       const scopedSnapshots = snapshots.filter((snapshot) => isTotal || selectedMonthSet.has(monthByKey.get(snapshot.monthKey)!));
       const snapshotById = new Map(scopedSnapshots.map((snapshot) => [snapshot.id, snapshot]));
-      const sourceParties = scopedSnapshots.length ? await prisma.tallySalesVoucher.groupBy({
-        by: ["snapshotId", "partyName"],
-        where: { snapshotId: { in: scopedSnapshots.map((snapshot) => snapshot.id) }, cancelled: false, optional: false },
-      }) : [];
+      const sourceParties = scopedSnapshots.length ? await source.voucherParties(scopedSnapshots.map((snapshot) => snapshot.id)) : [];
       const attributedSources = new Set(sourceParties.flatMap((party) => {
         const dealerId = names.get(party.partyName);
         return dealerId ? [party.snapshotId + ":" + dealerId] : [];
@@ -894,14 +800,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
           if (!excludedProduct(actual) && (num(actual.quantity) || num(actual.amount)) && included(actual.dealerId, monthId)
             && !attributedSources.has(snapshot.id + ":" + actual.dealerId)) recordFor(actual.dealerId).unavailable = true;
       }
-      const notes = scopedSnapshots.length ? await prisma.tallySalesVoucher.findMany({
-        where: {
-          snapshotId: { in: scopedSnapshots.map((snapshot) => snapshot.id) },
-          family: "Credit Note",
-        },
-        select: { id: true, guid: true, snapshotId: true, partyName: true, billDate: true, billNumber: true, typeName: true, ledgerEntries: true, cancelled: true, optional: true, _count: { select: { items: true } } },
-        orderBy: [{ billDate: "desc" }, { billNumber: "asc" }, { id: "asc" }],
-      }) : [];
+      const notes = scopedSnapshots.length ? await source.creditNotes(scopedSnapshots.map((snapshot) => snapshot.id)) : [];
       // A repeated GUID in selected monthly captures uses the most recently read
       // source, rather than deducting the same credit twice in a season/range.
       const rank = new Map(scopedSnapshots.map((snapshot, index) => [snapshot.id, index]));
@@ -937,10 +836,7 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
       }
       // Publication replaces a snapshot atomically. If it changed between the
       // product read and note read, don't combine two versions into a net figure.
-      const versions = scopedSnapshots.length ? await prisma.tallySalesSnapshot.findMany({
-        where: { id: { in: scopedSnapshots.map((snapshot) => snapshot.id) } },
-        select: { id: true, jobId: true },
-      }) : [];
+      const versions = scopedSnapshots.length ? await source.snapshotVersions(scopedSnapshots.map((snapshot) => snapshot.id)) : [];
       const currentVersions = new Map(versions.map((snapshot) => [snapshot.id, snapshot.jobId]));
       for (const snapshot of scopedSnapshots)
         if (currentVersions.get(snapshot.id) !== snapshot.jobId)
@@ -980,14 +876,16 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
   // Officer breakdown — derived from the SAME contributions (no separate logic).
   if (!dealerView) {
     for (const c of contributions) officersByBucket[c.bucket].add(c.officerId);
+    for (const b of ALL_BUCKETS) for (const id of contributionOfficers[b]) officersByBucket[b].add(id);
   }
   const includedOfficerIds = new Set<string>([...officersByBucket.approved, ...officersByBucket.submitted, ...officersByBucket.draft, ...unplannedOfficers]);
   const refs = (ids: Set<string>): OfficerRef[] => [...ids].map((id) => ({ id, name: officerName.get(id) ?? id })).sort((a, b) => a.name.localeCompare(b.name));
   // Per-product officer counts per bucket.
   for (const row of productRows.values()) {
-    const per: Record<StatusBucket, Set<string>> = { approved: new Set(), submitted: new Set(), draft: new Set() };
+    const per: Record<StatusBucket, Set<string>> = productOfficers.get(row.productId) ?? { approved: new Set(), submitted: new Set(), draft: new Set() };
     for (const c of row.contributions) per[c.bucket].add(c.officerId);
     for (const b of ALL_BUCKETS) row.byBucket[b].officerCount = per[b].size;
+    if (light) row.officerIds = { approved: [...per.approved], submitted: [...per.submitted], draft: [...per.draft] };
     row.drawer = [...(drawerByProduct.get(row.productId)?.values() ?? [])];
   }
 
@@ -1001,14 +899,14 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
 
   if (dealerView) {
     const rows = [...dealerProducts.values()];
-    const names = await loadDealerAliasNameMap([...new Set([...rows.map((dealer) => dealer.dealerId), ...(dealerCredits ?? []).map((dealer) => dealer.dealerId)])]);
+    const names = await source.aliasNames([...new Set([...rows.map((dealer) => dealer.dealerId), ...(dealerCredits ?? []).map((dealer) => dealer.dealerId)])]);
     for (const row of rows) row.name = names.get(row.dealerId) ?? row.name;
     for (const record of dealerCredits ?? []) record.name = names.get(record.dealerId) ?? record.name;
     return { ...base, officers: officerBreakdown, products: [], dealerProducts: rows, ...(filter.collectCalendarActuals ? { calendarActuals, calendarCredits } : {}), ...(dealerCredits ? { dealerCredits } : {}), ...(billDealerId ? { dealerBillScope, dealerBillHistoryIncomplete } : {}) };
   }
 
   // Annotate clearance (group-specific, by groupId + productId) — display-only.
-  const clearance = await clearanceMapForGroup(groupId);
+  const clearance = await source.clearance(groupId);
   for (const row of productRows.values()) {
     const c = clearance.get(row.productId);
     if (c) { row.isClearance = true; row.clearanceQty = c.clearanceQty; }
@@ -1022,7 +920,9 @@ export async function getGroupProductPlan(ctx: AuthContext, groupId: string, sea
     for (const c of row.contributions) drawerDealerIds.add(c.dealerId);
   }
   for (const record of dealerCredits ?? []) drawerDealerIds.add(record.dealerId);
-  const drawerAliasNames = await loadDealerAliasNameMap([...drawerDealerIds]);
+  // Without drawer records, the dealer rows themselves name the dealers that need display names.
+  if (light) for (const row of dealerProducts.values()) drawerDealerIds.add(row.dealerId);
+  const drawerAliasNames = await source.aliasNames([...drawerDealerIds]);
   if (drawerAliasNames.size > 0) {
     for (const row of productRows.values()) {
       for (const d of row.drawer) { const a = drawerAliasNames.get(d.dealerId); if (a) d.dealerName = a; }

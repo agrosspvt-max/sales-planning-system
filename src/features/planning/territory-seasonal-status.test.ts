@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { testLoader, TestApiError } from "../dealer-tags/test-loader";
+import { planSourceTestDb } from "./plan-source-test-db";
 import { includesTerritorySale, isSeasonalPlanMember, seasonalBucketByDealer } from "./territory-sales";
 
 /**
@@ -82,7 +83,7 @@ function fakePrisma(tally?: { snapshots: unknown[] }, olderApproval = false) {
 }
 function service(tally?: { snapshots: unknown[] }, olderApproval = false) {
   return testLoader({
-    "@/lib/prisma": { prisma: fakePrisma(tally, olderApproval) },
+    "@/lib/prisma": { prisma: planSourceTestDb(fakePrisma(tally, olderApproval), { assignments: [...owners] }) },
     "@/features/tally/rollout": { salesSyncEnabled: () => !!tally },
     "@/lib/http": { ApiError: TestApiError },
     "@/lib/scope": { getCurrentOwnerByDealer: async (ids: string[]) => new Map(ids.flatMap((id) => owners.has(id) ? [[id, owners.get(id)!]] : [])) },

@@ -80,7 +80,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  get: <T>(url: string) => request<T>(url),
+  get: <T>(url: string, init?: Pick<RequestInit, "signal">) => request<T>(url, init),
   post: <T>(url: string, data: unknown) =>
     request<T>(url, { method: "POST", body: JSON.stringify(data) }),
   patch: <T>(url: string, data: unknown) =>

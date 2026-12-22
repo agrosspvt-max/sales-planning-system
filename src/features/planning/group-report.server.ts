@@ -5,10 +5,12 @@ import { OPEN_PLANNING_PERIOD } from "@/lib/open-planning-period";
 import { ApiError, type AuthContext } from "@/lib/http";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
 import { getGroupProductPlan, type GroupPlanFilter, type GroupProductPlan } from "./group-plan.server";
+import { createGroupPlanSource } from "./group-plan-source.server";
 import { calendarReportRange, configuredSeasonMonths, financialYearMonths, monthKey, selectedReportMonths, type ReportMonth } from "./group-report-period";
 import { mergeGroupReports } from "./group-report-merge";
 import type { DealerCreditRecord } from "./dealer-credit-adjustments";
 import { computePlanSplits } from "./product-plan-views";
+import { dealerCreditTotals } from "./product-plan-detail";
 
 const seasonStart = (source: { year: number; startYear?: number | null; startMonth?: number | null }) =>
   (source.startYear ?? source.year) * 12 + (source.startMonth ?? 1);
@@ -42,6 +44,10 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
   const summary = filter.dealerSummary && !filter.dealerPlan && !dealerId;
   // Dealer targets and all-month plans follow the same selected status buckets as its period.
   if (summary) filter = {...filter, seasonMetrics:"filters"};
+  // The lighter Product View detail levels apply to the Product View only; every other view gets the full report.
+  const productDetail = !summary && !filter.dealerPlan && filter.groupBy !== "dealer" && filter.productView !== "plan" && !dealerId ? filter.detail : undefined;
+  if (productDetail === "dealers" && !filter.productId) throw new ApiError(422, "productId is required");
+  filter = { ...filter, detail: productDetail, productId: productDetail === "dealers" ? filter.productId : undefined };
   const requestedMonth = filter.view === "month" ? filter.fromMonthId : undefined;
   // One calendar month can sit in more than one configured season (for example Kharif ending in November
   // while Rabi starts in October). Month Summary reads every such season, newest start first.
@@ -86,22 +92,17 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
     scopes.sort((a,b) => seasonStart(b.source) - seasonStart(a.source));
     tasks.push(...scopes.map(scope => ({ stateId, ...scope })));
   }
-  const reports = [];
-  // Two independent scopes at a time bound load while keeping larger annual reports responsive.
-  for (let offset = 0; offset < tasks.length; offset += 2) {
-    const batch = await Promise.allSettled(tasks.slice(offset,offset+2).map(async scope => {
-      const ids = scope.months.filter(month => selected.has(monthKey(month))).map(month => month.id);
-      return getGroupProductPlan(ctx, scope.stateId, scope.source.id, {
-        ...filter, stateIds: undefined, financialYear: undefined, calendarFrom: undefined, calendarTo: undefined, fromMonthId: undefined, toMonthId: undefined,
-        view: annual || filter.view !== "total" ? "range" : "total", monthIds: ids,
-        calendarMonths: scope.months, noSeasonTargets: scope.noTargets, collectCalendarActuals: true,
-      }, dealerId);
-    }));
-    for (const result of batch) {
-      if (result.status === "rejected") throw result.reason;
-      reports.push(result.value);
-    }
-  }
+  // Every state/season part shares ONE source, so each read is made once for all parts together (one query
+  // over their combined ids) instead of once per part. Each part still keeps only its own rows.
+  const source = createGroupPlanSource();
+  const reports = await Promise.all(tasks.map(scope => {
+    const ids = scope.months.filter(month => selected.has(monthKey(month))).map(month => month.id);
+    return getGroupProductPlan(ctx, scope.stateId, scope.source.id, {
+      ...filter, stateIds: undefined, financialYear: undefined, calendarFrom: undefined, calendarTo: undefined, fromMonthId: undefined, toMonthId: undefined,
+      view: annual || filter.view !== "total" ? "range" : "total", monthIds: ids,
+      calendarMonths: scope.months, noSeasonTargets: scope.noTargets, collectCalendarActuals: true,
+    }, dealerId, source);
+  }));
   const result = mergeGroupReports(reports);
   result.groupName = options.states.filter(state => stateIds.includes(state.id)).map(state => state.name).join(", ");
   result.seasonName = customRange ? "Calendar period" : annual ? `FY ${filter.financialYear}–${String(filter.financialYear! + 1).slice(-2)}` : `${season.name} ${season.year}`;
@@ -199,9 +200,15 @@ export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId
       delete row.planQty;
     }
     if (filter.groupBy === "dealer") delete result.creditDealerProducts;
-    else { result.creditDealerProducts = rows; delete result.dealerProducts; }
+    else {
+      // Summary: per-dealer totals for the credit summary. Dealers: only the opened product's rows.
+      result.creditDealerProducts = productDetail === "summary" ? dealerCreditTotals(rows)
+        : productDetail === "dealers" ? rows.filter(row => row.productId === filter.productId) : rows;
+      delete result.dealerProducts;
+    }
   }
   for (const row of result.products) {
+    delete row.officerIds;
     row.contributions = [];
     // Category and Plan drill-downs use these records only to resolve a dealer's sales officers.
     row.drawer = row.drawer.filter(entry => [entry.seasonPlan,entry.seasonSales,entry.periodSales].some(value => value.qty || value.amount || value.nbv));

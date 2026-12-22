@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { NativeSelect } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { LoadingStatus, SkeletonReveal, TableSkeleton } from "@/components/layout/page-skeletons";
+import { StaleRegion, StaleStatus, useShownSelection } from "@/components/layout/stale-data";
 import { useLabelResolver } from "@/features/labels/label-ui";
 import { fillLabel } from "@/lib/label-fill";
 import { api } from "@/lib/api-client";
@@ -28,8 +30,14 @@ const monthOptions = (months: GroupRecoveryData["months"]) => months.map(month =
   label: `${month.name}${month.status === "CLOSED" ? " · Closed" : ""}`,
 }));
 
-export function GroupRecovery({ stateIds = [], periodQuery, toolbarTarget, groupId, seasonId, officerId = "", showUnplanned = false, filters, setFilters }: {
+export function GroupRecovery({ optionsLoading = false, stateIds = [], stateLabel = "", periodCaption = "", officerLabel = "", periodQuery, toolbarTarget, groupId, seasonId, officerId = "", showUnplanned = false, filters, setFilters }: {
+  /** The season list is still loading (so no season is chosen yet). */
+  optionsLoading?: boolean;
   stateIds?: string[];
+  /** Captions for the selection being loaded ("Showing … · Loading …"). */
+  stateLabel?: string;
+  periodCaption?: string;
+  officerLabel?: string;
   periodQuery: ReportPeriodQuery;
   toolbarTarget: HTMLElement | null;
   groupId: string;
@@ -70,10 +78,20 @@ export function GroupRecovery({ stateIds = [], periodQuery, toolbarTarget, group
     enabled: !!seasonId,
     placeholderData: keepPreviousData,
   });
+  // The previous summary stays (dimmed, inert) while a new month or officer loads, labelled with its own selection.
+  const settled = !!data && !isPlaceholderData;
+  const requestedPeriod = wholeSeason ? "Whole Season"
+    : (month && data ? monthOptions(data.months).find(option => option.value === month)?.label : undefined) ?? periodCaption;
+  const requestedSelection = [stateLabel, officerLabel, requestedPeriod].filter(Boolean).join(" · ");
+  const shownSelection = useShownSelection(requestedSelection, settled);
+  const shapeKey = `${view}|${wholeSeason}`;
+  const shownShape = useShownSelection(shapeKey, settled);
+  const keepPrevious = isPlaceholderData && shownShape === shapeKey;
 
-  if (!seasonId) return <p className="rounded-md border border-dashed bg-muted/20 p-4 text-sm text-muted-foreground">Choose a season to view Territory Recovery.</p>;
+  if (!seasonId) return optionsLoading ? <RecoveryTableLoading label="Loading territory recovery…" />
+    : <p className="rounded-md border border-dashed bg-muted/20 p-4 text-sm text-muted-foreground">Choose a season to view Territory Recovery.</p>;
   if (isError && !data) return <p role="alert" className="text-sm">Unable to load Territory Recovery. <button type="button" className="text-primary underline" onClick={() => void refetch()}>Try again</button></p>;
-  if (isLoading || !data) return <Skeleton className="h-64 w-full" />;
+  if (isLoading || !data) return <RecoveryTableLoading label={`Loading recovery · ${requestedSelection}…`} />;
 
   const months = monthOptions(data.months);
   const extraCount = Number(bucketsKey !== "approved,draft,submitted") + Number(includeUnplanned) + Number(!!month && canShowSeason);
@@ -137,20 +155,38 @@ export function GroupRecovery({ stateIds = [], periodQuery, toolbarTarget, group
       <OfficersBadge officers={data.officers} />
       <span>{data.seasonName} · {data.monthName}{view === "week" && ` · ${weekName(weekNo)}`} · {planNames}</span>
       {extraCount > 0 && <button type="button" className="text-primary underline" onClick={resetFilters}>{label("territory.action.resetFilters")}</button>}
-      {isFetching && <span role="status">Updating…</span>}
+      {isFetching && !isPlaceholderData && <span>Updating…</span>}
     </div>
+    {isPlaceholderData && (keepPrevious ? <StaleStatus shown={shownSelection} requested={requestedSelection} />
+      : <LoadingStatus>Loading recovery · {requestedSelection}…</LoadingStatus>)}
     {isError && <p role="alert" className="text-sm text-destructive">Couldn’t update recovery. <button type="button" className="underline" onClick={() => void refetch()}>Try again</button></p>}
-    {isPlaceholderData ? <Skeleton className="h-64 w-full" /> : officers.length ? (
+    {isPlaceholderData && !keepPrevious ? <RecoveryTableLoading /> : <StaleRegion stale={isPlaceholderData}>{officers.length ? (
       <div className="overflow-auto rounded-lg border bg-background">
         <TerritoryRecoverySummary officers={officers} weekCount={data.weekCount}
           seasonal={data.wholeSeason} weekNo={view === "week" ? weekNo : undefined} />
       </div>
-    ) : <div className="rounded-lg border bg-background p-10 text-center text-sm text-muted-foreground">No recovery data for the selected period and filters.</div>}
+    ) : <div className="rounded-lg border bg-background p-10 text-center text-sm text-muted-foreground">No recovery data for the selected period and filters.</div>}</StaleRegion>}
     {drawer?.scope === scope && <OfficerRecoveryDrawer
       groupId={groupId} row={drawer.row} params={params} report={data} initialView={view} initialWeek={weekNo}
       filterLabel={planNames} onClose={() => setDrawer(null)} onRestoreFocus={() => trigger.current?.focus()}
     />}
   </div>;
+}
+
+/** Territory Recovery outline: officer rows with outstanding / due / recovery columns. */
+function RecoveryTableLoading({ label }: { label?: string }) {
+  return (
+    <div className="space-y-2" aria-busy="true">
+      {label && <LoadingStatus>{label}</LoadingStatus>}
+      <SkeletonReveal>
+        <TableSkeleton rows={6} columns={[
+          { label: "Sales Officer", width: "w-32" }, { label: "Current Outstanding", width: "w-20", numeric: true },
+          { label: "Outstanding Till Date", width: "w-20", numeric: true }, { label: "Overdue", width: "w-20", numeric: true },
+          { label: "Due", width: "w-20", numeric: true }, { label: "Recovery", width: "w-20", numeric: true },
+        ]} />
+      </SkeletonReveal>
+    </div>
+  );
 }
 
 function OfficerRecoveryDrawer({ groupId, row, params, report, initialView, initialWeek, filterLabel, onClose, onRestoreFocus }: {

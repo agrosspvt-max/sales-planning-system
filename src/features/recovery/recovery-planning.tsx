@@ -4,6 +4,7 @@ import { isAdministrativeRole } from "@/features/accounts/permissions";
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { LinkPending } from "@/components/layout/link-pending";
 import { useQuery } from "@tanstack/react-query";
 import { Role } from "@prisma/client";
 import { Upload } from "lucide-react";
@@ -11,8 +12,9 @@ import { api } from "@/lib/api-client";
 import { formatDate } from "@/lib/utils";
 import { formatDateTimeDMY } from "@/lib/date-format";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/layout/page-header";
+import { LoadingStatus, TableSkeletonRows } from "@/components/layout/page-skeletons";
+import { RECOVERY_PLAN_COLUMNS } from "@/features/navigation/route-skeletons";
 import { TabHelp } from "@/components/layout/tab-help";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -155,10 +157,12 @@ export function RecoveryPlanning({ role, userId, mode }: { role: Role; userId: s
         actions={isAdmin && isCreate ? <Button onClick={() => setOpen(true)}><Upload className="h-4 w-4" /> Import Aging Report</Button> : undefined}
       />
 
+      {isLoading && <LoadingStatus>Loading recovery…</LoadingStatus>}
+
       {/* Level 1 — Create New Plan | View Plans */}
       <div className="inline-flex rounded-md border bg-background p-0.5 text-sm">
-        <Link href="/planning/recovery" className={`rounded px-3 py-1.5 font-medium ${isCreate ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>Create New Plan</Link>
-        <Link href="/planning/recovery/plans" className={`rounded px-3 py-1.5 font-medium ${!isCreate ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>View Plans</Link>
+        <Link href="/planning/recovery" className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-medium ${isCreate ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>Create New Plan<LinkPending className="ml-0" /></Link>
+        <Link href="/planning/recovery/plans" className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-medium ${!isCreate ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>View Plans<LinkPending className="ml-0" /></Link>
       </div>
 
       {/* Level 2 — Plan Type (View only): Submitted | Approved | Older Plans */}
@@ -193,7 +197,8 @@ export function RecoveryPlanning({ role, userId, mode }: { role: Role; userId: s
                 </TableHeader>
                 <TableBody>
                   {isLoading ? (
-                    <TableRow><TableCell colSpan={isOfficer ? 7 : 8}><Skeleton className="h-6 w-full" /></TableCell></TableRow>
+                    <TableSkeletonRows serial rows={6} widths={RECOVERY_PLAN_COLUMNS(isOfficer).map(column => column.width ?? "w-24")}
+                      numeric={RECOVERY_PLAN_COLUMNS(isOfficer).map(column => !!column.numeric)} />
                   ) : sec.rows.length === 0 ? (
                     <TableRow><TableCell colSpan={isOfficer ? 7 : 8} className="py-8 text-center text-muted-foreground">No plans here.</TableCell></TableRow>
                   ) : (
@@ -206,7 +211,7 @@ export function RecoveryPlanning({ role, userId, mode }: { role: Role; userId: s
                         <TableCell>{p.territory ?? <span className="text-muted-foreground">—</span>}</TableCell>
                         <TableCell className="text-muted-foreground">{p.tallyObservedAt ? formatDateTimeDMY(p.tallyObservedAt) : formatDate(p.cutoffDate)}</TableCell>
                         <TableCell><StatusBadge status={p.status} /></TableCell>
-                        <TableCell className="text-right"><div className="flex items-center justify-end gap-1"><Button asChild variant="outline" size="sm"><Link href={`/planning/recovery/${p.id}`}>Open</Link></Button><PlanDetailsMenu plan={{ ...p, kind: "RECOVERY" }} /></div></TableCell>
+                        <TableCell className="text-right"><div className="flex items-center justify-end gap-1"><Button asChild variant="outline" size="sm"><Link href={`/planning/recovery/${p.id}`}>Open<LinkPending className="ml-0" /></Link></Button><PlanDetailsMenu plan={{ ...p, kind: "RECOVERY" }} /></div></TableCell>
                       </TableRow>
                     ))
                   )}

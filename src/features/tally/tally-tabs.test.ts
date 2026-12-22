@@ -110,4 +110,9 @@ const aging2 = readFileSync("src/features/tally/tally-aging.tsx", "utf8");
 assert.ok(aging2.includes("View held balances → Issues") && !aging2.includes("RecoveryDiagnosticButton"), "Aging summarises held balances; the check lives in Issues");
 const review = readFileSync("src/features/tally/daybook-review.tsx", "utf8");
 assert.ok(review.includes("Review a local capture") && review.includes("Read-only preview") && readFileSync("src/features/tally/daybook-sync.tsx", "utf8").includes("Sync from Tally"));
+// Issues is heavy (every month's results): built only while its tab is open, no background polling, manual Refresh.
+assert.ok(page.includes('enabled: view.tab === "issues"') && !/queryKey: \["tally-issues"\][\s\S]{0,200}refetchInterval/.test(page), "Issues loads only on its tab, never on a timer");
+assert.ok(page.includes('"Not checked yet"'), "Overview does not start the Issues check");
+const issuesUi = readFileSync("src/features/tally/tally-issues.tsx", "utf8");
+assert.ok(issuesUi.includes("data-issues-refresh") && issuesUi.includes("query.refetch()") && issuesUi.includes("Last checked"), "manual Refresh with the last-checked time");
 console.log("tally-tabs ok");

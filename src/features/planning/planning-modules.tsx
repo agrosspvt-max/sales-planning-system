@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { LinkPending } from "@/components/layout/link-pending";
 import { ShoppingCart, Wallet, Gift, UsersRound, MapPin, ArrowRight, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -85,8 +86,9 @@ export function PlanningModules({ mode, schemePlanningEnabled = false, partyPlan
             </Card>
           );
           return m.available ? (
-            <Link key={m.key} href={m.href} className="block">
+            <Link key={m.key} href={m.href} className="relative block">
               {inner}
+              <LinkPending className="absolute right-3 top-3 text-primary" />
             </Link>
           ) : (
             <div key={m.key} {...(m.unavailableLabel ? { "aria-disabled": true, title: `${m.label} is ${m.unavailableLabel.toLowerCase()}`, className: "cursor-not-allowed select-none" } : {})}>{inner}</div>

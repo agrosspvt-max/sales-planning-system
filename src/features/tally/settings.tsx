@@ -148,10 +148,15 @@ export function TallySettings({ daybookMonth, sales = false, canRefresh, canMana
     enabled: sales,
     refetchInterval: 30_000,
   });
+  // Issues reads every month's Sales and Daybook results, so it is only built while the Issues tab is open: once
+  // on opening (again only if the last check is over 5 minutes old) and whenever the user presses Refresh.
+  // No background polling. Overview shows the last result, if any.
   const issues = useQuery<TallyIssues>({
     queryKey: ["tally-issues"],
     queryFn: () => api.get("/api/tally/issues"),
-    refetchInterval: 120_000,
+    enabled: view.tab === "issues",
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
   });
 
   // Keep the active tab visible in the horizontally scrolling tab row (mobile).
@@ -315,7 +320,7 @@ function Disabled({ children }: { children: ReactNode }) {
   return <p className="rounded-md border p-3 text-sm text-muted-foreground" data-feature-disabled>Feature disabled. {children}</p>;
 }
 
-type Q<T> = { data?: T; error: Error | null; isLoading: boolean };
+type Q<T> = { data?: T; error: Error | null; isLoading: boolean; dataUpdatedAt?: number };
 const errorStatus = (error: Error | null) => (error as { status?: number } | null)?.status;
 const queryState = <T,>(q: Q<T>, enabled: boolean, read: (d: T) => SourceState): SourceState =>
   !enabled
@@ -363,7 +368,8 @@ function Overview({ connector, status, sales, daybook, lastMonth, salesNow, dayb
               : "ok"
             : "empty";
   const issueItems = issues.data?.items.length ?? 0;
-  const issuesRow: SourceState = issues.error ? "error" : issues.isLoading || !issues.data ? "loading" : issueItems ? "failed" : "ok";
+  const issuesChecked = !!issues.data;
+  const issuesRow: SourceState = issues.error ? "error" : !issuesChecked ? "empty" : issueItems ? "failed" : "ok";
   const issuesNoData = !!issues.data && !issueItems && Object.values(issues.data.sources).every((x) => !["ok", "failed", "running", "error"].includes(x.state));
 
   return (
@@ -434,7 +440,16 @@ function Overview({ connector, status, sales, daybook, lastMonth, salesNow, dayb
           <SyncRow
             name="Issues"
             state={issuesNoData ? "empty" : issuesRow}
-            stateText={issuesRow === "failed" ? `${issueItems} to investigate` : issuesRow === "ok" && !issuesNoData ? "No issues found" : undefined}
+            stateText={
+              !issuesChecked && !issues.error
+                ? "Not checked yet"
+                : issuesRow === "failed"
+                  ? `${issueItems} to investigate`
+                  : issuesRow === "ok" && !issuesNoData
+                    ? "No issues found"
+                    : undefined
+            }
+            detail={issuesChecked ? `Last checked: ${istTime(new Date(issues.dataUpdatedAt ?? Date.now()))}` : "Open Issues to check every sync."}
             onOpen={() => onOpen({ tab: "issues" })}
           />
         </ul>

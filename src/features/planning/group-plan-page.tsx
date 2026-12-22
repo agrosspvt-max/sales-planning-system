@@ -19,7 +19,8 @@ import { TEAM_DIRECTORY_CRUMB } from "@/components/layout/crumb-trail";
 import { RecoveryQualityView } from "@/features/recovery/quality-page";
 import { ScrollSectionBar, useScrollUpReveal } from "@/components/layout/scroll-section-bar";
 import { NativeSelect } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
+import { LoadingStatus, SkeletonReveal, TableSkeleton } from "@/components/layout/page-skeletons";
+import { StaleRegion, StaleStatus, useShownSelection } from "@/components/layout/stale-data";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ClearanceTag } from "@/components/ui/clearance-tag";
 import { CategoryBadge } from "@/components/ui/category-badge";
@@ -182,8 +183,8 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
         <ReportPeriodPicker value={selection} seasons={seasons} onChange={setPeriod}/>
         <div ref={setToolbarTarget} className="contents"/>
       </div>
-      {tab === "recovery" ? <GroupRecovery stateIds={stateIds} periodQuery={periodQuery} toolbarTarget={toolbarTarget} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} showUnplanned={recoveryUnplanned} filters={recoveryFilters} setFilters={setRecoveryFilters}/>
-        : <GroupSalesPlan stateIds={stateIds} periodQuery={periodQuery} periodCaption={periodCaption} toolbarTarget={toolbarTarget} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} officerLabel={officerName ?? "All Team Members"} showUnplanned={showUnplanned} dealerView={tab === "territory"} canExport={access.isAdmin} canChooseSeasonMetrics={access.isAdmin} tallySales={!!access.tallySales} filters={salesFilters} setFilters={setSalesFilters}/>}
+      {tab === "recovery" ? <GroupRecovery optionsLoading={!reportOptions && !optionsError} stateIds={stateIds} stateLabel={selectedStateLabel} periodCaption={periodCaption} officerLabel={officerName ?? "All Team Members"} periodQuery={periodQuery} toolbarTarget={toolbarTarget} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} showUnplanned={recoveryUnplanned} filters={recoveryFilters} setFilters={setRecoveryFilters}/>
+        : <GroupSalesPlan optionsLoading={!reportOptions && !optionsError} stateIds={stateIds} stateLabel={selectedStateLabel} periodQuery={periodQuery} periodCaption={periodCaption} toolbarTarget={toolbarTarget} dealerPlanView={tab === "dealer-plan"} groupId={groupId} seasonId={periodQuery.seasonId} officerId={officerId} officerLabel={officerName ?? "All Team Members"} showUnplanned={showUnplanned} dealerView={tab === "territory"} canExport={access.isAdmin} canChooseSeasonMetrics={access.isAdmin} tallySales={!!access.tallySales} filters={salesFilters} setFilters={setSalesFilters}/>}
       </>}
     </section>
   </div>;
@@ -191,8 +192,8 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
 
 /* ----------------------------- Territory sales ---------------------------- */
 
-function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, dealerPlanView, groupId, seasonId, officerId = "", officerLabel, showUnplanned = false, dealerView, canExport, canChooseSeasonMetrics, tallySales, filters, setFilters }: {
-  stateIds: string[]; periodQuery: ReportPeriodQuery; periodCaption: string; toolbarTarget: HTMLElement | null; dealerPlanView: boolean; groupId: string; seasonId: string; officerId?: string; officerLabel: string; showUnplanned?: boolean; dealerView: boolean; canExport: boolean; canChooseSeasonMetrics: boolean; tallySales: boolean;
+function GroupSalesPlan({ optionsLoading = false, stateIds, stateLabel, periodQuery, periodCaption, toolbarTarget, dealerPlanView, groupId, seasonId, officerId = "", officerLabel, showUnplanned = false, dealerView, canExport, canChooseSeasonMetrics, tallySales, filters, setFilters }: {
+  optionsLoading?: boolean; stateIds: string[]; stateLabel: string; periodQuery: ReportPeriodQuery; periodCaption: string; toolbarTarget: HTMLElement | null; dealerPlanView: boolean; groupId: string; seasonId: string; officerId?: string; officerLabel: string; showUnplanned?: boolean; dealerView: boolean; canExport: boolean; canChooseSeasonMetrics: boolean; tallySales: boolean;
   /** Owned by the page so they survive the Sales ↔ Recovery flip. */
   filters: SalesFilters; setFilters: React.Dispatch<React.SetStateAction<SalesFilters>>;
 }) {
@@ -264,13 +265,25 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
   if (dealerView || dealerPlanView) params.set("groupBy", "dealer");
   if (dealerPlanView) { params.set("dealerPlan", "true"); if (planDealerId) params.set("planDealerId", planDealerId); }
   if (activeView === "plan") params.set("productView", "plan");
+  // Product View needs only the table's figures; each product's dealer rows load when its drawer opens.
+  const tableParams = new URLSearchParams(params);
+  if (productTab && activeView === "product") tableParams.set("detail", "summary");
   const { data, isError, isFetching, isPlaceholderData, refetch } = useQuery<GroupProductPlan>({
-    queryKey: ["group-product-plan", groupId, params.toString()],
+    queryKey: ["group-product-plan", groupId, tableParams.toString()],
     refetchInterval: 60000,
-    queryFn: async () => decodeGroupReport(await api.get<GroupReportWire>(`/api/planning/groups/${groupId}/product-plan?${params}`)),
+    queryFn: async () => decodeGroupReport(await api.get<GroupReportWire>(`/api/planning/groups/${groupId}/product-plan?${tableParams}`)),
     enabled: !!seasonId,
     placeholderData: keepPreviousData,
   });
+  // While a new selection loads, the previous table stays (dimmed, inert) only if it has the same shape,
+  // and every caption on it keeps naming the selection it belongs to.
+  const settled = !!data && !isPlaceholderData;
+  const shapeKey = `${dealerView}|${dealerPlanView}|${activeView}|${planViewScope}`;
+  const requestedSelection = [stateLabel, officerLabel, periodCaption].join(" · ");
+  const shownSelection = useShownSelection(requestedSelection, settled);
+  const shownPeriod = useShownSelection(periodCaption, settled);
+  const shownShape = useShownSelection(shapeKey, settled);
+  const keepPrevious = isPlaceholderData && shownShape === shapeKey;
   const visibleProducts = useMemo(() => data?.products.filter((r) => !(r.nbvPending && categoryFilter) && matchesCategoryFilter(r.nbvPercent, categoryFilter, categories)) ?? [],
     [data?.products, categoryFilter, categories]);
   const drawerProduct = visibleProducts.find((r) => r.productId === drawerProductId);
@@ -332,14 +345,15 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
       return next.length || includeUnplanned ? next : prev; // keep at least one selected
     });
 
-  if (!seasonId) return <p className="rounded-md border border-dashed bg-muted/20 p-4 text-sm text-muted-foreground">Choose a season to view the {dealerView ? "Territory Plan" : "Product Plan"}.</p>;
+  if (!seasonId) return optionsLoading ? <TerritoryTableLoading label="Loading territory plan…" />
+    : <p className="rounded-md border border-dashed bg-muted/20 p-4 text-sm text-muted-foreground">Choose a season to view the {dealerView ? "Territory Plan" : "Product Plan"}.</p>;
   if (isError && !data) return (
     <p role="alert" className="rounded-md border p-4 text-sm">
       Unable to load the {dealerView ? "Territory Plan" : "Product Plan"}.{" "}
       <button type="button" className="text-primary underline" onClick={() => void refetch()}>Try again</button>
     </p>
   );
-  if (!data) return <Skeleton className="h-64 w-full" />;
+  if (!data) return <TerritoryTableLoading label={`Loading ${requestedSelection}…`} />;
 
   const productColumns = getProductPlanColumns(showAmounts);
   const totals = productColumnTotals(visibleProducts, productColumns);
@@ -349,8 +363,9 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
     const review = reviewRows.map(row => productColumnReview(row, column.key)).find(Boolean);
     return review ? [[column.key, review]] : [];
   }));
-  const periodLabel = periodCaption;
-  const selectedPeriodLabel = periodCaption;
+  // Captions follow the data on screen (the previous selection while a new one loads).
+  const periodLabel = shownPeriod;
+  const selectedPeriodLabel = shownPeriod;
   const seasonSpan = showAmounts ? 10 : 5;
   const plansLabel = [...data.filter.buckets.map((b) => t(BUCKET_KEY[b])), ...(data.filter.includeUnplanned ? [t("territory.filter.unplanned")] : [])].join(", ");
   const baselineLabel = seasonMetrics === "approved" ? t("territory.view.approvedBaseline") : t("territory.view.followFilters");
@@ -440,8 +455,10 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
         <OfficersBadge officers={data.officers}/><span>{plansLabel}</span>
         {categoryFilter && <button className="rounded-full border px-2 py-1" aria-label="Remove category filter" onClick={()=>setCategoryFilter("")}>{categories.find(category=>category.id===categoryFilter)?.name ?? t("territory.row.uncategorized")} ×</button>}
         {extraCount>0&&<button className="text-primary underline" onClick={resetFilters}>{t("territory.action.resetFilters")}</button>}
-        {isFetching&&<span role="status">updating…</span>}
+        {isFetching && !isPlaceholderData && <span>updating…</span>}
       </div>
+      {isPlaceholderData && (keepPrevious ? <StaleStatus shown={shownSelection} requested={requestedSelection} />
+        : <LoadingStatus>Loading {requestedSelection}…</LoadingStatus>)}
       {exportError&&<p role="alert" className="text-sm text-destructive">{exportError}</p>}
       {(dealerView || !dealerPlanView && productCredits) && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">ⓘ About these figures</summary><div className="mt-2 space-y-2">
       {!dealerView && !dealerPlanView && productCredits && <p className="text-xs text-muted-foreground">Product rows retain their figures. Net Sales NBV uses the NBV proportion of the original totals after credit-note deductions.{productCredits.reason && ` ${productCredits.reason}`}</p>}
@@ -463,9 +480,9 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
       </p>}
       {productTab && activeView === "category" && <p className="text-xs text-muted-foreground">Category View · each row adds up its products. Click a category for its products, highest sales first.</p>}
       {dealerView && data.dealerSummaryLayout === "month" && <p className="text-xs text-muted-foreground">{data.openingBalanceAvailable===false ? "Season pending is unavailable because no configured season covers this month." : "Season pending is the opening balance: seasonal target less net actuals through the previous month’s last date."}</p>}
-      {isPlaceholderData ? (
-        <Skeleton className="h-64 w-full" />
-      ) : dealerPlanView ? (
+      {isPlaceholderData && !keepPrevious ? (
+        <TerritoryTableLoading />
+      ) : <StaleRegion stale={isPlaceholderData}>{dealerPlanView ? (
         <GroupDealerPlan options={data.dealerOptions ?? []} dealerId={planDealerId} onDealerChange={setPlanDealerId} rows={(data.dealerProducts ?? []).filter(row => !(row.nbvPending && categoryFilter) && matchesCategoryFilter(row.nbvPercent, categoryFilter, categories))} periodLabel={`${selectedPeriodLabel} · ${data.seasonName}`} />
       ) : dealerView ? (
         <DealerFinancialSummaryTable
@@ -589,7 +606,7 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
               onOpenCredits={(trigger) => { creditTrigger.current = trigger; setDrawerProductId(null); setCreditDrawerOpen(true); }} />
           </Table>
         </div>
-      )}
+      )}</StaleRegion>}
 
       {!dealerView && !dealerPlanView && !isPlaceholderData && creditDrawerOpen && productCredits && (
         <ProductCreditDrawer key={params.toString() + categoryFilter} summary={productCredits}
@@ -624,13 +641,26 @@ function GroupSalesPlan({ stateIds, periodQuery, periodCaption, toolbarTarget, d
         <ProductDealerDrawer
           key={drawerProduct.productId}
           product={drawerProduct}
-          rows={data.creditDealerProducts ?? []}
+          groupId={groupId}
+          queryParams={params.toString()}
           filterLabel={[data.groupName, officerLabel, selectedPeriodLabel, plansLabel].filter(Boolean).join(" · ")}
           baselineLabel={t(seasonMetrics === "approved" ? "territory.section.baselineApproved" : "territory.section.baselineFilters")}
           onClose={() => setDrawerProductId(null)}
           trigger={productTrigger.current}
         />
       )}
+    </div>
+  );
+}
+
+/** Territory table outline for a first load or a change of table shape (tab or view type). */
+function TerritoryTableLoading({ label }: { label?: string }) {
+  return (
+    <div className="space-y-2" aria-busy="true">
+      {label && <LoadingStatus>{label}</LoadingStatus>}
+      <SkeletonReveal>
+        <TableSkeleton columns={[{ label: "", width: "w-40" }, ...Array.from({ length: 7 }, () => ({ label: "", width: "w-16", numeric: true }))]} rows={10} />
+      </SkeletonReveal>
     </div>
   );
 }

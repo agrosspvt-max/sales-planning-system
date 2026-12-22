@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
 import Link from "next/link";
+import { LinkPending } from "./link-pending";
 import { usePathname } from "next/navigation";
 import { Role } from "@prisma/client";
 import { Menu, ChevronDown, PanelLeftClose, PanelLeftOpen } from "lucide-react";
@@ -106,11 +107,12 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
           "flex items-center gap-2 rounded-md px-2 py-2 text-sm font-medium transition-colors",
           active
             ? "bg-primary text-primary-foreground"
-            : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+            : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground has-[[data-link-pending]]:bg-sidebar-accent has-[[data-link-pending]]:text-sidebar-accent-foreground",
         )}
       >
         <Icon className="h-4 w-4" />
         <L k={item.labelKey} />
+        <LinkPending />
       </Link>
     );
   };
@@ -242,8 +244,9 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
               <nav aria-label={t(currentEntry?.hub ? currentEntry.labelKey : "nav.section.requests")} className="mb-5 flex gap-1 overflow-x-auto border-b md:mb-8 md:flex-wrap">
                 {contextPages.map(page => (
                   <Link key={page.href} href={page.href} aria-current={page.href === navState.activeHref ? "page" : undefined}
-                    className="shrink-0 whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:text-foreground">
+                    className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:text-foreground has-[[data-link-pending]]:text-foreground">
                     <L k={page.labelKey} />
+                    <LinkPending className="ml-0" />
                   </Link>
                 ))}
               </nav>

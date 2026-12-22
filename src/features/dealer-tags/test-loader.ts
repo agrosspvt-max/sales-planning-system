@@ -74,6 +74,7 @@ export function testLoader(overrides: Record<string, unknown>) {
       process,
       crypto: globalThis.crypto,
       structuredClone,
+      setImmediate,
     });
     cache.set(file, mod.exports);
     return mod.exports as T;

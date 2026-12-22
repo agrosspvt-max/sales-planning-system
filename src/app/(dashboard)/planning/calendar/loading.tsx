@@ -1,0 +1,5 @@
+import { CalendarSkeleton } from "@/features/navigation/route-skeletons";
+
+export default function Loading() {
+  return <CalendarSkeleton />;
+}

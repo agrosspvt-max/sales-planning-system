@@ -92,7 +92,7 @@ let stateCall = 0;
 let seasonalServed: unknown[] = [], monthlyServed: unknown[] = [];
 const pageLoad = testLoader({
   react: { ...React, useState: (initial: unknown) => { const i = stateCall++; return [i < 5 && i in preset ? preset[i] : initial, () => {}]; } }, // tab, viewSub, officerFilter, historyFilters, columnFilters
-  "next/link": { __esModule: true, default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> },
+  "next/link": { __esModule: true, default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a>, useLinkStatus: () => ({ pending: false }) },
   "next/navigation": { useRouter: () => ({ push: () => {} }) },
   "@tanstack/react-query": {
     useQuery: ({ queryKey, enabled }: { queryKey: string[]; enabled?: boolean }) => {

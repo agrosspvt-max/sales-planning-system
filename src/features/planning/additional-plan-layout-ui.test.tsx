@@ -14,7 +14,7 @@ const pass = (p: { children?: React.ReactNode }) => <>{p.children}</>;
 const load = testLoader({
   // `preset` answers the component's useState calls in order (undefined = its own initial value).
   react: { ...React, useState: (initial: unknown) => { const v = preset[cursor++]; return [v !== undefined ? v : typeof initial === "function" ? (initial as () => unknown)() : initial, () => undefined]; }, useEffect: () => undefined, useRef: () => ({ current: null }), useMemo: (f: () => unknown) => f() },
-  "next/link": { __esModule: true, default: (p: { children?: React.ReactNode; href: string }) => <a href={p.href}>{p.children}</a> },
+  "next/link": { __esModule: true, default: (p: { children?: React.ReactNode; href: string }) => <a href={p.href}>{p.children}</a>, useLinkStatus: () => ({ pending: false }) },
   "next/navigation": { useRouter: () => ({ push: () => undefined, replace: () => undefined }) },
   "@tanstack/react-query": { useQuery: (o: { queryKey: unknown[]; enabled?: boolean }) => ({ data: o.enabled === false ? undefined : data[String(o.queryKey[1])], isLoading: false, isError: false, refetch: async () => undefined }), useQueryClient: () => ({ invalidateQueries: async () => undefined }), useMutation: () => ({ isPending: false, mutate: () => undefined, reset: () => undefined }) },
   "@/lib/api-client": { api: {} }, "@/lib/use-categories": { useCategories: () => [] },

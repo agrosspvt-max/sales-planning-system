@@ -1,10 +1,14 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { TableSkeletonRows } from "@/components/layout/page-skeletons";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
 import { useLabelResolver } from "@/features/labels/label-ui";
 import { hasPlanningFigures } from "@/lib/product-row-order";
+import { api } from "@/lib/api-client";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { DealerProductFinancialRow } from "./group-dealer-summary";
 import type { GroupProductRow } from "./group-plan.server";
@@ -91,14 +95,58 @@ export function ProductDealerTable({ product, rows }: { product: Product; rows: 
   );
 }
 
-export function ProductDealerDrawer({ product, rows, filterLabel, baselineLabel, onClose, trigger }: {
+export interface ProductDealerDetails { productId: string; rows: DealerProductFinancialRow[] }
+
+/** One product's dealer rows for the current Territory selection; shares the table's cache freshness rules. */
+export function productDealerQueryKey(groupId: string, queryParams: string, productId: string) {
+  return ["group-product-plan", groupId, queryParams, "dealers", productId] as const;
+}
+
+function ProductDealerTableSkeleton({ label }: { label: string }) {
+  const t = useLabelResolver();
+  const headings = [
+    t("territory.drawer.seasonPlan"), t("territory.drawer.allMonthsPlan"), t("territory.summary.actualSales"),
+  ];
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-4" aria-busy="true">
+      <p role="status" aria-live="polite" className="text-xs text-muted-foreground">{label}</p>
+      <Table aria-hidden="true">
+        <TableHeader>
+          <TableRow>
+            <TableHead className="min-w-[9rem] sm:min-w-[12rem]">{t("territory.drawer.dealer")}</TableHead>
+            {headings.flatMap(heading => [
+              <TableHead key={`${heading}-qty`} className="min-w-24 border-l py-2 text-right">{heading} {t("territory.drawer.qty")}</TableHead>,
+              <TableHead key={`${heading}-amount`} className="min-w-24 py-2 text-right">{heading} ₹</TableHead>,
+            ])}
+            <TableHead className="min-w-24 py-2 text-right">{t("territory.summary.actualNbv")} ₹</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableSkeletonRows rows={8} widths={["w-40", "w-12", "w-16", "w-12", "w-16", "w-12", "w-16", "w-16"]} numeric={[false, true, true, true, true, true, true, true]} />
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
+export function ProductDealerDrawer({ product, groupId, queryParams, filterLabel, baselineLabel, onClose, trigger }: {
   product: Product;
-  rows: readonly DealerProductFinancialRow[];
+  groupId: string;
+  /** The Product Plan query (states, period, statuses, officer, unplanned, season metrics), without `detail`. */
+  queryParams: string;
   filterLabel: string;
   baselineLabel: string;
   onClose: () => void;
   trigger: HTMLButtonElement | null;
 }) {
+  // The drawer opens at once; only this product's dealer rows are fetched, for exactly this selection.
+  const details = useQuery({
+    queryKey: productDealerQueryKey(groupId, queryParams, product.productId),
+    queryFn: ({ signal }) => api.get<ProductDealerDetails>(
+      `/api/planning/groups/${groupId}/product-plan/dealers?${queryParams}&productId=${encodeURIComponent(product.productId)}`, { signal }),
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+  });
   return (
     <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent
@@ -115,7 +163,18 @@ export function ProductDealerDrawer({ product, rows, filterLabel, baselineLabel,
           <DialogDescription>{filterLabel}</DialogDescription>
           <p className="text-xs text-muted-foreground">Plan columns use the season baseline ({baselineLabel}). Actuals follow the selected period.</p>
         </DialogHeader>
-        <ProductDealerTable product={product} rows={rows} />
+        {details.data ? (
+          <ProductDealerTable product={product} rows={details.data.rows} />
+        ) : details.isError ? (
+          <div role="alert" className="m-4 space-y-3 rounded-md border p-4 text-sm">
+            <p>Couldn’t load the dealers for {product.productName}.</p>
+            <Button type="button" variant="outline" onClick={() => void details.refetch()} disabled={details.isFetching}>
+              {details.isFetching ? "Trying again…" : "Try again"}
+            </Button>
+          </div>
+        ) : (
+          <ProductDealerTableSkeleton label={`Loading dealers for ${product.productName}…`} />
+        )}
       </DialogContent>
     </Dialog>
   );

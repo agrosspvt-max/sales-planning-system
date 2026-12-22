@@ -81,7 +81,7 @@ let stateCall = 0;
 let servedPlans: Plan[] = [];
 const pageLoad = testLoader({
   react: { ...React, useState: (initial: unknown) => { const i = stateCall++; return [i < 4 && i in preset ? preset[i] : initial, () => {}]; } }, // the page's own first four: viewSub, historyFilters, columnFilters, open
-  "next/link": { __esModule: true, default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> },
+  "next/link": { __esModule: true, default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a>, useLinkStatus: () => ({ pending: false }) },
   "@tanstack/react-query": { useQuery: ({ queryKey }: { queryKey: string[] }) => ({ data: queryKey.includes("scope") ? servedPlans : queryKey.includes("mine") ? servedPlans.filter((p) => p.officerId === "rm-1") : undefined, isLoading: false }) },
   "@/lib/api-client": { api: { get: async () => [] } },
   "@/components/layout/page-header": { PageHeader: () => null },

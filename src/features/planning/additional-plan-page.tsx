@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { LinkPending } from "@/components/layout/link-pending";
 import { useRouter } from "next/navigation";
 import { Role } from "@prisma/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -134,7 +135,7 @@ function RequestTable({ title, rows, tab, loading, showOfficer, filterKeys, filt
                 <TableCell>{row.state ? <Badge variant="secondary">{row.state}</Badge> : dash}</TableCell>
                 <TableCell><StatusBadge status={row.status} /></TableCell>
                 <TableCell className="text-muted-foreground">{formatDate(tab === "approved" ? row.approvedAt : tab === "submitted" ? row.submittedAt : row.lastSavedAt)}</TableCell>
-                <TableCell className="text-right"><Button asChild variant="outline" size="sm"><Link href={`/planning/${row.id}`}>{L.openAction}</Link></Button></TableCell>
+                <TableCell className="text-right"><Button asChild variant="outline" size="sm"><Link href={`/planning/${row.id}`}>{L.openAction}<LinkPending className="ml-0" /></Link></Button></TableCell>
               </TableRow>)}
         </TableBody>
       </Table>

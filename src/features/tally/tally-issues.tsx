@@ -2,9 +2,11 @@
 import { useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { RefreshCw } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { RecoveryDiagnosticButton } from "./recovery-diagnostic-dialog";
 import {
-  issuesEmptyState, monthName,
+  issuesEmptyState, istTime, monthName,
   type IssueKind, type IssueSource, type TallyIssue, type TallyIssues, type TallyTab, type TallyView,
 } from "./tally-tabs";
 
@@ -92,8 +94,29 @@ export function TallyIssuesTab({ query, onOpen }: {
   query: UseQueryResult<TallyIssues>;
   onOpen: (target: Partial<TallyView> & { tab: TallyTab }) => void;
 }) {
+  return (
+    <div className="space-y-4">
+      {/* Manual refresh: Issues is built only on request, never in the background. */}
+      <div className="flex flex-wrap items-center gap-3 text-sm" data-issues-refresh>
+        <Button type="button" variant="outline" size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
+          <RefreshCw className={cn("h-4 w-4", query.isFetching && "animate-spin")} aria-hidden="true" />
+          {query.isFetching ? "Checking…" : "Refresh"}
+        </Button>
+        <span className="text-muted-foreground">
+          {query.data ? `Last checked: ${istTime(new Date(query.dataUpdatedAt))}` : query.isFetching ? "Checking every sync for issues…" : "Not checked yet."}
+        </span>
+      </div>
+      <IssuesBody query={query} onOpen={onOpen} />
+    </div>
+  );
+}
+
+function IssuesBody({ query, onOpen }: {
+  query: UseQueryResult<TallyIssues>;
+  onOpen: (target: Partial<TallyView> & { tab: TallyTab }) => void;
+}) {
   if (query.error) return <p role="alert" className="text-sm">Could not load results: {query.error.message}</p>;
-  if (query.isLoading || !query.data) return <p role="status" className="text-sm text-muted-foreground">Checking every sync for issues…</p>;
+  if (!query.data) return null;
   const { sources, items } = query.data;
   const failedSources = ORDER.filter((s) => sources[s]?.state === "error");
   const empty = items.length ? null : issuesEmptyState(sources);

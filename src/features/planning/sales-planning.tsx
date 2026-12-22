@@ -5,6 +5,8 @@ import { isAdministrativeRole } from "@/features/accounts/permissions";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { LinkPending } from "@/components/layout/link-pending";
+import { LoadingStatus, TableSkeletonRows } from "@/components/layout/page-skeletons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Role } from "@prisma/client";
 import { Plus, FileInput, Download, BarChart3, ChevronRight } from "lucide-react";
@@ -19,7 +21,6 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { NativeSelect } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHeader } from "@/components/layout/page-header";
@@ -273,6 +274,7 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
         }
       />
       {canExport && <SeasonalExportDialog open={exportOpen} onOpenChange={setExportOpen} />}
+      {isLoading && <LoadingStatus>Loading sales plans…</LoadingStatus>}
 
       {/* Level 1 — Create New Plan | Additional Plan | View Plans; on Create New Plan the officer filter and the one Create New Plan button share this row. */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -446,9 +448,9 @@ export function PillNavLinks({ isCreate, createHref = "/planning/sales", viewHre
   const L = { create: useLabel("sales_planning.nav.create"), view: useLabel("sales_planning.nav.view"), additional: useLabel("sales_planning.nav.additional") };
   return (
     <div className="inline-flex rounded-md border bg-background p-0.5 text-sm">
-      <Link href={createHref} data-sales-nav="create" className={`rounded px-3 py-1.5 font-medium ${isCreate && !additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{L.create}</Link>
-      <Link href="/planning/sales/additional" data-sales-nav="additional" className={`rounded px-3 py-1.5 font-medium ${additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{L.additional}</Link>
-      <Link href={viewHref} data-sales-nav="view" className={`rounded px-3 py-1.5 font-medium ${!isCreate && !additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{L.view}</Link>
+      <Link href={createHref} data-sales-nav="create" className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-medium ${isCreate && !additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{L.create}<LinkPending className="ml-0" /></Link>
+      <Link href="/planning/sales/additional" data-sales-nav="additional" className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-medium ${additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{L.additional}<LinkPending className="ml-0" /></Link>
+      <Link href={viewHref} data-sales-nav="view" className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 font-medium ${!isCreate && !additional ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{L.view}<LinkPending className="ml-0" /></Link>
     </div>
   );
 }
@@ -501,7 +503,8 @@ function PlanSection({ title, showTitle, rows, isOfficer, loading, filterKeys, f
           </TableHeader>
           <TableBody>
             {loading ? (
-              <TableRow><TableCell colSpan={8}><Skeleton className="h-6 w-full" /></TableCell></TableRow>
+              <TableSkeletonRows serial rows={4} widths={[ "w-24", ...(isOfficer ? [] : ["w-28"]), "w-10", "w-20", "w-8", "w-16", "w-28", "w-14"]}
+                numeric={[false, ...(isOfficer ? [] : [false]), false, false, false, false, false, true]} />
             ) : rows.length === 0 ? (
               <TableRow><TableCell colSpan={8} className="py-8 text-center text-muted-foreground">No plans here.</TableCell></TableRow>
             ) : (
@@ -517,7 +520,7 @@ function PlanSection({ title, showTitle, rows, isOfficer, loading, filterKeys, f
                   </TableCell>
                   <TableCell><PlanStateBadge status={p.status} lifecycleState={p.lifecycleState} /></TableCell>
                   <TableCell className="text-muted-foreground">{formatDate(p.lastSavedAt)}</TableCell>
-                  <TableCell className="text-right"><div className="flex items-center justify-end gap-1"><Button asChild variant="outline" size="sm"><Link href={`/planning/${p.id}`}>Open</Link></Button>{p.planningType !== "ADDITIONAL" && <PlanDetailsMenu plan={{ ...p, kind: p.planningType }} />}</div></TableCell>
+                  <TableCell className="text-right"><div className="flex items-center justify-end gap-1"><Button asChild variant="outline" size="sm"><Link href={`/planning/${p.id}`}>Open<LinkPending className="ml-0" /></Link></Button>{p.planningType !== "ADDITIONAL" && <PlanDetailsMenu plan={{ ...p, kind: p.planningType }} />}</div></TableCell>
                 </TableRow>
               ))
             )}

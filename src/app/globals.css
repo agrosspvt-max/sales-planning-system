@@ -303,3 +303,12 @@
   }
 }
 
+
+/* Loading placeholders (components/layout/page-skeletons.tsx): the bars appear only if loading lasts
+   longer than a moment, so fast and cached pages never flash a skeleton. Headings and the loading
+   status are outside this wrapper and paint at once. */
+@keyframes skeleton-reveal { to { opacity: 1; } }
+.skeleton-reveal { opacity: 0; animation: skeleton-reveal 1ms linear 120ms forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-reveal { animation-duration: 1ms; }
+}

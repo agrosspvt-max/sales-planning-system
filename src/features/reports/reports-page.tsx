@@ -12,7 +12,8 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/page-header";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
+import { LoadingStatus, SkeletonReveal, TableSkeleton } from "@/components/layout/page-skeletons";
+import { REPORT_COLUMNS } from "@/features/navigation/route-skeletons";
 import {
   Table,
   TableCell,
@@ -199,12 +200,17 @@ export function ReportsPage({ initialType = "product", lockType = false, title, 
         <p className="text-xs text-muted-foreground">Filters: {data.meta.filters.join(" · ")}</p>
       ) : null}
 
+      {isLoading || !data ? (
+        <div className="space-y-2" aria-busy="true">
+          <LoadingStatus>Loading reports…</LoadingStatus>
+          <SkeletonReveal>
+            <TableSkeleton serial rows={10} columns={currentType === "product" ? REPORT_COLUMNS
+              : [{ label: "", width: "w-32" }, ...REPORT_COLUMNS.slice(1).map(column => ({ ...column, label: "" }))]} />
+          </SkeletonReveal>
+        </div>
+      ) : (
       <div className="rounded-lg border bg-background">
-        {isLoading || !data ? (
-          <div className="p-4">
-            <Skeleton className="h-6 w-full" />
-          </div>
-        ) : (
+        {(
           <Table numbered>
             <TableHeader>
               <TableRow>
@@ -269,6 +275,7 @@ export function ReportsPage({ initialType = "product", lockType = false, title, 
           </Table>
         )}
       </div>
+      )}
       {data?.drillChild && (data.rows.length ?? 0) > 0 && (
         <p className="text-xs text-muted-foreground">Tip: click a row to drill down.</p>
       )}

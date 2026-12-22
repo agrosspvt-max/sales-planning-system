@@ -189,6 +189,10 @@ async function main() {
     assert.deepEqual([...html.matchAll(/data-plan-files="([a-z]+)"/g)].map((m) => m[1]), ["monthly", "seasonal", "yearly"], "Create: Monthly → Seasonal → Yearly sections");
     assert.deepEqual(filterButtons(html), ["Month", "Sales Officer", "State"], "Create: admin filters");
     assert.equal((html.match(/data-create-new-plan/g) ?? []).length, 1, "one Create New Plan button");
+    const heads = [...html.matchAll(/<button[^>]*aria-controls="plan-files-body-[a-z]+"[^>]*>/g)].map((m) => m[0]);
+    assert.equal(heads.length, 3, "three plan-file headings");
+    assert.ok(heads.every((h) => h.includes('aria-expanded="false"') && h.includes("sticky top-0")), "each starts collapsed and its heading is sticky");
+    assert.equal((html.match(/id="plan-files-body-[a-z]+" hidden=""/g) ?? []).length, 3, "collapsed bodies are hidden (kept mounted)");
     assert.ok(!html.includes("Create New Monthly Plan") && !html.includes("Create Seasonal Plan</button>"), "the per-type create buttons are replaced by the shared one");
     assert.ok(!/<button[^>]*>Seasonal<\/button>/.test(html) && !/<button[^>]*>Yearly<\/button>/.test(html), "no Seasonal / Monthly / Yearly tab selector on Create");
     assert.deepEqual(filterButtons(await draw(Role.REGIONAL_MANAGER, "rm-1", "create")), ["Month", "Sales Officer"], "Create: RM filters");

@@ -7,12 +7,12 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Role } from "@prisma/client";
-import { Plus, FileInput, Download, BarChart3 } from "lucide-react";
+import { Plus, FileInput, Download, BarChart3, ChevronRight } from "lucide-react";
 import { useAdminPermission } from "@/features/accounts/permission-ui";
 import { useLabel } from "@/features/labels/label-ui";
 import { SeasonalExportDialog } from "./seasonal-export-dialog";
 import { api } from "@/lib/api-client";
-import { formatDate } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { MONTH_NAMES, formatPeriod } from "@/lib/season-months";
 import { useLabels } from "@/features/party-planning/party-labels";
 import { Button } from "@/components/ui/button";
@@ -184,6 +184,9 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
   const canCreateMonthly = isCreate && (isAdmin || isOfficer); // the same rule as the Monthly panel's own create flow
   const [choosing, setChoosing] = useState(false); // "Monthly Plan or Seasonal Plan?"
   const [monthlySignal, setMonthlySignal] = useState(0); // opens the Monthly creation flow
+  const [monthlyCount, setMonthlyCount] = useState<number | null>(null);
+  const [openFiles, setOpenFiles] = useState<Record<string, boolean>>({}); // every plan-file section starts collapsed
+  const toggleFiles = (id: string) => setOpenFiles((m) => ({ ...m, [id]: !m[id] }));
   const C = useLabels({
     create: "sales_planning.create.button", chooseTitle: "sales_planning.create.choose_title", chooseHelp: "sales_planning.create.choose_help",
     monthly: "sales_planning.create.choose_monthly", monthlyHelp: "sales_planning.create.choose_monthly_help", monthlyUnavailable: "sales_planning.create.choose_monthly_unavailable",
@@ -241,6 +244,7 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
   return (
     <div className="space-y-5">
       <PageHeader
+        pinned={!isCreate} // Create New Plan: the page info scrolls away and each plan-file section's own heading is the pinned element instead
         crumbs={[{ label: "Planning" }, { label: "Create/View Plans", href: "/planning/create" }, { label: "Sales Planning" }]}
         title="Sales Planning"
         subtitle={isCreate ? C.subtitleCreate : C.subtitleView}
@@ -300,11 +304,12 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
             )}
             {(canCreateSeasonal || canCreateMonthly) && <Button onClick={() => setChoosing(true)} data-create-new-plan><Plus className="h-4 w-4" /> {C.create}</Button>}
           </div>
-          <FileSection id="monthly" title={C.secMonthly} help={C.secMonthlyHelp}>
-            <MonthlyPlansPanel role={role} userId={userId} mode={mode} subView="CREATE" officerFilter={officerFilter} historyFilters={historyFilters} columnFilters={columnFilters} onColumnFiltersChange={setColumnFilters} filterKeys={filterKeys} hideCreateButton createSignal={monthlySignal} />
+          <FileSection id="monthly" title={C.secMonthly} help={C.secMonthlyHelp} count={monthlyCount} open={!!openFiles.monthly} onToggle={() => toggleFiles("monthly")}>
+            <MonthlyPlansPanel role={role} userId={userId} mode={mode} subView="CREATE" officerFilter={officerFilter} historyFilters={historyFilters} columnFilters={columnFilters} onColumnFiltersChange={setColumnFilters} filterKeys={filterKeys} hideCreateButton createSignal={monthlySignal} onCount={setMonthlyCount} />
           </FileSection>
           {(["SEASONAL", "YEARLY"] as const).map((type) => (
-            <FileSection key={type} id={type.toLowerCase()} title={type === "SEASONAL" ? C.secSeasonal : C.secYearly} help={type === "SEASONAL" ? C.secSeasonalHelp : C.secYearlyHelp}>
+            <FileSection key={type} id={type.toLowerCase()} title={type === "SEASONAL" ? C.secSeasonal : C.secYearly} help={type === "SEASONAL" ? C.secSeasonalHelp : C.secYearlyHelp}
+              count={isLoading ? null : rowsOf(type).length} open={!!openFiles[type.toLowerCase()]} onToggle={() => toggleFiles(type.toLowerCase())}>
               <div className="space-y-6">
                 {roleSections(rowsOf(type), roleKey, userId, sectionLabels).map((sec) => (
                   <PlanSection key={sec.key} title={sec.title} showTitle rows={sec.rows} isOfficer={isOfficer} loading={isLoading} filterKeys={filterKeys} filters={columnFilters} onFilters={setColumnFilters} options={optionsOf(type)} />
@@ -445,15 +450,25 @@ export function PillNavLinks({ isCreate, createHref = "/planning/sales", viewHre
   );
 }
 
-/** One plan-file section of Create New Plan (Monthly / Seasonal / Yearly): a heading, what it holds, then its files. */
-function FileSection({ id, title, help, children }: { id: string; title: string; help: string; children: React.ReactNode }) {
+/**
+ * One plan-file section of Create New Plan (Monthly / Seasonal / Yearly). Collapsed until its heading is clicked. The heading (title, what it holds, file count) is sticky
+ * inside its own section, so while scrolling through Monthly files the Monthly heading stays pinned and the Seasonal heading takes over when its section arrives.
+ * The content stays mounted while collapsed (hidden), so the Monthly creation flow can still open from the shared Create New Plan button.
+ */
+function FileSection({ id, title, help, count, open, onToggle, children }: { id: string; title: string; help: string; count: number | null; open: boolean; onToggle: () => void; children: React.ReactNode }) {
+  const files = useLabels({ one: "sales_planning.create.section.file_one", many: "sales_planning.create.section.file_many" });
   return (
-    <section className="space-y-3" aria-labelledby={`plan-files-${id}`} data-plan-files={id}>
-      <div className="border-b pb-2">
-        <h2 id={`plan-files-${id}`} className="text-base font-semibold">{title}</h2>
-        <p className="text-xs text-muted-foreground">{help}</p>
-      </div>
-      {children}
+    <section className="space-y-3" aria-labelledby={`plan-files-${id}`} data-plan-files={id} data-open={open || undefined}>
+      <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={`plan-files-body-${id}`}
+        className="sticky top-0 z-10 flex w-full items-center gap-2 rounded-md border bg-background/95 px-3 py-2 text-left shadow-sm backdrop-blur hover:bg-accent/60">
+        <ChevronRight aria-hidden="true" className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
+        <span className="min-w-0 flex-1">
+          <span id={`plan-files-${id}`} className="block text-base font-semibold">{title}</span>
+          <span className="block text-xs text-muted-foreground">{help}</span>
+        </span>
+        {count != null && <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium tabular-nums" data-file-count>{(count === 1 ? files.one : files.many).replace("{n}", String(count))}</span>}
+      </button>
+      <div id={`plan-files-body-${id}`} hidden={!open}>{children}</div>
     </section>
   );
 }

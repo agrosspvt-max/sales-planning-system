@@ -109,6 +109,7 @@ export function MonthlyPlansPanel({
   filterKeys = [],
   hideCreateButton = false,
   createSignal = 0,
+  onCount,
 }: {
   role: Role;
   userId: string;
@@ -123,6 +124,8 @@ export function MonthlyPlansPanel({
   hideCreateButton?: boolean;
   /** …and each increase of this number opens the Monthly creation flow instead. */
   createSignal?: number;
+  /** Reports how many plan files this panel lists (Create New Plan shows it on the collapsed Monthly heading). */
+  onCount?: (n: number) => void;
 }) {
   const router = useRouter();
   const isAdmin = isAdministrativeRole(role);
@@ -171,6 +174,7 @@ export function MonthlyPlansPanel({
         ? { mine: "My Approved Plans", team: "Team Approved Plans", admin: "All Approved Plans" }
         : { mine: "My Plans", team: "Team Plans", admin: "All Plans" };
   const sections = roleSections(rows, roleKey, userId, sectionLabels);
+  useEffect(() => { if (!isLoading) onCount?.(rows.length); }, [rows.length, isLoading, onCount]);
 
   // ---- Create New Monthly Plan dialog ----
   const [open, setOpen] = useState(false);

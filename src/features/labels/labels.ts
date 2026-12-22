@@ -1633,6 +1633,8 @@ export const DEFAULT_LABELS = {
   "sales_planning.create.section.seasonal_help": "Seasonal plan files.",
   "sales_planning.create.section.yearly": "Yearly",
   "sales_planning.create.section.yearly_help": "Yearly plan files.",
+  "sales_planning.create.section.file_one": "{n} file",
+  "sales_planning.create.section.file_many": "{n} files",
   "sales_planning.additional.title": "Sales Planning",
   "sales_planning.additional.crumb_planning": "Planning",
   "sales_planning.additional.crumb": "Additional Plan",

@@ -35,6 +35,13 @@ assert.ok(order.every((i) => i > 0) && order[0] < order[1] && order[1] < order[2
 assert.ok(read("src/features/planning/additional-plan-page.tsx").includes("<PillNavLinks additional"), "Additional Plan uses the same nav");
 assert.equal(DEFAULT_LABELS["sales_planning.create.choose_title"], "Monthly Plan or Seasonal Plan?");
 
+/* ---- Manual Tasks → Open Tasks: one date at a time, by Daily Work section ---- */
+const tab = read("src/features/planning-tasks/manual-tasks-tab.tsx");
+assert.ok(/DAY_SECTIONS[^\n]*\["SALES", "RECOVERY", "APPOINTMENT", "VISITS", "OTHERS", "PLANNING"\]/.test(tab), "sections in Daily Work order");
+assert.ok(tab.includes("tasks.filter((t) => t.date === day)"), "only the selected date's tasks are listed");
+assert.ok(tab.includes("data-other-dates"), "other dates with open tasks stay reachable");
+assert.ok(/AssignForm options=\{o\} officerId=\{officerId\} date=\{day\}/.test(tab), "one date drives assigning and reviewing");
+
 /* ---- Every new label sits in a named module of the Labels page ---- */
 for (const key of Object.keys(DEFAULT_LABELS).filter((k) => k.startsWith("task_mgmt.") || k.startsWith("tab_help.") || k.startsWith("sales_planning.create.") || k.startsWith("sales_planning.additional.summary.") || k.startsWith("sales_planning.additional.view."))) {
   assert.notEqual(labelMeta(key as keyof typeof DEFAULT_LABELS).module, "Other", key);

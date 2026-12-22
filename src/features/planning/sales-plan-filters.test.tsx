@@ -195,6 +195,12 @@ async function main() {
     assert.equal((html.match(/id="plan-files-body-[a-z]+" hidden=""/g) ?? []).length, 3, "collapsed bodies are hidden (kept mounted)");
     assert.ok(!html.includes("Create New Monthly Plan") && !html.includes("Create Seasonal Plan</button>"), "the per-type create buttons are replaced by the shared one");
     assert.ok(!/<button[^>]*>Seasonal<\/button>/.test(html) && !/<button[^>]*>Yearly<\/button>/.test(html), "no Seasonal / Monthly / Yearly tab selector on Create");
+    const nav = html.indexOf('href="/planning/sales/plans"'), controls = html.indexOf("data-create-controls"), firstSection = html.indexOf("data-plan-files=");
+    assert.ok(nav > 0 && controls > nav && controls < firstSection && html.indexOf("data-create-new-plan") > controls, "officer filter + Create New Plan sit on the nav row, above the sections");
+    const rmCreate = await draw(Role.REGIONAL_MANAGER, "rm-1", "create");
+    assert.equal((rmCreate.match(/data-plan-section="own"/g) ?? []).length, 3, "an RM's own plans are set apart in Monthly, Seasonal and Yearly");
+    assert.ok(rmCreate.indexOf('data-plan-section="own"') < rmCreate.indexOf("Team Plans"), "own plans come before the team's");
+    assert.ok(!html.includes('data-plan-section="own"') && !(await draw(Role.SALES_OFFICER, "arjun", "create")).includes('data-plan-section="own"'), "Admin and SO keep the plain look");
     assert.deepEqual(filterButtons(await draw(Role.REGIONAL_MANAGER, "rm-1", "create")), ["Month", "Sales Officer"], "Create: RM filters");
     assert.deepEqual(filterButtons(await draw(Role.SALES_OFFICER, "arjun", "create")), ["Month"], "Create: SO filters");
   }

@@ -1,25 +1,23 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, Plus } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { formatDMY } from "@/lib/date-format";
-import { cn, formatSchemeCurrency as formatCurrency } from "@/lib/utils";
-import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { DateInputDMY } from "@/components/ui/date-input-dmy";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useLabel } from "@/features/labels/label-ui";
 import { useLabels } from "@/features/party-planning/party-labels";
-import { TaskInfoButton } from "@/features/tasks/task-info-button";
 import type { ManualTaskOptions, OfficerOpenTask } from "./manual-tasks.server";
+import { OfficerDayTasks } from "./officer-day-tasks";
 
 const ROOT = "/api/auto-tasks/manual";
 const LABELS = {
@@ -58,7 +56,7 @@ export function ManualTasksTab() {
     queryFn: () => api.get(`${ROOT}/open?officerId=${encodeURIComponent(officerId)}`),
   });
   const [cancelling, setCancelling] = useState<OfficerOpenTask | null>(null);
-  const refresh = () => { qc.invalidateQueries({ queryKey: ["auto-tasks", "manual", "open"] }); qc.invalidateQueries({ queryKey: ["auto-tasks", "planning"] }); qc.invalidateQueries({ queryKey: ["calendar"] }); qc.invalidateQueries({ queryKey: ["calendar-upcoming"] }); };
+  const refresh = () => { qc.invalidateQueries({ queryKey: ["auto-tasks", "manual", "open"] }); qc.invalidateQueries({ queryKey: ["auto-tasks", "manual", "day"] }); qc.invalidateQueries({ queryKey: ["auto-tasks", "planning"] }); qc.invalidateQueries({ queryKey: ["calendar"] }); qc.invalidateQueries({ queryKey: ["calendar-upcoming"] }); };
 
   if (options.isLoading || !options.data) return options.error ? <p className="text-sm text-destructive">{(options.error as Error).message}</p> : <Skeleton className="h-64 w-full" />;
   const o = options.data;
@@ -88,7 +86,7 @@ export function ManualTasksTab() {
           <p className="text-xs text-muted-foreground">{L.openHelp}</p>
         </div>
         {!officerId ? <p className="py-4 text-sm text-muted-foreground">{L.pickToReview}</p> : open.isLoading ? <Skeleton className="h-24 w-full" /> : open.error ? <p className="text-sm text-destructive">{(open.error as Error).message}</p>
-          : <OpenTasksByDay tasks={open.data?.tasks ?? []} day={day} labels={L} onPickDate={setDate} onCancel={setCancelling} />}
+          : <OfficerDayTasks officerId={officerId} tasks={open.data?.tasks ?? []} day={day} onPickDate={setDate} onCancel={setCancelling} />}
       </section>
 
       {cancelling && <CancelDialog task={cancelling} officerName={officerName} labels={L} onClose={() => setCancelling(null)} onDone={() => { setCancelling(null); setNotice(L.cancelled); refresh(); }} />}
@@ -193,102 +191,3 @@ function CancelDialog({ task, officerName, labels: L, onClose, onDone }: { task:
   );
 }
 
-type DaySection = "SALES" | "RECOVERY" | "APPOINTMENT" | "VISITS" | "OTHERS" | "PLANNING";
-const DAY_SECTIONS: readonly DaySection[] = ["SALES", "RECOVERY", "APPOINTMENT", "VISITS", "OTHERS", "PLANNING"];
-
-/**
- * The selected officer's open tasks on ONE date, laid out like their Daily Work: a tab per section (Sales, Recovery, Dealer Appointment, Visits, Others, Planning) with that
- * day's count, and each section's own columns. Open tasks on other dates (overdue ones especially) are offered as date buttons, so nothing open is out of reach.
- */
-function OpenTasksByDay({ tasks, day, labels: L, onPickDate, onCancel }: {
-  tasks: OfficerOpenTask[]; day: string; labels: Record<keyof typeof LABELS, string>; onPickDate: (d: string) => void; onCancel: (t: OfficerOpenTask) => void;
-}) {
-  const onDay = useMemo(() => tasks.filter((t) => t.date === day), [tasks, day]);
-  const bySection = useMemo(() => {
-    const m = new Map<DaySection, OfficerOpenTask[]>(DAY_SECTIONS.map((s) => [s, []]));
-    for (const t of onDay) m.get((DAY_SECTIONS.includes(t.section as DaySection) ? t.section : "OTHERS") as DaySection)!.push(t);
-    return m;
-  }, [onDay]);
-  const otherDates = useMemo(() => {
-    const counts = new Map<string, { n: number; overdue: boolean }>();
-    for (const t of tasks) if (t.date !== day) { const c = counts.get(t.date) ?? { n: 0, overdue: false }; c.n++; c.overdue ||= t.overdue; counts.set(t.date, c); }
-    return [...counts.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [tasks, day]);
-  const [picked, setPicked] = useState<DaySection | null>(null);
-  const section = picked ?? DAY_SECTIONS.find((s) => bySection.get(s)!.length > 0) ?? "SALES";
-  const rows = bySection.get(section)!;
-  const kindLabel = (t: OfficerOpenTask) => L[`kind${t.kind}` as keyof typeof LABELS];
-  const info = (t: OfficerOpenTask) => <TaskInfoButton className="ml-1 align-middle" details={t.details} />;
-  const action = (t: OfficerOpenTask) => t.kind === "BILLING" ? <span className="inline-block max-w-[10rem] text-xs text-muted-foreground">{L.billingKeeps}</span>
-    : t.cancellable ? <Button size="sm" variant="outline" className="text-destructive" onClick={() => onCancel(t)}><Ban className="h-4 w-4" /> {L.cancel}</Button> : null;
-  const money = (n: number | null) => (n != null ? formatCurrency(n) : "—");
-  const cols: Record<DaySection, { head: string; cell: (t: OfficerOpenTask) => React.ReactNode; className?: string }[]> = {
-    SALES: [
-      { head: L.colDealer, cell: (t) => <>{t.dealerName ?? "—"}{info(t)}</> },
-      { head: L.colTaskType, cell: kindLabel },
-      { head: L.colTodaysPlan, cell: (t) => money(t.amount), className: "text-right tabular-nums" },
-    ],
-    RECOVERY: [
-      { head: L.colDealer, cell: (t) => <>{t.dealerName ?? "—"}{info(t)}</> },
-      { head: L.colTaskType, cell: kindLabel },
-      { head: L.colTodaysPlan, cell: (t) => money(t.amount), className: "text-right tabular-nums" },
-      { head: L.colPaymentMode, cell: (t) => (t.paymentMode ? L[`pm${t.paymentMode}` as keyof typeof LABELS] ?? t.paymentMode : "—") },
-    ],
-    APPOINTMENT: [
-      { head: L.dealerName, cell: (t) => <>{t.dealerName ?? "—"}{info(t)}</> },
-      { head: L.colMarket, cell: (t) => t.marketName || "—" },
-    ],
-    VISITS: [
-      { head: L.dealerVisits, cell: (t) => <>{t.dealerVisits ?? 0}{info(t)}</>, className: "tabular-nums" },
-      { head: L.newPartyVisits, cell: (t) => t.newPartyVisits ?? 0, className: "tabular-nums" },
-    ],
-    OTHERS: [{ head: L.details, cell: (t) => <span className="whitespace-pre-line">{t.details ?? "—"}</span> }],
-    PLANNING: [{ head: L.colPlanningTask, cell: (t) => t.title }],
-  };
-  return (
-    <div className="space-y-3" data-open-day={day}>
-      <div className="inline-flex flex-wrap rounded-md border bg-background p-0.5 text-sm" role="group" aria-label={L.openTitle}>
-        {DAY_SECTIONS.map((s) => {
-          const n = bySection.get(s)!.length;
-          return (
-            <button key={s} type="button" aria-pressed={section === s} data-open-section={s} onClick={() => setPicked(s)}
-              className={cn("rounded px-3 py-1.5 font-medium", section === s ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>
-              {L[s]}{n > 0 && <span className={cn("ml-1.5 rounded-full px-1.5 text-xs font-semibold", section === s ? "bg-primary-foreground/20" : "bg-muted")}>{n}</span>}
-            </button>
-          );
-        })}
-      </div>
-      <div className="overflow-x-auto">
-        <Table numbered className="min-w-[560px]">
-          <TableHeader><TableRow>
-            {cols[section].map((c) => <TableHead key={c.head} className={c.className}>{c.head}</TableHead>)}
-            <TableHead>{L.colBy}</TableHead>
-            <TableHead className="sticky right-0 w-40 bg-muted text-right">{L.colAction}</TableHead>
-          </TableRow></TableHeader>
-          <TableBody>
-            {rows.length === 0 ? (
-              <TableRow><TableCell colSpan={cols[section].length + 3} className="py-6 text-center text-muted-foreground">{L.openEmpty}</TableCell></TableRow>
-            ) : rows.map((t) => (
-              <TableRow key={`${t.kind}:${t.id}`} data-open-task={t.kind}>
-                {cols[section].map((c, i) => <TableCell key={c.head} className={cn(c.className, i === 0 && "font-medium")}>{c.cell(t)}{i === 0 && t.overdue && <Badge variant="warning" className="ml-2">{L.overdue}</Badge>}</TableCell>)}
-                <TableCell>{t.createdBy ?? "—"}</TableCell>
-                <TableCell className="sticky right-0 bg-background text-right shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.25)]">{action(t)}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-      {otherDates.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 text-xs" data-other-dates>
-          <span className="text-muted-foreground">{L.otherDates}</span>
-          {otherDates.map(([d, c]) => (
-            <button key={d} type="button" onClick={() => { onPickDate(d); setPicked(null); }}
-              className={cn("rounded-full border px-2 py-0.5 tabular-nums hover:bg-accent", c.overdue && "border-warning/60 text-warning")}>
-              {formatDMY(d)} ({c.n})
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}

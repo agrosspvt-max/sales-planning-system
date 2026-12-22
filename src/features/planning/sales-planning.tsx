@@ -32,8 +32,7 @@ import { PlanDetailsMenu } from "./plan-details-menu";
 import { MonthlyPlansPanel } from "./monthly-plans-panel";
 import { PLANNING_TYPE_LABELS, type PlanListItem, type PlanningType } from "./types";
 import {
-  CREATE_STATUSES, SUBMITTED_STATUSES, bySeasonNewestFirst, roleSections, AddFilterBar, PillNav, optionsFrom, type FilterDef,
-} from "./plan-list-ui";
+  CREATE_STATUSES, SUBMITTED_STATUSES, bySeasonNewestFirst, roleSections, AddFilterBar, PillNav, optionsFrom, type FilterDef, isOwnSection, OWN_SECTION } from "./plan-list-ui";
 
 export type SalesMode = "create" | "view";
 export type LifecycleFilter = "ACTIVE" | "CLOSED" | "DEACTIVATED" | "ALL"; // kept for MonthlyPlansPanel back-compat
@@ -275,8 +274,23 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
       />
       {canExport && <SeasonalExportDialog open={exportOpen} onOpenChange={setExportOpen} />}
 
-      {/* Level 1 — Create New Plan | View Plans */}
-      <PillNavLinks isCreate={isCreate} createHref="/planning/sales" viewHref="/planning/sales/plans" />
+      {/* Level 1 — Create New Plan | Additional Plan | View Plans; on Create New Plan the officer filter and the one Create New Plan button share this row. */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <PillNavLinks isCreate={isCreate} createHref="/planning/sales" viewHref="/planning/sales/plans" />
+        {isCreate && (
+          <div className="flex flex-wrap items-center gap-2" data-create-controls>
+            {isAdmin && (
+              <NativeSelect
+                className="w-56"
+                options={[{ value: "", label: "All Sales Officers" }, ...(options?.officers ?? []).map((o) => ({ value: o.id, label: o.name }))]}
+                value={officerFilter}
+                onChange={(e) => setOfficerFilter(e.target.value)}
+              />
+            )}
+            {(canCreateSeasonal || canCreateMonthly) && <Button onClick={() => setChoosing(true)} data-create-new-plan><Plus className="h-4 w-4" /> {C.create}</Button>}
+          </div>
+        )}
+      </div>
 
       {/* Level 2 — Plan Type (View only): Submitted | Approved | Older Plans */}
       {!isCreate && (
@@ -293,17 +307,6 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
       {isCreate ? (
         <>
           {/* Create New Plan: the three plan files on one page — Monthly, Seasonal, Yearly — with ONE Create New Plan button that asks which plan to start. */}
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {isAdmin && (
-              <NativeSelect
-                className="w-56"
-                options={[{ value: "", label: "All Sales Officers" }, ...(options?.officers ?? []).map((o) => ({ value: o.id, label: o.name }))]}
-                value={officerFilter}
-                onChange={(e) => setOfficerFilter(e.target.value)}
-              />
-            )}
-            {(canCreateSeasonal || canCreateMonthly) && <Button onClick={() => setChoosing(true)} data-create-new-plan><Plus className="h-4 w-4" /> {C.create}</Button>}
-          </div>
           <FileSection id="monthly" title={C.secMonthly} help={C.secMonthlyHelp} count={monthlyCount} open={!!openFiles.monthly} onToggle={() => toggleFiles("monthly")}>
             <MonthlyPlansPanel role={role} userId={userId} mode={mode} subView="CREATE" officerFilter={officerFilter} historyFilters={historyFilters} columnFilters={columnFilters} onColumnFiltersChange={setColumnFilters} filterKeys={filterKeys} hideCreateButton createSignal={monthlySignal} onCount={setMonthlyCount} />
           </FileSection>
@@ -312,7 +315,7 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
               count={isLoading ? null : rowsOf(type).length} open={!!openFiles[type.toLowerCase()]} onToggle={() => toggleFiles(type.toLowerCase())}>
               <div className="space-y-6">
                 {roleSections(rowsOf(type), roleKey, userId, sectionLabels).map((sec) => (
-                  <PlanSection key={sec.key} title={sec.title} showTitle rows={sec.rows} isOfficer={isOfficer} loading={isLoading} filterKeys={filterKeys} filters={columnFilters} onFilters={setColumnFilters} options={optionsOf(type)} />
+                  <PlanSection key={sec.key} own={isOwnSection(roleKey, sec.key)} title={sec.title} showTitle rows={sec.rows} isOfficer={isOfficer} loading={isLoading} filterKeys={filterKeys} filters={columnFilters} onFilters={setColumnFilters} options={optionsOf(type)} />
                 ))}
               </div>
             </FileSection>
@@ -358,7 +361,7 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
           ) : (
             <div className="space-y-6">
               {sections.map((sec) => (
-                <PlanSection key={sec.key} title={sec.title} showTitle rows={sec.rows} isOfficer={isOfficer} loading={isLoading} filterKeys={filterKeys} filters={columnFilters} onFilters={setColumnFilters} options={filterOptions} />
+                <PlanSection key={sec.key} own={isOwnSection(roleKey, sec.key)} title={sec.title} showTitle rows={sec.rows} isOfficer={isOfficer} loading={isLoading} filterKeys={filterKeys} filters={columnFilters} onFilters={setColumnFilters} options={filterOptions} />
               ))}
             </div>
           )}
@@ -474,15 +477,15 @@ function FileSection({ id, title, help, count, open, onToggle, children }: { id:
 }
 
 /** One role section (heading + table) for Seasonal / Yearly plan rows. */
-function PlanSection({ title, showTitle, rows, isOfficer, loading, filterKeys, filters, onFilters, options }: {
-  title: string; showTitle: boolean; rows: PlanListItem[]; isOfficer: boolean; loading: boolean;
+function PlanSection({ title, showTitle, rows, isOfficer, loading, filterKeys, filters, onFilters, options, own = false }: {
+  title: string; showTitle: boolean; rows: PlanListItem[]; isOfficer: boolean; loading: boolean; own?: boolean;
   filterKeys: PlanFilterKey[]; filters: PlanFilters; onFilters: (next: PlanFilters) => void;
   options: Record<PlanFilterKey, { value: string; label: string }[]>;
 }) {
   return (
-    <div className="space-y-2">
-      {showTitle && <h3 className="text-sm font-semibold">{title}</h3>}
-      <div className="rounded-lg border bg-background">
+    <div className="space-y-2" data-plan-section={own ? "own" : undefined}>
+      {showTitle && <h3 className={cn("text-sm font-semibold", own && OWN_SECTION.heading)}>{title}</h3>}
+      <div className={cn("rounded-lg border bg-background", own && OWN_SECTION.box)}>
         <Table numbered>
           <TableHeader>
             <TableRow>

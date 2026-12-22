@@ -70,6 +70,8 @@ export interface OfficerOpenTask {
   createdBy: string | null; overdue: boolean; cancellable: boolean;
   /** Recovery: the payment mode asked for. Visits: the two counts. Null elsewhere. */
   paymentMode: string | null; dealerVisits: number | null; newPartyVisits: number | null;
+  /** Manual tasks: the Daily Work row the task sits in (null until it is placed there); null for other kinds. */
+  entryId: string | null; dealerId: string | null;
 }
 
 /** One officer's OPEN tasks, oldest date first: Planning tasks, Manual tasks (not cancelled, abandoned or already reported) and — for review only — Billing tasks. */
@@ -90,7 +92,7 @@ export async function listOfficerOpenTasks(ctx: AuthContext, officerId: string):
   ]);
   const manual = manualIds.length ? await prisma.calendarEntry.findMany({
     where: { id: { in: manualIds.map((r) => r.id) } },
-    select: { id: true, date: true, taskSection: true, dealerId: true, typedDealerName: true, marketName: true, amount: true, paymentMode: true, text: true, dealerVisits: true, newPartyVisits: true, createdBy: { select: { name: true } }, owner: { select: { name: true } } },
+    select: { id: true, date: true, taskSection: true, dealerId: true, typedDealerName: true, marketName: true, amount: true, paymentMode: true, dailyWorkEntryId: true, text: true, dealerVisits: true, newPartyVisits: true, createdBy: { select: { name: true } }, owner: { select: { name: true } } },
   }) : [];
   const dealerIds = [...new Set(manual.map((m) => m.dealerId).filter((x): x is string => !!x))];
   const [dealers, aliases] = dealerIds.length
@@ -103,7 +105,7 @@ export async function listOfficerOpenTasks(ctx: AuthContext, officerId: string):
   const tasks: OfficerOpenTask[] = [
     ...planning.map((t): OfficerOpenTask => {
       const date = dateKey(t.taskDate)!;
-      return { kind: "PLANNING", id: t.id, date, section: "PLANNING", title: t.title, dealerName: null, marketName: null, amount: null, details: null, createdBy: t.createdByName, overdue: date < today, cancellable: canCancel, paymentMode: null, dealerVisits: null, newPartyVisits: null };
+      return { kind: "PLANNING", id: t.id, date, section: "PLANNING", title: t.title, dealerName: null, marketName: null, amount: null, details: null, createdBy: t.createdByName, overdue: date < today, cancellable: canCancel, paymentMode: null, dealerVisits: null, newPartyVisits: null, entryId: null, dealerId: null };
     }),
     ...manual.map((m): OfficerOpenTask => {
       const date = dateKey(m.date)!;
@@ -112,9 +114,10 @@ export async function listOfficerOpenTasks(ctx: AuthContext, officerId: string):
         kind: "MANUAL", id: m.id, date, section: m.taskSection ?? "", title: visits ?? "", dealerName: m.dealerId ? dealerName.get(m.dealerId) ?? null : m.typedDealerName, marketName: m.marketName,
         amount: m.amount == null ? null : Number(m.amount), details: m.text, createdBy: m.createdBy?.name ?? m.owner.name, overdue: date < today, cancellable: canCancel,
         paymentMode: m.paymentMode ?? null, dealerVisits: m.taskSection === "VISITS" ? m.dealerVisits ?? 0 : null, newPartyVisits: m.taskSection === "VISITS" ? m.newPartyVisits ?? 0 : null,
+        entryId: m.dailyWorkEntryId, dealerId: m.dealerId,
       };
     }),
-    ...billing.map((b): OfficerOpenTask => ({ kind: "BILLING", id: b.id, date: b.dateKey, section: "RECOVERY", title: "", dealerName: b.dealerName, marketName: null, amount: b.amount, details: null, createdBy: null, overdue: b.status === "OVERDUE", cancellable: false, paymentMode: null, dealerVisits: null, newPartyVisits: null })),
+    ...billing.map((b): OfficerOpenTask => ({ kind: "BILLING", id: b.id, date: b.dateKey, section: "RECOVERY", title: "", dealerName: b.dealerName, marketName: null, amount: b.amount, details: null, createdBy: null, overdue: b.status === "OVERDUE", cancellable: false, paymentMode: null, dealerVisits: null, newPartyVisits: null, entryId: null, dealerId: b.dealerId })),
   ];
   tasks.sort((a, b) => a.date.localeCompare(b.date) || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
   return { officerId, tasks };

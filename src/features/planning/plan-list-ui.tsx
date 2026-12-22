@@ -64,6 +64,15 @@ export function roleSections<T extends { officerId: string }>(
   return [{ key: "mine", title: labels.mine, rows }];
 }
 
+/**
+ * A Regional Manager's OWN plans (the "mine" section) are set apart from their Sales Officers' plans with their own colour, and come first.
+ * Everyone else's sections keep the plain look.
+ */
+export function isOwnSection(role: string, sectionKey: string): boolean {
+  return role === "REGIONAL_MANAGER" && sectionKey === "mine";
+}
+export const OWN_SECTION = { heading: "text-sky-700 dark:text-sky-300", box: "border-sky-500/60 border-l-4 border-l-sky-500 bg-sky-500/5" } as const;
+
 /* ------------------------------ Dynamic Add-Filter ------------------------------ */
 export interface FilterDef {
   key: string;

@@ -11,7 +11,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Role } from "@prisma/client";
 import { Plus } from "lucide-react";
 import { api } from "@/lib/api-client";
-import { formatDate } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/select";
@@ -38,7 +38,7 @@ import { PlanColumnHeader } from "./plan-column-filter-header";
 import { applyPlanFilters, planFilterOptions, type PlanFilterKey, type PlanFilters } from "./plan-column-filters";
 import type { PlanListItem, PlanStatus } from "./types";
 import type { SalesMode } from "./sales-planning";
-import { CREATE_STATUSES, SUBMITTED_STATUSES, roleSections, yearOf, seasonIndexOf } from "./plan-list-ui";
+import { CREATE_STATUSES, SUBMITTED_STATUSES, roleSections, yearOf, seasonIndexOf, isOwnSection, OWN_SECTION } from "./plan-list-ui";
 
 export type MonthlySubView = "CREATE" | "SUBMITTED" | "APPROVED" | "HISTORY";
 
@@ -241,9 +241,9 @@ export function MonthlyPlansPanel({
 
       <div className="space-y-6">
         {sections.map((sec) => (
-          <div key={sec.key} className="space-y-2">
-            <h3 className="text-sm font-semibold">{sec.title}</h3>
-            <div className="rounded-lg border bg-background">
+          <div key={sec.key} className="space-y-2" data-plan-section={isOwnSection(roleKey, sec.key) ? "own" : undefined}>
+            <h3 className={cn("text-sm font-semibold", isOwnSection(roleKey, sec.key) && OWN_SECTION.heading)}>{sec.title}</h3>
+            <div className={cn("rounded-lg border bg-background", isOwnSection(roleKey, sec.key) && OWN_SECTION.box)}>
               <Table numbered>
                 <TableHeader>
                   <TableRow>

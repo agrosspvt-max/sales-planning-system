@@ -34,6 +34,7 @@ import { Th, LabelSectionHeaderRow, useLabel, type LabelSection } from "@/featur
 import { StatusBadge } from "@/features/planning/status-badge";
 import { DealerProgressBar, NoPlanDialog, type StatusCounts } from "@/features/planning/dealer-completion";
 import { DealerPlanningStatus } from "@/features/planning/dealer-status";
+import { AfterLeavingSave, writeSavedPlan } from "@/features/planning/leaving-saves";
 import { useAutosaveMap } from "@/features/planning/use-autosave-map";
 import { recoveryMonthTotals, weekViewFigures, weekViewTotals, weekRangeLabel } from "./recovery-calc";
 import { AdminEditBar, EditPlanButton, ChangeReviewDialog } from "@/features/planning/admin-edit-ui";
@@ -423,7 +424,7 @@ export function RecoveryWorkspace({ id, role, userId, initialView = "month", ini
         )}
       </div>
 
-      {tab === "month" && <MonthView visibleDealers={visibleDealers} key={data.id + data.status} detail={data} role={role} userId={userId} onAdminEditAvailable={registerAdminEdit} />}
+      {tab === "month" && <AfterLeavingSave saveKey={monthSaveKey(data.id)}><MonthView visibleDealers={visibleDealers} key={data.id + data.status} detail={data} role={role} userId={userId} onAdminEditAvailable={registerAdminEdit} /></AfterLeavingSave>}
       {tab === "week" && <WeekView visibleDealers={visibleDealers} key={data.id + data.status} detail={data} isAdmin={isAdministrativeRole(role)} canSubmit={isAdministrativeRole(role) || userId === data.officerId} onAdminEditAvailable={registerAdminEdit} weekTarget={weekTarget} />}
       {tab === "history" && <RecoveryHistory id={id} role={role} />}
     </div>
@@ -444,6 +445,10 @@ function useHeaderEditPlan(available: boolean, enter: () => void, register: Regi
     return () => register(null);
   }, [available, register]);
 }
+
+/** What each grid saves to — a grid opens again only after its own last save has ended (see AfterLeavingSave). */
+const monthSaveKey = (planId: string) => `recovery-month|${planId}`;
+const weekSaveKey = (planId: string, weekNo: number) => `recovery-week|${planId}|${weekNo}`;
 
 function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable }: { detail: RecoveryDetail; visibleDealers: RecoveryDealer[]; role: Role; userId: string; onAdminEditAvailable: RegisterAdminEdit }) {
   const qc = useQueryClient();
@@ -495,10 +500,10 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
     const res = await api.patch<{ dealers?: { dealerId: string; monthRecoveryPlan: number; monthRunningRecovery: number }[] }>(`/api/recovery/plans/${detail.id}/month`, { entries });
     // The response carries the stored values: update the cached plan (values + Completed status) instead of re-reading the whole plan. The editable grid is
     // seeded once per plan, so this never overwrites newer local edits. (An older server without `dealers` → the previous full refresh.)
-    if (res?.dealers) qc.setQueryData<RecoveryDetail>(["recovery-plan", detail.id], (prev) => (prev ? applySavedMonth(prev, res.dealers!) : prev));
+    if (res?.dealers) await writeSavedPlan<RecoveryDetail>(qc, ["recovery-plan", detail.id], (cached) => applySavedMonth(cached, res.dealers!));
     else qc.invalidateQueries({ queryKey: ["recovery-plan", detail.id] });
   };
-  const { values, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush } = useAutosaveMap<{ plan: number; running: number }>(seed, persist);
+  const { values, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush } = useAutosaveMap<{ plan: number; running: number }>(seed, persist, monthSaveKey(detail.id));
 
   const [noPlanFor, setNoPlanFor] = useState<RecoveryDealer | null>(null);
   const noPlanMut = useMutation({
@@ -869,7 +874,9 @@ function WeekView({ detail, visibleDealers, isAdmin, canSubmit = false, onAdminE
       ) : (
         selectedLock?.overridden && <p className="sticky left-0 text-xs text-success">Week {weekNo} was manually unlocked by an Admin.</p>
       )}
-      <WeekGrid visibleDealers={visibleDealers} key={weekNo} detail={detail} weekNo={weekNo} editable={editable} canSubmit={canSubmit} onSaved={() => qc.invalidateQueries({ queryKey: ["recovery-plan", detail.id] })} onAdminEditAvailable={onAdminEditAvailable} />
+      <AfterLeavingSave key={weekNo} saveKey={weekSaveKey(detail.id, weekNo)}>
+        <WeekGrid visibleDealers={visibleDealers} detail={detail} weekNo={weekNo} editable={editable} canSubmit={canSubmit} onSaved={() => qc.invalidateQueries({ queryKey: ["recovery-plan", detail.id] })} onAdminEditAvailable={onAdminEditAvailable} />
+      </AfterLeavingSave>
     </div>
   );
 }
@@ -893,10 +900,10 @@ function WeekGrid({ detail, visibleDealers, weekNo, editable, canSubmit, onSaved
     const entries = keys.map((dealerId) => ({ dealerId, weekRecoveryPlan: snap[dealerId]?.plan ?? 0, weekRunningRecovery: snap[dealerId]?.running ?? 0, noPlan: !!snap[dealerId]?.noPlan }));
     const res = await api.patch<{ dealers?: { dealerId: string; weekRecoveryPlan: number; weekRunningRecovery: number; noPlan?: boolean }[] }>(`/api/recovery/plans/${detail.id}/week`, { weekNo, entries });
     // Stored week values → cached plan; no full re-read (older server without `dealers` → the previous refresh).
-    if (res?.dealers) qc.setQueryData<RecoveryDetail>(["recovery-plan", detail.id], (prev) => (prev ? applySavedWeek(prev, weekNo, res.dealers!) : prev));
+    if (res?.dealers) await writeSavedPlan<RecoveryDetail>(qc, ["recovery-plan", detail.id], (cached) => applySavedWeek(cached, weekNo, res.dealers!));
     else onSaved();
   };
-  const { values, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush } = useAutosaveMap<WeekEdit>(seed, persist);
+  const { values, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush } = useAutosaveMap<WeekEdit>(seed, persist, weekSaveKey(detail.id, weekNo));
   const qc = useQueryClient();
   // Admin Edit Mode overlay (staged, separate from the officer autosave path).
   const canAdminEdit = !!detail.canAdminEdit;

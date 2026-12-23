@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useMemo, useState } from "react
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
 import { isQuantityMode, type PlanningMode } from "@/lib/calc";
+import { AfterLeavingSave, writeSavedPlan } from "./leaving-saves";
 import { useAutosaveMap } from "./use-autosave-map";
 import type { AdminChange } from "./admin-edit-ui";
 import type { MonthlyData } from "./types";
@@ -21,6 +22,33 @@ interface Cell {
 }
 type ValueMap = Record<string, Cell>; // key: planLineId|monthId
 const cellKey = (planLineId: string, monthId: string) => `${planLineId}|${monthId}`;
+
+/** The monthly plan save response: the entries exactly as stored, and the completion of every dealer they belong to. */
+export interface SaveMonthlyResponse {
+  entries?: { planLineId: string; seasonMonthId: string; planQty: number; planValue: number | null }[];
+  dealers?: { dealerId: string; completed: boolean }[];
+}
+
+/** The cached monthly plan after a successful save: the stored plan numbers (in the plan's own unit) and dealer completion. Actual sales never change here. */
+export function applySavedMonthly<D extends MonthlyData>(data: D, saved: SaveMonthlyResponse): D {
+  const quantity = isQuantityMode(data.monthlyMode);
+  const plans = new Map(saved.entries?.map((e) => [cellKey(e.planLineId, e.seasonMonthId), quantity ? e.planQty : e.planValue ?? 0]));
+  const completed = new Map(saved.dealers?.map((d) => [d.dealerId, d.completed]));
+  return {
+    ...data,
+    dealers: data.dealers.map((d) => ({
+      ...d,
+      completed: completed.get(d.dealerId) ?? d.completed,
+      products: d.products.map((p) => {
+        const months = data.months.filter((m) => plans.has(cellKey(p.planLineId, m.id)));
+        if (months.length === 0) return p;
+        const monthly = { ...p.monthly };
+        for (const m of months) monthly[m.id] = { ...(monthly[m.id] ?? { sale: 0, saleAmount: 0 }), plan: plans.get(cellKey(p.planLineId, m.id))! };
+        return { ...p, monthly };
+      }),
+    })),
+  };
+}
 
 export interface MonthlyEditContextValue {
   planId: string;
@@ -54,14 +82,7 @@ export interface MonthlyEditContextValue {
 
 const Ctx = createContext<MonthlyEditContextValue | null>(null);
 
-export function MonthlyEditProvider({
-  planId,
-  monthlyPlanId,
-  data,
-  saveUrl,
-  invalidateKey,
-  children,
-}: {
+interface MonthlyEditProviderProps {
   planId: string;
   monthlyPlanId?: string;
   data: MonthlyData;
@@ -74,9 +95,15 @@ export function MonthlyEditProvider({
   /** Query key refetched after each save so derived completion (progress bar / ticks) updates. */
   invalidateKey?: readonly unknown[];
   children: React.ReactNode;
-}) {
+}
+
+export function MonthlyEditProvider({ saveUrl, ...props }: MonthlyEditProviderProps) {
+  const persistUrl = saveUrl ?? `/api/planning/season-plans/${props.planId}/monthly`;
+  return <AfterLeavingSave saveKey={persistUrl}><MonthlyEditor {...props} persistUrl={persistUrl} /></AfterLeavingSave>;
+}
+
+function MonthlyEditor({ planId, monthlyPlanId, data, persistUrl, invalidateKey, children }: Omit<MonthlyEditProviderProps, "saveUrl"> & { persistUrl: string }) {
   const qtyMode = isQuantityMode(data.monthlyMode);
-  const persistUrl = saveUrl ?? `/api/planning/season-plans/${planId}/monthly`;
   const qc = useQueryClient();
 
   // Admin Edit Mode (Super Admin correcting an APPROVED monthly plan) — only for the first-class
@@ -118,15 +145,15 @@ export function MonthlyEditProvider({
           ? { planLineId: lineId, seasonMonthId: mId, planQty: v.plan, saleQty: v.sale }
           : { planLineId: lineId, seasonMonthId: mId, mode: data.monthlyMode, planValue: v.plan, saleValue: v.sale };
       });
-      await api.patch(persistUrl, { entries });
-      // Refresh derived completion (progress bar / dropdown ticks / submit gate). Safe: the
-      // editable grid is seeded per plan identity, so a refetch never wipes edits.
-      if (invalidateKey) qc.invalidateQueries({ queryKey: invalidateKey });
+      const res = await api.patch<SaveMonthlyResponse>(persistUrl, { entries });
+      // The cached plan gets the stored numbers at once — the grid is seeded from it the next time the plan is opened — and is then read again for the
+      // derived figures (progress bar / dropdown ticks / submit gate). Safe: the editable grid is seeded per plan identity, so neither wipes edits.
+      if (invalidateKey) await writeSavedPlan<MonthlyData>(qc, invalidateKey, (cached) => applySavedMonthly(cached, res), { reread: true });
     },
     [qtyMode, data.monthlyMode, persistUrl, invalidateKey, qc],
   );
 
-  const { values, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush } = useAutosaveMap<Cell>(seed, persist);
+  const { values, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush } = useAutosaveMap<Cell>(seed, persist, persistUrl);
 
   const setCell = useCallback(
     (planLineId: string, monthId: string, field: "plan" | "sale", n: number) => {

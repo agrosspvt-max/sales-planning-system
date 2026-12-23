@@ -6,6 +6,7 @@ import { DealerMarkerScope } from "@/features/dealers/dealer-name-ui";
 import { api } from "@/lib/api-client";
 import { figuresForMode, isQuantityMode, type FlexFigures, type PlanningMode } from "@/lib/calc";
 import { seasonalSeedValue } from "@/lib/seasonal-line";
+import { AfterLeavingSave, writeSavedPlan } from "./leaving-saves";
 import { useAutosaveMap } from "./use-autosave-map";
 import type { AdminChange } from "./admin-edit-ui";
 import type { PlanDetail, PlanLineDetail, PackSizeColumn } from "./types";
@@ -96,7 +97,13 @@ export interface PlanEditContextValue {
 
 const Ctx = createContext<PlanEditContextValue | null>(null);
 
-export function PlanEditProvider({ detail, children }: { detail: PlanDetail; children: React.ReactNode }) {
+const linesUrl = (planId: string) => `/api/planning/season-plans/${planId}/lines`;
+
+export function PlanEditProvider(props: { detail: PlanDetail; children: React.ReactNode }) {
+  return <AfterLeavingSave saveKey={linesUrl(props.detail.id)}><PlanEditor {...props} /></AfterLeavingSave>;
+}
+
+function PlanEditor({ detail, children }: { detail: PlanDetail; children: React.ReactNode }) {
   const mode = detail.seasonalMode;
   const packMode = mode === "PACK_SIZE";
   const packColumns = detail.packSizes;
@@ -154,20 +161,20 @@ export function PlanEditProvider({ detail, children }: { detail: PlanDetail; chi
         }
         return { dealerId: dId, productId: pId, mode, value: cell.value };
       });
-      const res = await api.patch<SaveLinesResponse>(`/api/planning/season-plans/${detail.id}/lines`, { lines });
+      const res = await api.patch<SaveLinesResponse>(linesUrl(detail.id), { lines });
       // Only after the save succeeds do these keys count as "saved".
       for (const k of keys) savedRef.current = { ...savedRef.current, [k]: snapshot[k] };
       setLastSaved(res.lastSavedAt);
       // Completion-based gating (Submit) reads the cached plan's stored quantities. The server returns exactly what it stored, so the cached plan is
       // updated from that instead of re-reading the whole plan. (An older server without `lines` → the previous full refresh.) The editable cells are
       // seeded once per plan identity, so neither path can overwrite newer local edits.
-      if (res.lines) qc.setQueryData<PlanDetail>(["plan", detail.id], (prev) => (prev ? applySavedLines(prev, res.lines!, res.lastSavedAt) : prev));
+      if (res.lines) await writeSavedPlan<PlanDetail>(qc, ["plan", detail.id], (cached) => applySavedLines(cached, res.lines!, res.lastSavedAt));
       else qc.invalidateQueries({ queryKey: ["plan", detail.id] });
     },
     [packMode, packIds, mode, detail.id, qc],
   );
 
-  const { values: cells, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush } = useAutosaveMap<Cell>(seed, persist);
+  const { values: cells, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush } = useAutosaveMap<Cell>(seed, persist, linesUrl(detail.id));
 
   // The active cell for a line: the admin overlay while in Admin Edit Mode, otherwise the autosave cell.
   const cellAt = useCallback(

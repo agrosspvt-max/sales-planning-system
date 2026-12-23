@@ -1,13 +1,15 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AutosaveMapController } from "./autosave-map-controller";
+import { trackLeavingSave } from "./leaving-saves";
 
 /**
  * Shared autosave core for the planning edit contexts.
  *
  * PlanEditProvider (Sales seasonal), MonthlyEditProvider (Sales monthly) and the Recovery Month / Week grids edit a keyed map of cells with the same mechanics —
  * optimistic local state, a dirty set, a debounced flush and a "saving" flag. The providers keep their own cell shapes, keys, payloads and endpoints and only
- * supply a `persist` function. The ordering rules (one save in flight, revisions, trailing save, failure handling) live in AutosaveMapController.
+ * supply a `persist` function and a `saveKey` naming the save target (the grid is wrapped in AfterLeavingSave with the same key). The ordering rules (one save in
+ * flight, revisions, trailing save, failure handling) live in AutosaveMapController.
  */
 export interface AutosaveMap<T> {
   values: Record<string, T>;
@@ -26,6 +28,7 @@ export interface AutosaveMap<T> {
 export function useAutosaveMap<T>(
   initial: Record<string, T>,
   persist: (dirtyKeys: string[], snapshot: Record<string, T>) => Promise<void>,
+  saveKey: string,
   delay = 1200,
 ): AutosaveMap<T> {
   // Keep the latest persist without re-creating the controller on every render.
@@ -40,13 +43,14 @@ export function useAutosaveMap<T>(
   // A new baseline (another plan / version — the callers seed `initial` once per plan identity) starts a new save stream; skip the first render.
   // `committedPersist` is the persist of the last COMMITTED render (updated after the reset effect below), i.e. the old stream's endpoint when `initial` changes.
   const committedPersist = useRef(persist);
+  const committedKey = useRef(saveKey);
   const seeded = useRef(initial);
   useEffect(() => {
     if (seeded.current === initial) return;
     seeded.current = initial;
     controller.reset(initial, committedPersist.current);
   }, [initial, controller]);
-  useEffect(() => { committedPersist.current = persist; });
+  useEffect(() => { committedPersist.current = persist; committedKey.current = saveKey; });
   // Leaving the editor saves what is pending (as the debounce timer did before), then stops all timers. React development Strict Mode runs a
   // setup → cleanup → setup probe without unmounting: the cleanup is deferred by a microtask so the second setup supersedes it (same as useDailyAutosave).
   const lifecycle = useRef(0);
@@ -56,7 +60,9 @@ export function useAutosaveMap<T>(
     return () => {
       queueMicrotask(() => {
         if (counter.current !== generation) return;
-        void controller.flush().catch(() => undefined).finally(() => controller.dispose());
+        const { pending, saving } = controller.state;
+        const done = controller.flush().catch(() => undefined).finally(() => controller.dispose());
+        if (pending > 0 || saving) trackLeavingSave(committedKey.current, done);
       });
     };
   }, [controller]);

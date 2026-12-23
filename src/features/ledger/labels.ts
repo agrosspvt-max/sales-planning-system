@@ -1,12 +1,16 @@
 /** Wording of the Dealers & Ledgers screen (editable on the Labels page). The title is "dealer_ledger.title" in nav-labels. */
 export const LEDGER_LABELS = {
+  "dealer_ledger.state": "State",
+  "dealer_ledger.all_states": "All States",
+  "dealer_ledger.officer": "Sales Officer",
+  "dealer_ledger.all_officers": "All Sales Officers",
   "dealer_ledger.dealer": "Dealer",
   "dealer_ledger.choose": "Choose a dealer…",
   "dealer_ledger.search": "Search name, town, mobile, officer or Tally name",
   "dealer_ledger.from": "From Date",
   "dealer_ledger.to": "To Date",
   "dealer_ledger.share": "Share",
-  "dealer_ledger.sync": "Sync from Tally",
+  "dealer_ledger.sync": "Refresh",
   "dealer_ledger.col.date": "Date",
   "dealer_ledger.col.particulars": "Particulars",
   "dealer_ledger.col.voucher_type": "Voucher Type",

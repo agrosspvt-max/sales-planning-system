@@ -12,13 +12,15 @@ import { useLabel } from "@/features/labels/label-ui";
 import { useViewState } from "@/features/navigation/history";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
-import { DealerPicker, dealerSearchQuery } from "./dealer-picker";
+import { SearchableDropdown } from "@/components/ui/searchable-dropdown";
+import { DealerPicker, dealerListQuery } from "./dealer-picker";
+import { inFilter, officerOptions, stateOptions, validFilter, withOfficer, withState, type DealerFilter } from "./dealer-filter";
 import { ShareDialog, type PdfRequest } from "./share-dialog";
 import { balance, describeVoucher, dmy, dmyTime, money } from "./format";
 import { financialYear, yearStart } from "./statement";
 import type { LedgerDealerOption, LedgerResponse, LedgerRow, VoucherDetail } from "./types";
 
-interface View {
+interface View extends DealerFilter {
   dealerId: string;
   dealerName: string;
   /** "" means the default: the current financial year up to today. */
@@ -27,7 +29,7 @@ interface View {
   page: number;
   expanded: string[];
 }
-const EMPTY: View = { dealerId: "", dealerName: "", from: "", to: "", page: 1, expanded: [] };
+const EMPTY: View = { stateId: "", officerId: "", dealerId: "", dealerName: "", from: "", to: "", page: 1, expanded: [] };
 
 const indiaToday = () =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -56,6 +58,7 @@ function useRememberedView(userId: string) {
 export function DealerLedger({ userId }: { userId: string }) {
   const title = useLabel("dealer_ledger.title");
   const L = {
+    state: useLabel("dealer_ledger.state"), allStates: useLabel("dealer_ledger.all_states"), officer: useLabel("dealer_ledger.officer"), allOfficers: useLabel("dealer_ledger.all_officers"),
     dealer: useLabel("dealer_ledger.dealer"), choose: useLabel("dealer_ledger.choose"), search: useLabel("dealer_ledger.search"),
     from: useLabel("dealer_ledger.from"), to: useLabel("dealer_ledger.to"), share: useLabel("dealer_ledger.share"), sync: useLabel("dealer_ledger.sync"),
   };
@@ -69,10 +72,27 @@ export function DealerLedger({ userId }: { userId: string }) {
   const dealerId = view?.dealerId ?? "";
 
   // With one permitted dealer there is nothing to choose.
-  const first = useQuery({ ...dealerSearchQuery(""), enabled: !!view && !dealerId });
+  const list = useQuery(dealerListQuery);
+  const dealers = list.data?.dealers;
   React.useEffect(() => {
-    if (view && !view.dealerId && first.data?.total === 1) update({ dealerId: first.data.dealers[0].id, dealerName: first.data.dealers[0].name });
-  }, [view, first.data, update]);
+    if (view && !view.dealerId && dealers?.length === 1) update({ dealerId: dealers[0].id, dealerName: dealers[0].name });
+  }, [view, dealers, update]);
+
+  // State, officer and dealer narrow each other. A filter is offered only when there is more than one value to choose from.
+  const filter = React.useMemo(
+    () => validFilter(dealers ?? [], { stateId: view?.stateId ?? "", officerId: view?.officerId ?? "" }),
+    [dealers, view?.stateId, view?.officerId],
+  );
+  const states = React.useMemo(() => stateOptions(dealers ?? []), [dealers]);
+  const officers = React.useMemo(() => officerOptions(dealers ?? [], filter.stateId), [dealers, filter.stateId]);
+  const manyOfficers = React.useMemo(() => officerOptions(dealers ?? [], "").length > 1, [dealers]);
+  const shown = React.useMemo(() => dealers?.filter((d) => inFilter(d, filter)), [dealers, filter]);
+  const applyFilter = (next: DealerFilter) => {
+    const chosen = dealers?.find((d) => d.id === dealerId);
+    // A statement never stays open under filters its dealer does not match.
+    const close = !!dealerId && (!chosen || !inFilter(chosen, next));
+    update({ ...next, ...(close && { dealerId: "", dealerName: "", page: 1, expanded: [] }) });
+  };
 
   const ledgerKey = ["dealer-ledger", dealerId, from, to, view?.page ?? 1] as const;
   const ledger = useQuery({
@@ -80,13 +100,20 @@ export function DealerLedger({ userId }: { userId: string }) {
     queryFn: ({ signal }) =>
       api.get<LedgerResponse>(`/api/dealer-ledger/dealers/${encodeURIComponent(dealerId)}?from=${from}&to=${to}&page=${view?.page ?? 1}`, { signal }),
     enabled: !!dealerId,
-    refetchInterval: (query) => (query.state.data?.syncPending ? 10_000 : false),
-  });
-  const sync = useMutation({
-    mutationFn: () => api.post<{ queued: number }>("/api/dealer-ledger/sync", { from, to }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["dealer-ledger", dealerId] }),
+    // An open statement picks up each new Tally read by itself.
+    refetchInterval: (query) => (query.state.data?.syncPending ? 10_000 : query.state.data?.syncEnabled ? 60_000 : false),
   });
   const data = ledger.data;
+  const sync = useMutation({
+    mutationFn: async () => {
+      const asked = data?.canSync ? await api.post<{ queued: number; waiting: number }>("/api/dealer-ledger/sync", { dealerId, from, to }) : null;
+      await queryClient.invalidateQueries({ queryKey: ["dealer-ledger", dealerId] });
+      return asked;
+    },
+  });
+  // The last answer belongs to the statement it was asked for.
+  const resetSync = sync.reset;
+  React.useEffect(() => resetSync(), [resetSync, dealerId, from, to]);
 
   // Each date keeps the other in the same financial year, so past years can be opened in one step.
   const setFrom = (value: string) => {
@@ -111,10 +138,28 @@ export function DealerLedger({ userId }: { userId: string }) {
     <div className="space-y-4">
       <PageHeader title={title} pinned="desktop" />
       <div className="flex flex-wrap items-end gap-3">
+        {view && states.length > 1 && (
+          <div className="w-[calc(50%-0.375rem)] sm:w-44">
+            <div className="mb-1 text-xs font-medium text-muted-foreground">{L.state}</div>
+            <SearchableDropdown
+              options={[{ value: "", label: L.allStates }, ...states]} value={filter.stateId} onChange={(id) => applyFilter(withState(dealers!, filter, id))}
+              placeholder={L.allStates} searchPlaceholder="Search…" emptyText="No states" noMatchText="No match" ariaLabel={L.state} searchLabel={`Search ${L.state}`} className="h-9"
+            />
+          </div>
+        )}
+        {view && manyOfficers && (
+          <div className="w-[calc(50%-0.375rem)] sm:w-52">
+            <div className="mb-1 text-xs font-medium text-muted-foreground">{L.officer}</div>
+            <SearchableDropdown
+              options={[{ value: "", label: L.allOfficers }, ...officers]} value={filter.officerId} onChange={(id) => applyFilter(withOfficer(dealers!, filter, id))}
+              placeholder={L.allOfficers} searchPlaceholder="Search…" emptyText="No officers" noMatchText="No match" ariaLabel={L.officer} searchLabel={`Search ${L.officer}`} className="h-9"
+            />
+          </div>
+        )}
         <div className="w-full sm:w-80">
           <div className="mb-1 text-xs font-medium text-muted-foreground">{L.dealer}</div>
           {view
-            ? <DealerPicker value={dealerId} label={data?.dealer.name ?? view.dealerName} placeholder={L.choose} searchPlaceholder={L.search} onChange={choose} />
+            ? <DealerPicker dealers={shown} error={list.error ? (list.error as Error).message : null} onRetry={() => list.refetch()} value={dealerId} label={data?.dealer.name ?? view.dealerName} placeholder={L.choose} searchPlaceholder={L.search} onChange={choose} />
             : <div className="h-9 rounded-md border bg-muted/40" />}
         </div>
         <label className="w-[calc(50%-0.375rem)] text-xs font-medium text-muted-foreground sm:w-40">
@@ -131,17 +176,20 @@ export function DealerLedger({ userId }: { userId: string }) {
         >
           <Share2 className="mr-2 h-4 w-4" />{L.share}
         </Button>}
-        {data?.canSync && (
-          <Button variant="outline" disabled={sync.isPending || data.syncPending} onClick={() => sync.mutate()}>
-            <RefreshCw className={cn("mr-2 h-4 w-4", data.syncPending && "animate-spin")} />{L.sync}
+        {dealerId && (
+          <Button variant="outline" disabled={!data || sync.isPending || data.syncPending} onClick={() => sync.mutate()}>
+            <RefreshCw className={cn("mr-2 h-4 w-4", (sync.isPending || data?.syncPending) && "animate-spin")} />{L.sync}
           </Button>
         )}
       </div>
       {sync.isError && <p role="alert" className="text-sm text-destructive">{(sync.error as Error).message}</p>}
+      {sync.data && !sync.data.queued && !sync.data.waiting && !data?.syncPending && (
+        <p role="status" className="text-sm text-muted-foreground">Already up to date: this was read from Tally within the last 5 minutes.</p>
+      )}
 
       {!dealerId ? (
         <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
-          {first.data?.total === 0 ? "No dealers are assigned to you." : "Choose a dealer to see the account statement."}
+          {dealers?.length === 0 ? "No dealers are assigned to you." : "Choose a dealer to see the account statement."}
         </p>
       ) : ledger.isError ? (
         <div role="alert" className="space-y-2 rounded-md border border-destructive/40 p-4 text-sm">
@@ -216,8 +264,9 @@ function Profile({ data }: { data: LedgerResponse }) {
           </dl>
         </CardContent>
       </Card>
-      {(data.issues.length > 0 || data.syncPending || data.syncError) && (
+      {(data.issues.length > 0 || data.syncPending || data.syncError || !data.syncEnabled) && (
         <div role="status" className="space-y-1 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          {!data.syncEnabled && <p className="font-medium">Ledger reading from Tally is switched off on this website, so statements are not being updated.</p>}
           {data.issues.map((issue) => <p key={issue}>{issue}</p>)}
           {data.syncPending && <p>A Tally read is waiting or running on the office computer. This page updates when it finishes.</p>}
           {data.syncError && !data.syncPending && <p>The last Tally read failed ({data.syncError}).</p>}

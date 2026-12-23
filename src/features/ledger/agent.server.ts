@@ -195,24 +195,36 @@ async function claim(db: Tx, connection: Connection, now: Date, requestId: strin
   if (job && job.status !== "RUNNING") return { job: null };
   if (!job) {
     if (await db.tallyLedgerJob.findFirst({ where: { connectionId, status: "RUNNING" } })) return { job: null };
-    job = await db.tallyLedgerJob.findFirst({
+    const current = today.slice(0, 7);
+    const queued = await db.tallyLedgerJob.findMany({
       where: { connectionId, status: "QUEUED" },
       orderBy: [{ createdAt: "asc" }, { monthKey: "desc" }],
     });
+    // The open month never waits behind a long list of older months.
+    job = queued.find((j) => j.monthKey === current) ?? null;
     if (!job) {
-      const [months, recent] = await Promise.all([
+      const [months, recent, sales, daybook] = await Promise.all([
         db.tallyLedgerMonth.findMany({
           where: { connectionId },
-          select: { monthKey: true, throughDate: true, publishedAt: true },
+          select: { monthKey: true, throughDate: true, observedAt: true, publishedAt: true },
         }),
         db.tallyLedgerJob.findMany({
-          where: { connectionId, status: "FAILED", completedAt: { gt: new Date(+now - 30 * 60_000) } },
+          where: { connectionId, status: "FAILED", completedAt: { gt: new Date(+now - 15 * 60_000) } },
           select: { monthKey: true },
         }),
+        db.tallySalesSnapshot.findMany({ where: { connectionId }, select: { monthKey: true, observedAt: true } }),
+        db.tallyDaybookJob.findMany({
+          where: { connectionId, status: "SUCCEEDED", createdAt: { gt: new Date(+now - 24 * 60 * 60_000) } },
+          select: { monthKey: true, completedAt: true },
+        }),
       ]);
-      const month = nextLedgerMonth(today, now, months, new Set(recent.map((r) => r.monthKey)));
-      if (!month) return { job: null };
-      job = await db.tallyLedgerJob.create({ data: { connectionId, ...salesPeriod(month, today) } });
+      const othersRead = new Map<string, Date>();
+      for (const [month, at] of [...sales.map((s) => [s.monthKey, s.observedAt] as const), ...daybook.map((d) => [d.monthKey, d.completedAt] as const)])
+        if (at && at > (othersRead.get(month) ?? 0)) othersRead.set(month, at);
+      const month = nextLedgerMonth(today, now, months, new Set(recent.map((r) => r.monthKey)), othersRead);
+      if (month !== current) job = queued[0] ?? null;
+      if (!job && !month) return { job: null };
+      job ??= await db.tallyLedgerJob.create({ data: { connectionId, ...salesPeriod(month!, today) } });
     }
   }
   const leaseToken = randomBytes(32).toString("base64url");

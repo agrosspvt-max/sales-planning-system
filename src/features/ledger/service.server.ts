@@ -23,61 +23,45 @@ import {
   type Statement,
 } from "./statement";
 import { paise, toStored } from "./capture";
-import type { LedgerDealer, VoucherDetail } from "./types";
+import type { LedgerDealer, LedgerDealerOption, VoucherDetail } from "./types";
 
 export const OTHER_PARTY = "Another party account";
-const SEARCH_LIMIT = 30;
 
 /** Address parts in order, without repeating a town that is also its district. */
 const place = (...parts: (string | null)[]) => [...new Set(parts.map((p) => p?.trim()).filter(Boolean))].join(", ");
 
-export async function searchLedgerDealers(ctx: AuthContext, search: string) {
-  const scope = await ledgerDealerWhere(ctx);
-  const q = search.trim().slice(0, 100);
-  const like = { contains: q, mode: "insensitive" as const };
-  const where: Prisma.DealerWhereInput = q
-    ? {
-        AND: [
-          scope,
-          {
-            OR: [
-              { name: like },
-              { town: like },
-              { village: like },
-              { district: like },
-              { mobile: like },
-              { aliases: { some: { tallyName: like } } },
-              { assignments: { some: { effectiveTo: null, officer: { name: like } } } },
-            ],
-          },
-        ],
-      }
-    : scope;
-  const [dealers, total] = await Promise.all([
-    prisma.dealer.findMany({
-      where,
-      take: SEARCH_LIMIT,
-      orderBy: [{ name: "asc" }, { id: "asc" }],
-      select: { id: true, name: true, town: true, village: true, district: true, mobile: true, status: true },
-    }),
-    prisma.dealer.count({ where }),
-  ]);
+/** Every dealer the caller may see, with the current owner and state the screen filters by. */
+export async function listLedgerDealers(ctx: AuthContext): Promise<{ dealers: LedgerDealerOption[] }> {
+  const dealers = await prisma.dealer.findMany({
+    where: await ledgerDealerWhere(ctx),
+    orderBy: [{ name: "asc" }, { id: "asc" }],
+    select: {
+      id: true, name: true, town: true, village: true, district: true, mobile: true, status: true,
+      aliases: { select: { tallyName: true } },
+    },
+  });
   const owners = await getCurrentOwnerByDealer(dealers.map((d) => d.id));
   const officers = await prisma.user.findMany({
     where: { id: { in: [...new Set(owners.values())] } },
-    select: { id: true, name: true },
+    select: { id: true, name: true, group: { select: { id: true, name: true } } },
   });
-  const officerName = new Map(officers.map((o) => [o.id, o.name]));
+  const officerById = new Map(officers.map((o) => [o.id, o]));
   return {
-    total,
-    dealers: dealers.map((d) => ({
-      id: d.id,
-      name: d.name,
-      place: place(d.village, d.town, d.district),
-      mobile: d.mobile ?? "",
-      officer: officerName.get(owners.get(d.id) ?? "") ?? "Unassigned",
-      inactive: d.status === "INACTIVE",
-    })),
+    dealers: dealers.map((d) => {
+      const officer = officerById.get(owners.get(d.id) ?? "");
+      return {
+        id: d.id,
+        name: d.name,
+        place: place(d.village, d.town, d.district),
+        mobile: d.mobile ?? "",
+        officerId: officer?.id ?? "",
+        officer: officer?.name ?? "Unassigned",
+        stateId: officer?.group?.id ?? "",
+        state: officer?.group?.name ?? "",
+        tallyNames: d.aliases.map((a) => a.tallyName).filter((name) => name !== d.name),
+        inactive: d.status === "INACTIVE",
+      };
+    }),
   };
 }
 
@@ -396,26 +380,45 @@ async function voucherDetails(
   return out;
 }
 
-/** Queue Tally reads for the months a statement needs (administrators with Tally refresh rights). */
-export async function requestLedgerSync(ctx: AuthContext, range: { from: string; to: string }) {
-  assertTallyPermission(ctx, "refresh");
+/** Officers and managers share one office computer, so a month read this recently is not read again for them. */
+const FRESH = 5 * 60_000;
+
+/**
+ * The Refresh button. Officers and managers ask for the latest month of a statement they may see;
+ * administrators with Tally refresh rights ask for every month it needs.
+ */
+export async function requestLedgerSync(ctx: AuthContext, dealerId: string, range: { from: string; to: string }) {
+  const admin = isAdministrativeRole(ctx.role);
+  if (admin) assertTallyPermission(ctx, "refresh");
+  await assertDealerAccess(ctx, dealerId);
   if (!ledgerSyncEnabled()) throw new ApiError(409, LEDGER_DISABLED_MESSAGE);
   const { from, to, today } = checkedRange(range.from, range.to);
   const connection = await prisma.tallyConnection.findFirst({ where: { enabled: true }, select: { id: true } });
   if (!connection) throw new ApiError(409, "Set up the Tally connection first.");
+  const connectionId = connection.id;
   const first = [previousMonth(from.slice(0, 7)), COMPANY_YEAR.from.slice(0, 7)].sort()[1];
   const last = [to, today, COMPANY_YEAR.to].sort()[0];
   if (from > COMPANY_YEAR.to || last < COMPANY_YEAR.from)
     throw new ApiError(422, "The connected Tally company only holds April 2026 to March 2027.");
-  const months = monthsBetween(first + "-01", last);
-  const waiting = await prisma.tallyLedgerJob.findMany({
-    where: { connectionId: connection.id, monthKey: { in: months }, status: { in: ["QUEUED", "RUNNING"] } },
-    select: { monthKey: true },
-  });
-  const skip = new Set(waiting.map((j) => j.monthKey));
-  const data = months
-    .filter((m) => !skip.has(m))
-    .map((m) => ({ connectionId: connection.id, ...salesPeriod(m, today) }));
-  if (data.length) await prisma.tallyLedgerJob.createMany({ data });
-  return { queued: data.length };
+  const months = admin ? monthsBetween(first + "-01", last) : [last.slice(0, 7)];
+  return prisma.$transaction(async (db) => {
+    // Two people pressing Refresh together queue one read. Same lock as the connector's ledger channel.
+    await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"tally-ledger:" + connectionId}))`;
+    const [waiting, fresh] = await Promise.all([
+      db.tallyLedgerJob.findMany({
+        where: { connectionId, monthKey: { in: months }, status: { in: ["QUEUED", "RUNNING"] } },
+        select: { monthKey: true },
+      }),
+      admin
+        ? []
+        : db.tallyLedgerMonth.findMany({
+            where: { connectionId, monthKey: { in: months }, observedAt: { gt: new Date(Date.now() - FRESH) } },
+            select: { monthKey: true },
+          }),
+    ]);
+    const skip = new Set([...waiting, ...fresh].map((j) => j.monthKey));
+    const data = months.filter((m) => !skip.has(m)).map((m) => ({ connectionId, ...salesPeriod(m, today) }));
+    if (data.length) await db.tallyLedgerJob.createMany({ data });
+    return { queued: data.length, waiting: waiting.length };
+  }, { timeout: 15_000, maxWait: 10_000 });
 }

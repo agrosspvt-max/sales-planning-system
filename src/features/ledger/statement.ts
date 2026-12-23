@@ -127,7 +127,8 @@ export function buildStatement(input: {
   const opensBooks = Number(first.slice(5)) === FIRST_MONTH_OF_YEAR;
   const evidence = opensBooks ? first : previousMonth(first);
   const issues: string[] = [...problems];
-  if (!accounts.length && !problems.length) issues.push("No Tally ledger is captured for this dealer in the selected period.");
+  // With no month read at all, the missing months below say it better.
+  if (!accounts.length && !problems.length && captures.size) issues.push("No Tally ledger is captured for this dealer in the selected period.");
 
   const names = new Map(accounts.map((a) => [a.guid, a.name]));
   for (const key of [evidence, ...wanted])

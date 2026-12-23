@@ -1,7 +1,7 @@
 /** Turns an authorised dealer's statement into what the screen or the PDF needs. */
 import "server-only";
 import { type AuthContext } from "@/lib/http";
-import { assertAdminPermission, hasAdminPermission } from "@/features/accounts/permissions";
+import { assertAdminPermission, hasAdminPermission, isAdministrativeRole } from "@/features/accounts/permissions";
 import { ledgerSyncEnabled } from "@/features/tally/rollout";
 import { loadLedger, type LedgerData } from "./service.server";
 import { rupees } from "./capture";
@@ -55,7 +55,8 @@ export async function ledgerPage(
     syncPending: data.syncPending,
     syncError: data.syncError,
     canShare: ctx.role !== "CUSTOM_ADMIN" || hasAdminPermission(ctx, "dealerLedger", "export"),
-    canSync: ledgerSyncEnabled() && hasAdminPermission(ctx, "tallyConnection", "refresh"),
+    syncEnabled: ledgerSyncEnabled(),
+    canSync: ledgerSyncEnabled() && (!isAdministrativeRole(ctx.role) || hasAdminPermission(ctx, "tallyConnection", "refresh")),
   };
 }
 

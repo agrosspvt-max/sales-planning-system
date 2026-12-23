@@ -27,7 +27,7 @@ const status = async (work: Promise<unknown>) => work.then(() => 200, (e: { stat
 async function main() {
   const { prisma } = await import("@/lib/prisma");
   const { ledgerAgent } = await import("./agent.server");
-  const { loadLedger } = await import("./service.server");
+  const { loadLedger, requestLedgerSync, listLedgerDealers } = await import("./service.server");
   const { ledgerPage, ledgerPdf } = await import("./view.server");
   const tally = await import("@/features/tally/service.server");
 
@@ -118,6 +118,9 @@ async function main() {
   };
   const april = { from: "2026-04-01", to: "2026-04-30" };
   const pass = (name: string) => console.log("ok -", name);
+  // The open month is always offered first; a recent failure keeps it out of the way until section 7.
+  const thisMonth = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date()).slice(0, 7);
+  const parked = await prisma.tallyLedgerJob.create({ data: { connectionId: connection.id, monthKey: thisMonth, fromDate: `${thisMonth}-01`, throughDate: `${thisMonth}-01`, status: "FAILED", completedAt: new Date() } });
 
   // ---- 1. The ledger channel and the other channels do not wait for each other ----
   {
@@ -301,6 +304,55 @@ async function main() {
     const officer = await prisma.user.create({ data: { username: `so-${randomUUID()}`, name: "SO", passwordHash: "x", role: Role.SALES_OFFICER } });
     assert.equal(await status(ledgerPage({ userId: officer.id, role: Role.SALES_OFFICER, username: "so", groupId: null }, dealerAB.id, { ...april, page: 1 })), 403);
     pass("statements: missing, combined, renamed, ambiguous, page and PDF agree");
+  }
+  // ---- 7. The open month keeps pace with Sales and Daybook; who may press Refresh ----
+  {
+    await failJobs();
+    await prisma.tallyLedgerJob.deleteMany({ where: { id: parked.id } });
+    const ask = async () => (await agent({ action: "claim", requestId: randomUUID() })).job?.monthKey ?? null;
+    const end = async () => { await failJobs(); await prisma.tallyLedgerJob.deleteMany({ where: { connectionId: connection.id, monthKey: thisMonth, status: "FAILED" } }); };
+    await queue("2026-04");
+    assert.equal(await ask(), thisMonth, "a due open month goes before older queued months");
+    await end();
+
+    const minutes = (n: number) => new Date(Date.now() - n * 60_000);
+    const row = await prisma.tallyLedgerMonth.create({ data: { connectionId: connection.id, monthKey: thisMonth, fromDate: `${thisMonth}-01`, throughDate: `${thisMonth}-01`, observedAt: minutes(10), publishedAt: minutes(8), company: {} } });
+    await queue("2026-04");
+    assert.equal(await ask(), "2026-04", "not due yet, so the queue moves on");
+    await end();
+    const daybook = await prisma.tallyDaybookJob.create({ data: { connectionId: connection.id, monthKey: thisMonth, fromDate: `${thisMonth}-01`, throughDate: `${thisMonth}-01`, status: "SUCCEEDED", completedAt: minutes(1) } });
+    assert.equal(await ask(), thisMonth, "a newer Daybook read brings the ledger along");
+    await end();
+    await prisma.tallyDaybookJob.delete({ where: { id: daybook.id } });
+    await prisma.tallySalesSnapshot.create({ data: { connectionId: connection.id, monthKey: thisMonth, fromDate: `${thisMonth}-01`, throughDate: `${thisMonth}-01`, observedAt: minutes(2), sourceHash: "x", jobId: randomUUID(), summary: {} } });
+    assert.equal(await ask(), thisMonth, "and so does a newer Sales read");
+    await end();
+
+    const person = (role: Role) => prisma.user.create({ data: { username: `u-${randomUUID()}`, name: "U", passwordHash: "x", role } });
+    const [so, stranger] = await Promise.all([person(Role.SALES_OFFICER), person(Role.SALES_OFFICER)]);
+    const mine = await dealer("Refresh Agro");
+    await prisma.dealerAssignment.create({ data: { dealerId: mine.id, officerId: so.id, effectiveFrom: minutes(60) } });
+    const as = (user: { id: string }) => ({ userId: user.id, role: Role.SALES_OFFICER, username: "so", groupId: null });
+    const year = { from: "2026-04-01", to: `${thisMonth}-01` };
+    const waiting = () => prisma.tallyLedgerJob.findMany({ where: { connectionId: connection.id, status: "QUEUED" }, select: { monthKey: true } });
+    assert.deepEqual((await listLedgerDealers(as(so))).dealers.map((d) => d.id), [mine.id]);
+    assert.equal(await status(requestLedgerSync(as(stranger), mine.id, year)), 403, "not for someone else's dealer");
+    const presses = await Promise.all([1, 2, 3].map(() => requestLedgerSync(as(so), mine.id, year)));
+    assert.equal(presses.reduce((n, p) => n + p.queued, 0), 1, "pressing together queues one read");
+    assert.deepEqual(await waiting(), [{ monthKey: thisMonth }], "an officer asks for the latest month only");
+    await end();
+    await prisma.tallyLedgerMonth.update({ where: { id: row.id }, data: { observedAt: minutes(2) } });
+    assert.deepEqual(await requestLedgerSync(as(so), mine.id, year), { queued: 0, waiting: 0 }, "just read, so nothing to ask for");
+    assert.ok((await requestLedgerSync(admin, mine.id, year)).queued >= 1, "an administrator can re-read every month");
+    await end();
+    const page = await ledgerPage(as(so), mine.id, { ...year, page: 1 });
+    assert.deepEqual([page.syncEnabled, page.canSync], [true, true]);
+    process.env.TALLY_LEDGER_SYNC_ENABLED = "false";
+    const off = await ledgerPage(as(so), mine.id, { ...year, page: 1 });
+    assert.deepEqual([off.syncEnabled, off.canSync], [false, false]);
+    assert.equal(await status(requestLedgerSync(as(so), mine.id, year)), 409);
+    process.env.TALLY_LEDGER_SYNC_ENABLED = "true";
+    pass("open month keeps pace with Sales and Daybook; Refresh is scoped and throttled");
   }
   await prisma.$disconnect();
   console.log("ledger integration tests passed");

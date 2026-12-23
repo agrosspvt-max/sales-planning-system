@@ -18,7 +18,13 @@ export interface LedgerDealerOption {
   name: string;
   place: string;
   mobile: string;
+  /** The current owner and their state; ids are "" when there is none. */
+  officerId: string;
   officer: string;
+  stateId: string;
+  state: string;
+  /** Names the dealer has in Tally, for searching. */
+  tallyNames: string[];
   inactive: boolean;
 }
 
@@ -55,6 +61,9 @@ export interface LedgerResponse {
   syncPending: boolean;
   syncError: string | null;
   canShare: boolean;
+  /** Whether this website accepts ledger months from Tally at all. */
+  syncEnabled: boolean;
+  /** Whether Refresh may ask the office computer for a new read; otherwise it only reloads the page's data. */
   canSync: boolean;
 }
 

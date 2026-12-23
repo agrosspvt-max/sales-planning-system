@@ -6,6 +6,7 @@ import { buildStatement as build, formatAmount, formatBalance, monthsBetween, pr
 import { ledgerLines, paise, validateLedgerCapture, type LedgerCapture } from "./capture";
 import { resolveAccounts, type LinkedNames } from "./accounts";
 import { nextLedgerMonth } from "./schedule";
+import { inFilter, NONE, officerOptions, searchDealers, stateOptions, validFilter, withOfficer, withState } from "./dealer-filter";
 import { statementPdf, type PdfInput } from "./pdf";
 import { mayEnterPage, moduleForPage } from "@/features/accounts/permissions";
 import { apiPermission } from "@/features/accounts/route-permissions";
@@ -108,8 +109,9 @@ const today = "2026-12-23";
 {
   const s = build({ from: "2025-04-01", to: "2026-03-31", today, accounts: [], months: [], lines: [] });
   assert.equal(s.opening, null);
-  assert.match(s.issues[0], /No Tally ledger is captured/);
-  assert.equal(s.issues[1], "April 2025 to March 2026 have not been synced from Tally.");
+  assert.deepEqual(s.issues, ["April 2025 to March 2026 have not been synced from Tally."], "one plain message when nothing has been read");
+  const partly = buildStatement({ from: "2026-04-01", to: "2026-04-30", today, months: [april], lines: [], accounts: [] } as unknown as Parameters<typeof buildStatement>[0]);
+  assert.match(partly.issues[0], /No Tally ledger is captured/);
 }
 
 // ---- Every linked account must be present in every month the statement needs ----
@@ -250,7 +252,7 @@ assert.throws(() => validateLedgerCapture(capture, { ...jobContext, anchorGuid: 
 // Scheduling: the open month, then months never read, then stale closed months.
 {
   const at = new Date("2026-06-10T06:00:00Z");
-  const saved = (monthKey: string, throughDate: string, minutesAgo: number) => ({ monthKey, throughDate, publishedAt: new Date(+at - minutesAgo * 60_000) });
+  const saved = (monthKey: string, throughDate: string, minutesAgo: number) => ({ monthKey, throughDate, observedAt: new Date(+at - minutesAgo * 60_000), publishedAt: new Date(+at - minutesAgo * 60_000) });
   assert.equal(nextLedgerMonth("2026-06-10", at, [], new Set()), "2026-06");
   assert.equal(nextLedgerMonth("2026-06-10", at, [saved("2026-06", "2026-06-10", 5)], new Set()), "2026-05");
   const all = [saved("2026-06", "2026-06-10", 5), saved("2026-05", "2026-05-31", 60), saved("2026-04", "2026-04-30", 60)];
@@ -259,6 +261,17 @@ assert.throws(() => validateLedgerCapture(capture, { ...jobContext, anchorGuid: 
   assert.equal(nextLedgerMonth("2026-06-10", at, [all[0], all[1], saved("2026-04", "2026-04-30", 1500)], new Set()), "2026-04");
   assert.equal(nextLedgerMonth("2026-06-10", at, [], new Set(["2026-06"])), "2026-05");
   assert.equal(nextLedgerMonth("2026-03-10", at, [], new Set()), null);
+
+  // The open month keeps pace with Aging, Sales and Daybook: every 15 minutes, or as soon as one of them is ahead.
+  const next = (minutesAgo: number, others: [string, number][] = [], rest = all.slice(1)) =>
+    nextLedgerMonth("2026-06-10", at, [saved("2026-06", "2026-06-10", minutesAgo), ...rest], new Set(), new Map(others.map(([m, ago]) => [m, new Date(+at - ago * 60_000)])));
+  assert.equal(next(14), null);
+  assert.equal(next(15), "2026-06");
+  assert.equal(next(8, [["2026-06", 1]]), "2026-06", "Sales or Daybook read after the ledger");
+  assert.equal(next(8, [["2026-06", 9]]), null, "the ledger is already newer");
+  assert.equal(next(4, [["2026-06", 1]]), null, "rests five minutes after a read");
+  assert.equal(next(4, [["2026-06", 1]], [saved("2026-05", "2026-05-31", 60)]), "2026-04", "the rest lets a missing month in");
+  assert.equal(next(4, [["2026-04", 1]]), "2026-04", "a closed month refreshed elsewhere follows");
 }
 
 // Access to the page and its API.
@@ -322,5 +335,32 @@ const input: PdfInput = {
   assert.ok(!pdfText({ ...input, details: new Map() }).join("\n").includes("SAMPLE PRODUCT"), "collapsed rows stay compact");
   const partial = pdfText({ ...input, issues: ["May 2026 has not been synced from Tally."], closing: null }).join("\n");
   assert.ok(partial.includes("INCOMPLETE STATEMENT") && partial.includes("May 2026") && partial.includes("Not available"));
+}
+
+// Linked filters: State narrows officers and dealers, an officer narrows dealers and brings their state.
+{
+  const d = (id: string, state: string, officer: string, extra = {}) => ({
+    id, name: `Dealer ${id}`, place: "Sample Town", mobile: "", officerId: officer && `o-${officer}`, officer: officer || "Unassigned",
+    stateId: state && `s-${state}`, state, tallyNames: [] as string[], inactive: false, ...extra,
+  });
+  const all = [d("1", "UP", "Asha"), d("2", "UP", "Bina"), d("3", "MP", "Chand", { tallyNames: ["OLD SAMPLE NAME"] }), d("4", "", "", { inactive: true }), d("5", "MP", "Chand"), d("6", "", "Dev")];
+  const none = { stateId: "", officerId: "" };
+  const ids = (f: typeof none) => all.filter((x) => inFilter(x, f)).map((x) => x.id).join("");
+  assert.deepEqual(stateOptions(all).map((o) => o.label), ["MP", "UP", "No state"]);
+  assert.deepEqual(officerOptions(all, "").map((o) => o.label), ["Asha", "Bina", "Chand", "Dev", "Unassigned"]);
+  assert.deepEqual(officerOptions(all, "s-UP").map((o) => o.label), ["Asha", "Bina"]);
+  assert.deepEqual(officerOptions(all, NONE).map((o) => o.label), ["Dev", "Unassigned"]);
+  assert.equal(ids(none), "123456", "no filter hides no dealer, inactive and unassigned included");
+  assert.equal(ids({ stateId: "s-UP", officerId: "" }), "12");
+  assert.equal(ids({ stateId: "", officerId: NONE }), "4");
+  assert.deepEqual(withOfficer(all, none, "o-Chand"), { stateId: "s-MP", officerId: "o-Chand" });
+  assert.deepEqual(withOfficer(all, { stateId: "s-MP", officerId: "o-Chand" }, ""), { stateId: "s-MP", officerId: "" });
+  assert.deepEqual(withState(all, { stateId: "s-MP", officerId: "o-Chand" }, "s-UP"), { stateId: "s-UP", officerId: "" });
+  assert.deepEqual(withState(all, { stateId: "s-MP", officerId: "o-Chand" }, ""), { stateId: "", officerId: "o-Chand" });
+  assert.deepEqual(validFilter(all, { stateId: "s-gone", officerId: "o-gone" }), none);
+  assert.deepEqual(searchDealers(all, " sample old ").map((x) => x.id), ["3"], "words in any order, Tally names included");
+  assert.deepEqual(searchDealers(all, "chand").map((x) => x.id), ["3", "5"]);
+  assert.equal(searchDealers(all, "  ").length, 6);
+  assert.equal(searchDealers(all, "nothing").length, 0);
 }
 console.log("ledger tests passed");

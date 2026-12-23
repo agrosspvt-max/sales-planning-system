@@ -625,7 +625,7 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
         </div>
       )}
       <div className="w-max min-w-full rounded-lg border bg-background">
-        <Table stickyFirstColumn stickyHeader externalScroll>
+        <Table stickyFirstColumn stickyHeader stickyFooter externalScroll>
           {/* Excel-style sections (visual only — column ORDER reflows to the business layout; data,
               fields and calculations are unchanged). */}
           <SectionColgroup leading={1} sections={monthSections} />
@@ -754,7 +754,7 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
               );
             })}
           </TableBody>
-          <tfoot className="sticky bottom-0 z-[1] bg-muted/40 shadow-[0_-1px_0_hsl(var(--border))]">
+          <tfoot>
             <TableRow className="bg-muted/40 font-semibold hover:bg-muted/40">
               <TableCell>Total</TableCell>
               <TableCell className="text-right tabular-nums">{money(totals.outstanding)}</TableCell>
@@ -772,7 +772,7 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
               <TableCell className="text-right tabular-nums">{money(totals.monthTotal)}</TableCell>
               <TableCell className="text-right tabular-nums">{money(totals.srCr)}</TableCell>
               <TableCell className="text-right tabular-nums">{money(totals.liveRecovery)}</TableCell>
-              <TableCell className={cn("text-right tabular-nums font-bold", ACTUAL_TOTAL_HEAD)}>{money(totals.actualRunningRecovery)}</TableCell>
+              <TableCell className={cn("text-right tabular-nums font-bold", ACTUAL_TOTAL_HEAD, "!bg-emerald-100 dark:!bg-emerald-950")}>{money(totals.actualRunningRecovery)}</TableCell>
               <TableCell />
             </TableRow>
           </tfoot>
@@ -1050,7 +1050,7 @@ function WeekGrid({ detail, visibleDealers, weekNo, editable, canSubmit, onSaved
       )}
       {submitMut.error && <p role="alert" className="sticky left-0 text-right text-xs text-destructive">{(submitMut.error as Error).message}</p>}
       <div className="w-max min-w-full rounded-lg border bg-background">
-        <Table stickyFirstColumn stickyHeader externalScroll>
+        <Table stickyFirstColumn stickyHeader stickyFooter externalScroll>
           <SectionColgroup leading={1} sections={weekSections} />
           <TableHeader>
             <LabelSectionHeaderRow leading={1} sections={weekSections} />
@@ -1100,7 +1100,7 @@ function WeekGrid({ detail, visibleDealers, weekNo, editable, canSubmit, onSaved
               );
             })}
           </TableBody>
-          <tfoot className="sticky bottom-0 z-[1] bg-muted/40 shadow-[0_-1px_0_hsl(var(--border))]">
+          <tfoot>
             <TableRow className="bg-muted/40 font-semibold hover:bg-muted/40">
               <TableCell>Total</TableCell>
               <TableCell />

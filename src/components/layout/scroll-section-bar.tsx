@@ -44,7 +44,7 @@ export function useScrollUpReveal(sentinel: RefObject<HTMLElement | null>) {
  */
 export function ScrollSectionBar({ visible, children }: { visible: boolean; children: React.ReactNode }) {
   return (
-    <div className="sticky top-0 z-30 h-0">
+    <div data-section-bar className="sticky top-0 z-30 h-0">
       <div
         aria-hidden={!visible}
         className={cn(

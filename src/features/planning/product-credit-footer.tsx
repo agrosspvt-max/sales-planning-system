@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { ChevronDown, ChevronRight, MinusCircle } from "lucide-react";
-import { TableCell, TableRow } from "@/components/ui/table";
+import { TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { ProductCreditSummary } from "./product-credit-summary";
 import { useLabelResolver } from "@/features/labels/label-ui";
@@ -46,7 +46,18 @@ export function ProductCreditFooter({
       ]
     : [];
   return (
-    <tfoot>
+    <>
+    {/* The explanation scrolls with the rows: pinned, it covered the totals. */}
+    {summary?.applied && summary.reason && (
+      <TableBody>
+        <TableRow>
+          <TableCell colSpan={columns.length + 1} className="py-2 text-xs text-muted-foreground">
+            <p role="status">{summary.reason}</p>
+          </TableCell>
+        </TableRow>
+      </TableBody>
+    )}
+    <tfoot data-stacked={rows.length > 0 || undefined}>
       <TableRow className="bg-muted/20 text-xs text-muted-foreground">
         <TableCell className="py-1.5">
           <button
@@ -135,13 +146,7 @@ export function ProductCreditFooter({
           ))}
         </TableRow>
       ))}
-      {summary?.applied && summary.reason && (
-        <TableRow>
-          <TableCell colSpan={columns.length + 1} className="py-2 text-xs text-muted-foreground">
-            <p role="status">{summary.reason}</p>
-          </TableCell>
-        </TableRow>
-      )}
     </tfoot>
+    </>
   );
 }

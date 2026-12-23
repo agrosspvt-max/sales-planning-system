@@ -166,9 +166,9 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
   return (
     // Lock the viewport: the shell fills the screen and hides overflow, so each region
     // below owns its own scroll instead of the whole document body scrolling as one.
-    <div className="flex h-screen overflow-hidden bg-muted/20">
-      {/* Desktop sidebar — its own surface tokens + independent scroll (height: 100vh). */}
-      <aside className={cn("hidden h-screen w-64 shrink-0 overflow-y-auto border-r border-sidebar-border bg-sidebar text-sidebar-foreground", !sidebarHidden && "lg:block")}>
+    <div className="screen-height flex overflow-hidden bg-muted/20">
+      {/* Desktop sidebar — its own surface tokens + independent scroll (screen height). */}
+      <aside className={cn("screen-height hidden w-64 shrink-0 overflow-y-auto border-r border-sidebar-border bg-sidebar text-sidebar-foreground", !sidebarHidden && "lg:block")}>
         {sidebar}
       </aside>
 
@@ -182,7 +182,7 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
         </div>
       )}
 
-      <div className="flex h-screen min-w-0 flex-1 flex-col">
+      <div className="screen-height flex min-w-0 flex-1 flex-col">
         {/* Global header — always visible. Never scrolls; the content region does. */}
         <header className="flex h-14 shrink-0 items-center justify-between border-b bg-background px-4">
           <div className="flex items-center gap-2">

@@ -249,6 +249,8 @@ for (const state of [unknown, mismatch, withPending]) {
   const html = renderToStaticMarkup(<table><ReasonFooter columns={getProductPlanColumns(false)} totals={[]} summary={state} onOpenCredits={() => {}} /></table>);
   assert.ok(html.includes('role="status"'), "unavailable or pending totals explain the reason next to the footer");
   assert.ok(html.includes(state.reason!));
+  assert.ok(html.indexOf(state.reason!) < html.indexOf("<tfoot"), "the reason scrolls with the rows instead of covering the pinned totals");
+  assert.ok(html.includes("data-stacked"), "a footer with several rows is pinned as one block");
 }
 assert.equal(withPending.dealers.find(dealer => dealer.dealerId === "a")?.actualNbv, 13.5, "another dealer's known NBV stays available");
 assert.equal(dealerFinancialTotals(withPending.dealers).actualNbvAvailable, false);

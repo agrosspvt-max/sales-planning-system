@@ -18,14 +18,14 @@ export function GroupDealerPlan({ rows, options, periodLabel, dealerId, onDealer
   const mixed = products.some(row => (row.actualUnits?.length ?? 0) > 1);
   const mixedSeason = products.some(row => (row.seasonUnits?.length ?? 0) > 1);
   const format = (value: number, i: number) => i >= 8 ? formatCurrency(value) : value.toLocaleString("en-IN", { maximumFractionDigits: 6 });
-  return <div className="space-y-3">
+  return <div className="phone-flow space-y-3">
     <div className="flex flex-wrap items-center gap-3">
       <label htmlFor="duration-dealer" className="text-sm">{t("territory.filter.dealer")}</label>
       <NativeSelect id="duration-dealer" aria-label="Dealer Plan dealer" dealerOptions className="w-80" placeholder="Choose Dealer…" value={selected} onChange={event => onDealerChange(event.target.value)} options={dealers.map(dealer => ({ value: dealer.id, label: dealer.name }))} />
       <span className="text-sm text-muted-foreground">{periodLabel}</span>
     </div>
     <p className="text-xs text-muted-foreground">Read-only. Duration columns use the selected months. Remaining = Season Qty − Planned (All Months); Pending = Season Qty − Season Sales; Pending (Duration) = Duration Plan − Duration Sales.</p>
-    <div className="max-h-[65vh] overflow-auto rounded-lg border bg-background">
+    <div className="phone-flow-table max-h-[65vh] overflow-auto rounded-lg border bg-background">
       <Table stickyFirstColumn stickyHeader externalScroll aria-label="Dealer duration plan">
         <TableHeader><TableRow><TableHead className="min-w-48">{t("territory.col.product")}</TableHead>{durationColumns.map(column => <TableHead key={column.labelKey} className="min-w-28 text-right">{t(column.labelKey)}</TableHead>)}</TableRow></TableHeader>
         <TableBody>{products.length ? products.map(row => <TableRow key={row.productId}>

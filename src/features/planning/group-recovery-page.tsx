@@ -151,9 +151,9 @@ export function GroupRecovery({ optionsLoading = false, stateIds = [], stateLabe
     </button>,
   }));
 
-  return <div className="space-y-3">
+  return <div className="phone-flow space-y-3">
     {toolbarTarget ? createPortal(toolbar, toolbarTarget) : <div className="flex flex-wrap gap-2">{toolbar}</div>}
-    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+    <div className="phone-menu-row-low flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <OfficersBadge officers={data.officers} />
       <span>{data.seasonName} · {data.monthName}{view === "week" && ` · ${weekName(weekNo)}`} · {planNames}</span>
       {extraCount > 0 && <button type="button" className="text-primary underline" onClick={resetFilters}>{label("territory.action.resetFilters")}</button>}
@@ -162,8 +162,8 @@ export function GroupRecovery({ optionsLoading = false, stateIds = [], stateLabe
     {isPlaceholderData && (keepPrevious ? <StaleStatus shown={shownSelection} requested={requestedSelection} />
       : <LoadingStatus>Loading recovery · {requestedSelection}…</LoadingStatus>)}
     {isError && <p role="alert" className="text-sm text-destructive">Couldn’t update recovery. <button type="button" className="underline" onClick={() => void refetch()}>Try again</button></p>}
-    {isPlaceholderData && !keepPrevious ? <RecoveryTableLoading /> : <StaleRegion stale={isPlaceholderData}>{officers.length ? (
-      <div className="overflow-auto rounded-lg border bg-background">
+    {isPlaceholderData && !keepPrevious ? <RecoveryTableLoading /> : <StaleRegion stale={isPlaceholderData} className="phone-flow">{officers.length ? (
+      <div className="phone-flow-table overflow-auto rounded-lg border bg-background">
         <TerritoryRecoverySummary officers={officers} weekCount={data.weekCount}
           seasonal={data.wholeSeason} weekNo={view === "week" ? weekNo : undefined} />
       </div>

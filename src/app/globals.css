@@ -234,6 +234,67 @@
     z-index: 5;
     box-shadow: inset -1px 0 0 hsl(var(--border)), inset 0 1px 0 hsl(var(--border));
   }
+  /* A footer with several rows is pinned as one block: pinning each cell would put every row on the same spot. */
+  .sticky-foot tfoot[data-stacked] {
+    position: sticky;
+    bottom: var(--table-footer-bottom, 0px);
+    z-index: 4;
+  }
+  .sticky-foot tfoot[data-stacked] td {
+    bottom: auto;
+  }
+}
+
+/* The visible screen: on phones 100vh also counts the strip behind the browser's toolbar. The first line serves old browsers. */
+.screen-height {
+  height: 100vh;
+  height: 100dvh;
+}
+
+/*
+ * Phones (upright or sideways): a report with filters above its table scrolls as one screen-high area, like the planning
+ * grids, so the pinned Total is on screen without first scrolling past the filters. Wrappers marked "phone-flow" grow
+ * with a wide table and everything else in them stays put sideways. Larger screens keep the table in its own box.
+ */
+@media (max-width: 767.98px), (max-height: 499.98px) {
+  .phone-scroll {
+    height: calc(100dvh - 5.5rem);
+    overflow: auto;
+    container-type: inline-size;
+  }
+  .phone-scroll .phone-flow {
+    width: max-content;
+    min-width: 100%;
+  }
+  .phone-scroll > :not(.phone-flow),
+  .phone-scroll .phone-flow > :not(.phone-flow, .phone-flow-table) {
+    position: sticky;
+    left: 0;
+    width: 100cqw;
+  }
+  .phone-scroll .phone-flow-table {
+    width: max-content;
+    min-width: 100%;
+    max-height: none;
+    overflow: visible;
+  }
+  /* Rows with drop-down menus sit above the table's pinned cells. */
+  .phone-scroll .phone-flow > .phone-menu-row { z-index: 20; }
+  .phone-scroll .phone-flow > .phone-menu-row-low { z-index: 19; }
+  /* The page header's full-bleed margins would be cut off inside a scrolling area. */
+  .phone-scroll > .phone-page-header > * { margin: 0 0 0.5rem; }
+  /* Three pinned rows would cover the column names on a phone: only the last one (Net Sales) stays pinned. */
+  .sticky-foot tfoot[data-stacked] {
+    position: static;
+  }
+  .sticky-foot tfoot[data-stacked] tr:last-child td {
+    bottom: var(--table-footer-bottom, 0px);
+  }
+  /* While the "where am I" bar is showing, the column names pin below it. */
+  .phone-scroll:has(> [data-section-bar] [aria-hidden="false"]) .sticky-head thead tr:last-child th { top: 2.25rem; }
+}
+@media (min-width: 768px) and (max-height: 499.98px) {
+  .phone-scroll { height: calc(100dvh - 6.5rem); }
 }
 
 /*

@@ -16,7 +16,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: NO_FLASH_SCRIPT }} />
       </head>
-      <body className="h-screen overflow-hidden antialiased">
+      <body className="screen-height overflow-hidden antialiased">
         <Providers>{children}</Providers>
       </body>
     </html>

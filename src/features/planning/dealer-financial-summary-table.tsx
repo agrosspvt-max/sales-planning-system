@@ -61,7 +61,7 @@ export function DealerFinancialSummaryTable({
 
   return (
     <div className={cn("rounded-lg border bg-background", externalScroll && !scrollBox && "w-max min-w-full",
-      scrollBox && "max-h-[calc(100dvh-14rem)] overflow-auto")}>
+      scrollBox && "phone-flow-table max-h-[calc(100dvh-14rem)] overflow-auto")}>
       <Table stickyFirstColumn stickyHeader={externalScroll || scrollBox} stickyFooter={externalScroll || scrollBox} externalScroll={externalScroll || scrollBox}>
         <TableHeader>
           <TableRow>

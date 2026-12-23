@@ -142,8 +142,8 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
   };
   const activeTab = tabs.find(item => item.key === tab) ?? tabs[0];
   const activeMode = MODES.find(item => item.key === mode) ?? MODES[0];
-  return <div className="space-y-4">
-    <div ref={headerRef}>
+  return <div className={cn("space-y-4", tab !== "quality" && "phone-scroll")}>
+    <div ref={headerRef} className="phone-page-header">
       <PageHeader pinned={false} crumbs={access.isAdmin ? [TEAM_DIRECTORY_CRUMB, { label: groupName }, { label: "Territory Plan" }]
         : [{ label: "Planning" }, { label: "Sales Planning", href: "/planning/sales" }, { label: groupName }, { label: "Territory Plan" }]}
         title={<span className="sr-only">{`${selectedStateLabel} — Territory Plan`}</span>}>
@@ -163,10 +163,10 @@ export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recov
       {tabs.map(item => <button key={item.key} id={`territory-tab-${item.key}`} type="button" aria-pressed={tab === item.key} onClick={() => setTab(item.key)} className={cn("border-b-2 px-3 py-2 text-sm font-medium transition-colors",tab === item.key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>{t(item.labelKey)}</button>)}
     </div>
     <TabHelp k={TAB_HELP[tab]} />
-    <section className="space-y-4" aria-labelledby={`territory-tab-${tab}`}>
+    <section className="phone-flow space-y-4" aria-labelledby={`territory-tab-${tab}`}>
       {qualityOpened && <div hidden={tab !== "quality"}><RecoveryQualityView key={groupId} initialState={groupId} shared={qualityShared} /></div>}
       {tab !== "quality" && <>
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Report filters">
+      <div className="phone-menu-row flex flex-wrap items-center gap-2" role="group" aria-label="Report filters">
         <details className="relative">
           <summary className="max-w-52 cursor-pointer truncate rounded-md border bg-background px-3 py-2 text-sm">{t("territory.action.states")}: {selectedStateLabel}</summary>
           <div className="absolute left-0 z-30 mt-1 min-w-48 rounded-md border bg-background p-3 shadow-lg">
@@ -444,9 +444,9 @@ function GroupSalesPlan({ optionsLoading = false, stateIds, stateLabel, periodQu
         </Button>}
   </>;
   return (
-    <div className="space-y-3">
+    <div className="phone-flow space-y-3">
       {toolbarTarget ? createPortal(toolbar,toolbarTarget) : <div className="flex flex-wrap gap-2">{toolbar}</div>}
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <div className="phone-menu-row-low flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <OfficersBadge officers={data.officers}/><span>{plansLabel}</span>
         {categoryFilter && <button className="rounded-full border px-2 py-1" aria-label="Remove category filter" onClick={()=>setCategoryFilter("")}>{categories.find(category=>category.id===categoryFilter)?.name ?? t("territory.row.uncategorized")} ×</button>}
         {extraCount>0&&<button className="text-primary underline" onClick={resetFilters}>{t("territory.action.resetFilters")}</button>}
@@ -477,7 +477,7 @@ function GroupSalesPlan({ optionsLoading = false, stateIds, stateLabel, periodQu
       {dealerView && data.dealerSummaryLayout === "month" && <p className="text-xs text-muted-foreground">{data.openingBalanceAvailable===false ? "Season pending is unavailable because no configured season covers this month." : "Season pending is the opening balance: seasonal target less net actuals through the previous month’s last date."}</p>}
       {isPlaceholderData && !keepPrevious ? (
         <TerritoryTableLoading />
-      ) : <StaleRegion stale={isPlaceholderData}>{dealerPlanView ? (
+      ) : <StaleRegion stale={isPlaceholderData} className="phone-flow">{dealerPlanView ? (
         <GroupDealerPlan options={data.dealerOptions ?? []} dealerId={planDealerId} onDealerChange={setPlanDealerId} rows={(data.dealerProducts ?? []).filter(row => !(row.nbvPending && categoryFilter) && matchesCategoryFilter(row.nbvPercent, categoryFilter, categories))} periodLabel={`${selectedPeriodLabel} · ${data.seasonName}`} />
       ) : dealerView ? (
         <DealerFinancialSummaryTable
@@ -498,8 +498,9 @@ function GroupSalesPlan({ optionsLoading = false, stateIds, stateLabel, periodQu
         <div className="rounded-lg border bg-background p-10 text-center text-sm text-muted-foreground">No sales or plan data for this selection.</div>
       ) : (
         // The table scrolls inside its own box (both directions) so the page header, filters and tabs
-        // stay put; the column headings, Product column and totals stay pinned inside it.
-        <div className="max-h-[calc(100dvh-14rem)] overflow-auto rounded-lg border bg-background">
+        // stay put; the column headings, Product column and totals stay pinned inside it. On phones the
+        // whole page is that box (see "phone-scroll" in globals.css).
+        <div className="phone-flow-table max-h-[calc(100dvh-14rem)] overflow-auto rounded-lg border bg-background">
           <Table stickyFirstColumn stickyHeader stickyFooter externalScroll>
             <TableHeader>
               {/* Grouping row: SEASON BASELINE never changes with the period; THIS PERIOD + FINANCIALS do. */}

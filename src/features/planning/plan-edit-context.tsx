@@ -6,7 +6,7 @@ import { DealerMarkerScope } from "@/features/dealers/dealer-name-ui";
 import { api } from "@/lib/api-client";
 import { figuresForMode, isQuantityMode, type FlexFigures, type PlanningMode } from "@/lib/calc";
 import { seasonalSeedValue } from "@/lib/seasonal-line";
-import { AfterLeavingSave, writeSavedPlan } from "./leaving-saves";
+import { AfterLeavingSave, rereadPlan, writeSavedPlan } from "./leaving-saves";
 import { useAutosaveMap } from "./use-autosave-map";
 import type { AdminChange } from "./admin-edit-ui";
 import type { PlanDetail, PlanLineDetail, PackSizeColumn } from "./types";
@@ -97,6 +97,19 @@ export interface PlanEditContextValue {
 
 const Ctx = createContext<PlanEditContextValue | null>(null);
 
+/** The editable numbers of a loaded seasonal plan. */
+function seasonalValues(detail: PlanDetail): ValueMap {
+  const map: ValueMap = {};
+  for (const d of detail.dealers) {
+    for (const l of d.lines) {
+      const packs: Record<string, number> = {};
+      for (const { id } of detail.packSizes) packs[id] = l.packs[id] ?? 0;
+      map[key(d.dealerId, l.productId)] = { packs, value: seedValue(l, detail.seasonalMode) };
+    }
+  }
+  return map;
+}
+
 const linesUrl = (planId: string) => `/api/planning/season-plans/${planId}/lines`;
 
 export function PlanEditProvider(props: { detail: PlanDetail; children: React.ReactNode }) {
@@ -120,17 +133,7 @@ function PlanEditor({ detail, children }: { detail: PlanDetail; children: React.
   const [adminError, setAdminError] = useState<string | null>(null);
   const packNameById = useMemo(() => new Map(packColumns.map((p) => [p.id, p.name] as const)), [packColumns]);
 
-  const initial = useMemo<ValueMap>(() => {
-    const map: ValueMap = {};
-    for (const d of detail.dealers) {
-      for (const l of d.lines) {
-        const packs: Record<string, number> = {};
-        for (const id of packIds) packs[id] = l.packs[id] ?? 0;
-        map[key(d.dealerId, l.productId)] = { packs, value: seedValue(l, mode) };
-      }
-    }
-    return map;
-  }, [detail, packIds, mode]);
+  const initial = useMemo<ValueMap>(() => seasonalValues(detail), [detail]);
 
   // The editable grid is seeded ONCE per plan identity. `detail` may refresh (e.g. after a
   // No Plan change) without wiping in-progress edits — only a different plan reseeds cells.
@@ -174,7 +177,21 @@ function PlanEditor({ detail, children }: { detail: PlanDetail; children: React.
     [packMode, packIds, mode, detail.id, qc],
   );
 
-  const { values: cells, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush } = useAutosaveMap<Cell>(seed, persist, linesUrl(detail.id));
+  const { values: cells, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush, adopt } = useAutosaveMap<Cell>(seed, persist, {
+    saveKey: linesUrl(detail.id),
+    title: `Seasonal Plan · ${detail.officerName} · ${detail.seasonName}`,
+    describe: (k, cell) => {
+      const [dealerId, productId] = k.split("|");
+      const dealer = detail.dealers.find((d) => d.dealerId === dealerId);
+      const base = initial[k];
+      const numbers = packMode
+        ? packIds.filter((id) => (base?.packs[id] ?? 0) !== (cell.packs[id] ?? 0)).map((id) => `${packNameById.get(id) ?? id}: ${base?.packs[id] ?? 0} → ${cell.packs[id] ?? 0}`).join(", ")
+        : `${base?.value ?? 0} → ${cell.value}`;
+      return `${dealer?.dealerName ?? ""} · ${dealer?.lines.find((l) => l.productId === productId)?.productName ?? ""} · ${numbers}`;
+    },
+    canEdit: () => editable,
+    reread: () => rereadPlan(qc, ["plan", detail.id]),
+  });
 
   // The active cell for a line: the admin overlay while in Admin Edit Mode, otherwise the autosave cell.
   const cellAt = useCallback(
@@ -277,6 +294,7 @@ function PlanEditor({ detail, children }: { detail: PlanDetail; children: React.
 
   const adminSave = useCallback(async (reason: string) => {
     const lines: { dealerId: string; productId: string; mode: string; packs?: { packSizeId: string; quantity: number }[]; value?: number }[] = [];
+    const changed: ValueMap = {};
     for (const d of detail.dealers) {
       for (const l of d.lines) {
         const k = key(d.dealerId, l.productId);
@@ -285,6 +303,7 @@ function PlanEditor({ detail, children }: { detail: PlanDetail; children: React.
         if (!cur || !base) continue;
         const dirty = packMode ? packIds.some((id) => (base.packs[id] ?? 0) !== (cur.packs[id] ?? 0)) : base.value !== cur.value;
         if (!dirty) continue;
+        changed[k] = cur;
         if (packMode) lines.push({ dealerId: d.dealerId, productId: l.productId, mode: "PACK_SIZE", packs: packIds.map((id) => ({ packSizeId: id, quantity: cur.packs[id] ?? 0 })) });
         else lines.push({ dealerId: d.dealerId, productId: l.productId, mode, value: cur.value });
       }
@@ -293,8 +312,11 @@ function PlanEditor({ detail, children }: { detail: PlanDetail; children: React.
     setAdminError(null);
     try {
       await api.post(`/api/planning/season-plans/${detail.id}/admin-edit`, { lines, reason });
-      qc.invalidateQueries({ queryKey: ["plan", detail.id] });
       qc.invalidateQueries({ queryKey: ["group-product-plan"] });
+      // The open grid keeps its own numbers: give it the ones just stored. Edit mode ends after the re-read, so the next edit starts from the new plan.
+      adopt(changed);
+      const fresh = await rereadPlan<PlanDetail>(qc, ["plan", detail.id]);
+      if (fresh) adopt(seasonalValues(fresh));
       setAdminMode(false);
       setAdminEdits({});
     } catch (e) {
@@ -303,7 +325,7 @@ function PlanEditor({ detail, children }: { detail: PlanDetail; children: React.
     } finally {
       setAdminSaving(false);
     }
-  }, [detail, adminEdits, initial, packMode, packIds, mode, qc]);
+  }, [detail, adminEdits, initial, packMode, packIds, mode, qc, adopt]);
 
   // Memoized so consumers only re-render when a dependency actually changes.
   const saveStatus = useMemo(() => ({ failed: saveFailed, error: saveError, pending: savePending }), [saveFailed, saveError, savePending]);

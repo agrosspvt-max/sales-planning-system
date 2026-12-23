@@ -34,7 +34,7 @@ import { Th, LabelSectionHeaderRow, useLabel, type LabelSection } from "@/featur
 import { StatusBadge } from "@/features/planning/status-badge";
 import { DealerProgressBar, NoPlanDialog, type StatusCounts } from "@/features/planning/dealer-completion";
 import { DealerPlanningStatus } from "@/features/planning/dealer-status";
-import { AfterLeavingSave, writeSavedPlan } from "@/features/planning/leaving-saves";
+import { AfterLeavingSave, rereadPlan, writeSavedPlan } from "@/features/planning/leaving-saves";
 import { useAutosaveMap } from "@/features/planning/use-autosave-map";
 import { recoveryMonthTotals, weekViewFigures, weekViewTotals, weekRangeLabel } from "./recovery-calc";
 import { AdminEditBar, EditPlanButton, ChangeReviewDialog } from "@/features/planning/admin-edit-ui";
@@ -450,6 +450,15 @@ function useHeaderEditPlan(available: boolean, enter: () => void, register: Regi
 const monthSaveKey = (planId: string) => `recovery-month|${planId}`;
 const weekSaveKey = (planId: string, weekNo: number) => `recovery-week|${planId}|${weekNo}`;
 
+/** The editable numbers of a loaded recovery plan: the month's, and one week's. */
+const monthValues = (detail: RecoveryDetail): Record<string, { plan: number; running: number }> =>
+  Object.fromEntries(detail.dealers.map((d) => [d.dealerId, { plan: d.monthRecoveryPlan, running: d.monthRunningRecovery }]));
+const weekValues = (detail: RecoveryDetail, weekNo: number): Record<string, WeekEdit> => Object.fromEntries(detail.dealers.map((d) => {
+  const w = d.weeks[weekNo] ?? { weekRecoveryPlan: 0, weekRunningRecovery: 0 };
+  return [d.dealerId, { plan: w.weekRecoveryPlan, running: w.weekRunningRecovery, noPlan: !!w.weekNoPlan }];
+}));
+const dealerNameOf = (detail: RecoveryDetail, dealerId: string) => detail.dealers.find((d) => d.dealerId === dealerId)?.dealerName ?? "";
+
 function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable }: { detail: RecoveryDetail; visibleDealers: RecoveryDealer[]; role: Role; userId: string; onAdminEditAvailable: RegisterAdminEdit }) {
   const qc = useQueryClient();
   const editable = detail.monthEditable;
@@ -487,11 +496,7 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
   const [adminError, setAdminError] = useState<string | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
 
-  const initial = useMemo(() => {
-    const m: Record<string, { plan: number; running: number }> = {};
-    for (const d of detail.dealers) m[d.dealerId] = { plan: d.monthRecoveryPlan, running: d.monthRunningRecovery };
-    return m;
-  }, [detail]);
+  const initial = useMemo(() => monthValues(detail), [detail]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const seed = useMemo(() => initial, [detail.id]);
 
@@ -503,7 +508,18 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
     if (res?.dealers) await writeSavedPlan<RecoveryDetail>(qc, ["recovery-plan", detail.id], (cached) => applySavedMonth(cached, res.dealers!));
     else qc.invalidateQueries({ queryKey: ["recovery-plan", detail.id] });
   };
-  const { values, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush } = useAutosaveMap<{ plan: number; running: number }>(seed, persist, monthSaveKey(detail.id));
+  const { values, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush, adopt } = useAutosaveMap<{ plan: number; running: number }>(seed, persist, {
+    saveKey: monthSaveKey(detail.id),
+    title: `Recovery Plan · ${detail.officerName} · ${detail.monthName}`,
+    describe: (dealerId, v) => {
+      const base = initial[dealerId] ?? { plan: 0, running: 0 };
+      return `${dealerNameOf(detail, dealerId)} · ${[
+        ...(base.plan !== v.plan ? [`Month Recovery Plan: ${base.plan} → ${v.plan}`] : []), ...(base.running !== v.running ? [`Month Running Recovery: ${base.running} → ${v.running}`] : []),
+      ].join(", ")}`;
+    },
+    canEdit: () => editable,
+    reread: () => rereadPlan(qc, ["recovery-plan", detail.id]),
+  });
 
   const [noPlanFor, setNoPlanFor] = useState<RecoveryDealer | null>(null);
   const noPlanMut = useMutation({
@@ -536,15 +552,21 @@ function MonthView({ detail, visibleDealers, role, userId, onAdminEditAvailable 
   };
   const adminSave = async (reason: string) => {
     const entries: { dealerId: string; monthRecoveryPlan: number; monthRunningRecovery: number }[] = [];
+    const changed: Record<string, { plan: number; running: number }> = {};
     for (const d of detail.dealers) {
       const base = initial[d.dealerId] ?? { plan: 0, running: 0 };
       const cur = adminEdits[d.dealerId] ?? base;
-      if (base.plan !== cur.plan || base.running !== cur.running) entries.push({ dealerId: d.dealerId, monthRecoveryPlan: cur.plan, monthRunningRecovery: cur.running });
+      if (base.plan === cur.plan && base.running === cur.running) continue;
+      changed[d.dealerId] = cur;
+      entries.push({ dealerId: d.dealerId, monthRecoveryPlan: cur.plan, monthRunningRecovery: cur.running });
     }
     setAdminSaving(true); setAdminError(null);
     try {
       await api.post(`/api/recovery/plans/${detail.id}/admin-edit`, { view: "month", entries, reason });
-      qc.invalidateQueries({ queryKey: ["recovery-plan", detail.id] });
+      // The open grid keeps its own numbers: give it the ones just stored. Edit mode ends after the re-read, so the next edit starts from the new plan.
+      adopt(changed);
+      const fresh = await rereadPlan<RecoveryDetail>(qc, ["recovery-plan", detail.id]);
+      if (fresh) adopt(monthValues(fresh));
       setAdminMode(false); setAdminEdits({}); setReviewOpen(false);
     } catch (e) { setAdminError((e as Error).message); }
     finally { setAdminSaving(false); }
@@ -885,16 +907,15 @@ function WeekView({ detail, visibleDealers, isAdmin, canSubmit = false, onAdminE
 type WeekEdit = { plan: number; running: number; noPlan?: boolean };
 
 function WeekGrid({ detail, visibleDealers, weekNo, editable, canSubmit, onSaved, onAdminEditAvailable }: { detail: RecoveryDetail; visibleDealers: RecoveryDealer[]; weekNo: number; editable: boolean; canSubmit: boolean; onSaved: () => void; onAdminEditAvailable: RegisterAdminEdit }) {
-  const initial = useMemo(() => {
-    const m: Record<string, WeekEdit> = {};
-    for (const d of detail.dealers) {
-      const w = d.weeks[weekNo] ?? { weekRecoveryPlan: 0, weekRunningRecovery: 0 };
-      m[d.dealerId] = { plan: w.weekRecoveryPlan, running: w.weekRunningRecovery, noPlan: !!w.weekNoPlan };
-    }
-    return m;
-  }, [detail, weekNo]);
+  const initial = useMemo(() => weekValues(detail, weekNo), [detail, weekNo]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const seed = useMemo(() => initial, [detail.id, weekNo]);
+
+  const qc = useQueryClient();
+  // Week locking (server-computed in `weekLocks`): only the current week is editable by date; ended and future
+  // weeks are read-only unless an admin unlocks them. Values stay filled; only editing is disabled.
+  const weekLocked = detail.weekLocks.find((w) => w.weekNo === weekNo)?.locked ?? false;
+  const canEditWeek = editable && !weekLocked;
 
   const persist = async (keys: string[], snap: Record<string, WeekEdit>) => {
     const entries = keys.map((dealerId) => ({ dealerId, weekRecoveryPlan: snap[dealerId]?.plan ?? 0, weekRunningRecovery: snap[dealerId]?.running ?? 0, noPlan: !!snap[dealerId]?.noPlan }));
@@ -903,8 +924,16 @@ function WeekGrid({ detail, visibleDealers, weekNo, editable, canSubmit, onSaved
     if (res?.dealers) await writeSavedPlan<RecoveryDetail>(qc, ["recovery-plan", detail.id], (cached) => applySavedWeek(cached, weekNo, res.dealers!));
     else onSaved();
   };
-  const { values, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush } = useAutosaveMap<WeekEdit>(seed, persist, weekSaveKey(detail.id, weekNo));
-  const qc = useQueryClient();
+  const { values, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush, adopt } = useAutosaveMap<WeekEdit>(seed, persist, {
+    saveKey: weekSaveKey(detail.id, weekNo),
+    title: `Recovery Plan · ${detail.officerName} · ${detail.monthName} · Week ${weekNo}`,
+    describe: (dealerId, v) => {
+      const shown = (w: WeekEdit | undefined) => (w?.noPlan ? "No Plan" : String((w?.plan ?? 0) + (w?.running ?? 0)));
+      return `${dealerNameOf(detail, dealerId)}: ${shown(initial[dealerId])} → ${shown(v)}`;
+    },
+    canEdit: () => canEditWeek,
+    reread: () => rereadPlan(qc, ["recovery-plan", detail.id]),
+  });
   // Admin Edit Mode overlay (staged, separate from the officer autosave path).
   const canAdminEdit = !!detail.canAdminEdit;
   const [adminMode, setAdminMode] = useState(false);
@@ -939,23 +968,24 @@ function WeekGrid({ detail, visibleDealers, weekNo, editable, canSubmit, onSaved
   };
   const adminSave = async (reason: string) => {
     const entries: { dealerId: string; weekRecoveryPlan: number; weekRunningRecovery: number }[] = [];
+    const changed: Record<string, WeekEdit> = {};
     for (const d of detail.dealers) {
       const base = initial[d.dealerId] ?? { plan: 0, running: 0 };
       const cur = adminEdits[d.dealerId] ?? base;
-      if (base.plan + base.running !== cur.plan + cur.running) entries.push({ dealerId: d.dealerId, weekRecoveryPlan: cur.plan + cur.running, weekRunningRecovery: 0 });
+      if (base.plan + base.running === cur.plan + cur.running) continue;
+      changed[d.dealerId] = cur;
+      entries.push({ dealerId: d.dealerId, weekRecoveryPlan: cur.plan + cur.running, weekRunningRecovery: 0 });
     }
     setAdminSaving(true); setAdminError(null);
     try {
       await api.post(`/api/recovery/plans/${detail.id}/admin-edit`, { view: "week", weekNo, entries, reason });
-      qc.invalidateQueries({ queryKey: ["recovery-plan", detail.id] });
+      adopt(changed); // as in the month grid
+      const fresh = await rereadPlan<RecoveryDetail>(qc, ["recovery-plan", detail.id]);
+      if (fresh) adopt(weekValues(fresh, weekNo));
       setAdminMode(false); setAdminEdits({}); setReviewOpen(false);
     } catch (e) { setAdminError((e as Error).message); }
     finally { setAdminSaving(false); }
   };
-  // Week locking (server-computed in `weekLocks`): only the current week is editable by date; ended and future
-  // weeks are read-only unless an admin unlocks them. Values stay filled; only editing is disabled.
-  const weekLocked = detail.weekLocks.find((w) => w.weekNo === weekNo)?.locked ?? false;
-  const canEditWeek = editable && !weekLocked;
   // ONE plan box per dealer: This Week Rec. Plan = the stored Due + Running for the week (older plans kept both).
   const weekPlanOf = (dealerId: string) => { const v = valFor(dealerId); return v.plan + v.running; };
 

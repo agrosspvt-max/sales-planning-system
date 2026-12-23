@@ -51,9 +51,11 @@ class HTMLIFrameElement {}
 const g = globalThis as Record<string, unknown>;
 const win = Object.assign(globalThis, { HTMLIFrameElement, addEventListener() {}, removeEventListener() {}, getSelection: () => null });
 g.window = win;
+g.self = win;
 g.document = Object.assign(doc, { defaultView: win, documentElement: element("html"), body: element("body") });
 g.location = { protocol: "http:", href: "http://localhost/", pathname: "/", search: "" };
 
+interface Fiber { type: unknown; memoizedProps: Record<string, unknown> | null; child: Fiber | null; sibling: Fiber | null }
 export type Mounted = Awaited<ReturnType<typeof mount>>;
 export async function mount(node: import("react").ReactNode) {
   const { createRoot } = await import("react-dom/client");
@@ -65,6 +67,19 @@ export async function mount(node: import("react").ReactNode) {
   return {
     text: () => container.textContent,
     find: (match: (e: FakeElement) => boolean) => all().filter(match),
+    /** Props of the mounted React components that match, e.g. a dialog whose content is not drawn here. */
+    components: (match: (props: Record<string, unknown>, name: string) => boolean) => {
+      const found: Record<string, unknown>[] = [];
+      const visit = (f: Fiber | null | undefined) => {
+        for (; f; f = f.sibling) {
+          if (typeof f.type === "function" && f.memoizedProps && match(f.memoizedProps, (f.type as { name: string }).name)) found.push(f.memoizedProps);
+          visit(f.child);
+        }
+      };
+      const key = Object.keys(container).find((k) => k.startsWith("__reactContainer$"))!;
+      visit((container as unknown as Record<string, Fiber & { stateNode: { current: Fiber } }>)[key]!.stateNode.current);
+      return found;
+    },
     unmount: async () => { root.unmount(); await settle(); },
   };
 }

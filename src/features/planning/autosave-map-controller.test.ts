@@ -42,6 +42,13 @@ async function main() {
     await new Promise((r) => setTimeout(r, 20)); assert.equal(h.calls.length, 1);
     h.calls[0]!.resolve(); await tick(); h.fire(); await tick(); assert.deepEqual(h.calls.map((x) => x.values.a), [1, 2], "older value first, newer value last"); h.calls[1]!.resolve(); await tick(); }
 
+  // 4b) Values stored through another path (Admin Edit) are shown and are not edits; a cell with an unsaved edit of its own keeps it.
+  { const h = harness({ a: 1, b: 2, c: 3 }); h.c.update("b", 9); h.c.adopt({ a: 7, b: 8 });
+    assert.deepEqual(h.c.state.values, { a: 7, b: 9, c: 3 }); assert.deepEqual(h.c.unsaved(), { b: 9 });
+    h.c.update("a", 7); assert.deepEqual(h.c.unsaved(), { b: 9 }, "the adopted value is what the server holds");
+    h.c.update("a", 1); assert.deepEqual(h.c.unsaved(), { b: 9, a: 1 }, "going back to the first value is a real change");
+    h.fire(); await tick(); assert.deepEqual(h.calls[0]!.values, { b: 9, a: 1 }); h.calls[0]!.resolve(); await tick(); assert.deepEqual(h.c.unsaved(), {}); }
+
   // 5) A failure keeps the edits pending and visible; a transient failure retries (bounded) with the CURRENT value, never an older one.
   { const h = harness(); h.c.update("a", 1); h.fire(); await tick();
     h.calls[0]!.reject(Object.assign(new Error("Service unavailable"), { status: 503 })); await tick();

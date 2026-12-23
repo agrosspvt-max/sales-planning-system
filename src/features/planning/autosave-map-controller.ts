@@ -33,7 +33,8 @@ export interface AutosaveMapState<T> {
   pending: number;
 }
 
-const defaultTransient = (err: unknown): boolean => {
+/** A failure that may pass by itself (network, 5xx, 408, 429) — not a refusal (locked, forbidden, invalid). */
+export const isTransientFailure = (err: unknown): boolean => {
   const status = (err as { status?: number } | null)?.status;
   return status === undefined || status >= 500 || status === 408 || status === 429;
 };
@@ -96,6 +97,19 @@ export class AutosaveMapController<T> {
     this.emit();
   }
 
+  /** The edits the server has not confirmed yet, with their current values. */
+  unsaved(): Record<string, T> {
+    return Object.fromEntries([...this.dirty.keys()].map((k) => [k, this.values[k]!]));
+  }
+
+  /** Values the server stored through another path (Admin Edit). They are not edits; a cell with an unsaved edit of its own keeps that edit. */
+  adopt(stored: Record<string, T>): void {
+    const changed = Object.fromEntries(Object.entries(stored).filter(([k]) => !this.dirty.has(k)));
+    this.values = { ...this.values, ...changed };
+    this.persisted = { ...this.persisted, ...changed };
+    this.emit();
+  }
+
   /** Persist everything pending now (Save / before Submit / No Plan / unmount). Resolves when nothing is pending; rejects with the failure if a save fails. */
   async flush(): Promise<void> {
     this.clear();
@@ -143,7 +157,7 @@ export class AutosaveMapController<T> {
       }
       if (generation !== this.generation || this.disposed) return;
       if (this.failed) {
-        if (this.attempts <= (this.host.maxRetries ?? 3) && (this.host.isTransient ?? defaultTransient)(this.error)) this.schedule((this.host.backoff ?? defaultBackoff)(this.attempts));
+        if (this.attempts <= (this.host.maxRetries ?? 3) && (this.host.isTransient ?? isTransientFailure)(this.error)) this.schedule((this.host.backoff ?? defaultBackoff)(this.attempts));
       } else if (this.dirty.size > 0) {
         this.schedule(this.host.delay ?? 1200); // edits made while saving → one trailing save with their latest values
       }
@@ -172,6 +186,6 @@ export class AutosaveMapController<T> {
   }
 }
 
-function messageOf(err: unknown): string {
+export function messageOf(err: unknown): string {
   return err instanceof Error && err.message ? err.message : "Save failed";
 }

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
 import Link from "next/link";
+import { UnsavedChangesNotice } from "@/features/planning/leaving-saves";
 import { LinkPending } from "./link-pending";
 import { usePathname } from "next/navigation";
 import { Role } from "@prisma/client";
@@ -234,6 +235,7 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
           </div>
         </header>
 
+        <UnsavedChangesNotice />
         {/* Content — the page's single vertical scroll region. A workspace grid tab instead gives its
             OWN root a definite viewport height (see the grids) so the data grid becomes the one bounded
             scroll region and its sticky header can pin; plain pages just scroll here as normal. */}

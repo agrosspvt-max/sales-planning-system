@@ -215,6 +215,7 @@ export interface MonthlyData {
   planId: string;
   seasonName: string;
   monthName?: string;
+  officerName?: string;
   /** Status of the MonthlyPlan being viewed (first-class Monthly Plan). Actual-sales columns show only when APPROVED. */
   status?: PlanStatus;
   canEdit: boolean;

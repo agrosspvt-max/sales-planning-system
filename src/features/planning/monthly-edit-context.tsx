@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useMemo, useState } from "react
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
 import { isQuantityMode, type PlanningMode } from "@/lib/calc";
-import { AfterLeavingSave, writeSavedPlan } from "./leaving-saves";
+import { AfterLeavingSave, rereadPlan, writeSavedPlan } from "./leaving-saves";
 import { useAutosaveMap } from "./use-autosave-map";
 import type { AdminChange } from "./admin-edit-ui";
 import type { MonthlyData } from "./types";
@@ -22,6 +22,20 @@ interface Cell {
 }
 type ValueMap = Record<string, Cell>; // key: planLineId|monthId
 const cellKey = (planLineId: string, monthId: string) => `${planLineId}|${monthId}`;
+
+/** The editable numbers of a loaded monthly plan. */
+function monthlyValues(data: MonthlyData): ValueMap {
+  const map: ValueMap = {};
+  for (const d of data.dealers) {
+    for (const p of d.products) {
+      for (const m of data.months) {
+        const e = p.monthly[m.id] ?? { plan: 0, sale: 0 };
+        map[cellKey(p.planLineId, m.id)] = { plan: e.plan, sale: e.sale };
+      }
+    }
+  }
+  return map;
+}
 
 /** The monthly plan save response: the entries exactly as stored, and the completion of every dealer they belong to. */
 export interface SaveMonthlyResponse {
@@ -114,18 +128,7 @@ function MonthlyEditor({ planId, monthlyPlanId, data, persistUrl, invalidateKey,
   const [adminSaving, setAdminSaving] = useState(false);
   const [adminError, setAdminError] = useState<string | null>(null);
 
-  const initial = useMemo<ValueMap>(() => {
-    const map: ValueMap = {};
-    for (const d of data.dealers) {
-      for (const p of d.products) {
-        for (const m of data.months) {
-          const e = p.monthly[m.id] ?? { plan: 0, sale: 0 };
-          map[cellKey(p.planLineId, m.id)] = { plan: e.plan, sale: e.sale };
-        }
-      }
-    }
-    return map;
-  }, [data]);
+  const initial = useMemo<ValueMap>(() => monthlyValues(data), [data]);
 
   // Seed the editable grid ONCE per plan identity so a refetch (triggered after a save to
   // refresh completion) never wipes in-progress edits — the same pattern as PlanEditProvider.
@@ -134,6 +137,13 @@ function MonthlyEditor({ planId, monthlyPlanId, data, persistUrl, invalidateKey,
 
   const editableByMonth = useMemo(() => new Map(data.months.map((m) => [m.id, m.editable])), [data.months]);
   const monthEditable = useCallback((monthId: string) => data.canEdit && (editableByMonth.get(monthId) ?? false), [data.canEdit, editableByMonth]);
+
+  // planLineId -> { dealerName, productName } for the review dialog and the not-saved notice.
+  const lineMeta = useMemo(() => {
+    const m = new Map<string, { dealerName: string; productName: string }>();
+    for (const d of data.dealers) for (const p of d.products) m.set(p.planLineId, { dealerName: d.dealerName, productName: p.productName });
+    return m;
+  }, [data.dealers]);
 
   // Persist dirty entries through the existing /monthly endpoint (mode-aware payload).
   const persist = useCallback(
@@ -153,7 +163,17 @@ function MonthlyEditor({ planId, monthlyPlanId, data, persistUrl, invalidateKey,
     [qtyMode, data.monthlyMode, persistUrl, invalidateKey, qc],
   );
 
-  const { values, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush } = useAutosaveMap<Cell>(seed, persist, persistUrl);
+  const { values, saving, failed: saveFailed, error: saveError, pending: savePending, update, flush, adopt } = useAutosaveMap<Cell>(seed, persist, {
+    saveKey: persistUrl,
+    title: ["Monthly Plan", data.officerName, data.monthName ?? data.seasonName].filter(Boolean).join(" · "),
+    describe: (k, cell) => {
+      const [lineId, mId] = k.split("|");
+      const meta = lineMeta.get(lineId);
+      return `${[meta?.dealerName, meta?.productName, data.months.find((m) => m.id === mId)?.name].filter(Boolean).join(" · ")}: ${initial[k]?.plan ?? 0} → ${cell.plan}`;
+    },
+    canEdit: (k) => monthEditable(k.split("|")[1]),
+    reread: () => rereadPlan(qc, invalidateKey ?? ["monthly", planId]),
+  });
 
   const setCell = useCallback(
     (planLineId: string, monthId: string, field: "plan" | "sale", n: number) => {
@@ -185,13 +205,6 @@ function MonthlyEditor({ planId, monthlyPlanId, data, persistUrl, invalidateKey,
 
   const [additionalOpen, setAdditionalOpen] = useState(false);
 
-  // planLineId -> { dealerName, productName } for the review dialog.
-  const lineMeta = useMemo(() => {
-    const m = new Map<string, { dealerName: string; productName: string }>();
-    for (const d of data.dealers) for (const p of d.products) m.set(p.planLineId, { dealerName: d.dealerName, productName: p.productName });
-    return m;
-  }, [data.dealers]);
-
   const enterAdminMode = useCallback(() => { setAdminEdits(initial); setAdminError(null); setAdminMode(true); }, [initial]);
   const cancelAdminMode = useCallback(() => { setAdminMode(false); setAdminEdits({}); setAdminError(null); }, []);
 
@@ -211,19 +224,24 @@ function MonthlyEditor({ planId, monthlyPlanId, data, persistUrl, invalidateKey,
 
   const adminSave = useCallback(async (reason: string) => {
     const entries: { planLineId: string; seasonMonthId: string; planQty?: number; mode?: string; planValue?: number }[] = [];
+    const changed: ValueMap = {};
     for (const k of Object.keys(initial)) {
       const base = initial[k];
       const cur = adminEdits[k] ?? base;
       if (base.plan === cur.plan) continue;
       const [lineId, mId] = k.split("|");
+      changed[k] = cur;
       entries.push(qtyMode ? { planLineId: lineId, seasonMonthId: mId, planQty: cur.plan } : { planLineId: lineId, seasonMonthId: mId, mode: data.monthlyMode, planValue: cur.plan });
     }
     setAdminSaving(true);
     setAdminError(null);
     try {
       await api.post(`/api/planning/monthly-plans/${monthlyPlanId}/admin-edit`, { entries, reason });
-      if (invalidateKey) qc.invalidateQueries({ queryKey: invalidateKey });
       qc.invalidateQueries({ queryKey: ["group-product-plan"] });
+      // The open grid keeps its own numbers: give it the ones just stored. Edit mode ends after the re-read, so the next edit starts from the new plan.
+      adopt(changed);
+      const fresh = invalidateKey && await rereadPlan<MonthlyData>(qc, invalidateKey);
+      if (fresh) adopt(monthlyValues(fresh));
       setAdminMode(false);
       setAdminEdits({});
     } catch (e) {
@@ -232,7 +250,7 @@ function MonthlyEditor({ planId, monthlyPlanId, data, persistUrl, invalidateKey,
     } finally {
       setAdminSaving(false);
     }
-  }, [initial, adminEdits, qtyMode, data.monthlyMode, monthlyPlanId, invalidateKey, qc]);
+  }, [initial, adminEdits, qtyMode, data.monthlyMode, monthlyPlanId, invalidateKey, qc, adopt]);
 
   const saveStatus = useMemo(() => ({ failed: saveFailed, error: saveError, pending: savePending }), [saveFailed, saveError, savePending]);
   const value = useMemo<MonthlyEditContextValue>(

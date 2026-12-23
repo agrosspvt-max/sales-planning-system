@@ -153,6 +153,7 @@ export function RecoveryPlanning({ role, userId, mode }: { role: Role; userId: s
   return (
     <div className="space-y-5">
       <PageHeader
+        pinned="desktop" // on phones the pinned title took a third of the screen
         crumbs={[{ label: "Planning" }, { label: "Create/View Plans", href: "/planning/create" }, { label: "Recovery Planning" }]}
         title="Recovery Planning"
         subtitle={isCreate ? "Editable recovery plans (Draft / Returned). Import an Aging Report to create, update or replace recovery." : "Submitted, approved and historical recovery plans."}

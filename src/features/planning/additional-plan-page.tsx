@@ -77,7 +77,7 @@ export function AdditionalPlanPage({ role, userId, initialTab = "draft" }: { rol
   }
 
   return <div className="space-y-5">
-    <PageHeader title={L.title} subtitle={L.subtitle} crumbs={[{ label: L.planning }, { label: L.title, href: "/planning/sales" }, { label: L.crumb }]} />
+    <PageHeader pinned="desktop" title={L.title} subtitle={L.subtitle} crumbs={[{ label: L.planning }, { label: L.title, href: "/planning/sales" }, { label: L.crumb }]} />
     <PillNavLinks additional />
     {isAdmin && <UnverifiedNotice title={L.unverified} action={L.verify} />}
     <div className="flex flex-wrap items-center justify-between gap-3">

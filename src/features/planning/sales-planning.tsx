@@ -246,7 +246,7 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
   return (
     <div className="space-y-5">
       <PageHeader
-        pinned={!isCreate} // Create New Plan: the page info scrolls away and each plan-file section's own heading is the pinned element instead
+        pinned={isCreate ? false : "desktop"} // Create New Plan: the page info scrolls away and each plan-file section's own heading is the pinned element instead. View Plans: pinned on computers only
         crumbs={[{ label: "Planning" }, { label: "Create/View Plans", href: "/planning/create" }, { label: "Sales Planning" }]}
         title="Sales Planning"
         subtitle={isCreate ? C.subtitleCreate : C.subtitleView}

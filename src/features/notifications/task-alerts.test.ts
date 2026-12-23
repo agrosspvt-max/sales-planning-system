@@ -137,7 +137,7 @@ async function main() {
   assert.match(schema.slice(schema.indexOf("model Notification")), /isRead\s+Boolean\s+@default\(false\)/);
   const feed = src("src/app/api/notifications/route.ts");
   assert.ok(feed.includes("resolveNotificationLinks") && feed.includes("requireAuth"), "feed is the caller's own, links added on the server");
-  assert.ok(src("src/features/calendar/calendar-view.tsx").includes('searchParams?.get("date")') && src("src/features/calendar/calendar-view.tsx").includes("useState<string | null>(linkedDate)"), "Calendar opens on ?date=");
+  assert.ok(src("src/features/calendar/calendar-view.tsx").includes('searchParams?.get("date")') && src("src/features/calendar/calendar-view.tsx").includes('useViewState<string | null>("calendar-view.selected" + linked, linkedDate)'), "Calendar opens on ?date=");
   assert.ok(src("src/features/reports/last-payment-report-page.tsx").includes('get("exception")'), "report opens the linked exception");
   for (const f of ["notification-bell.tsx", "notifications-page.tsx"]) assert.ok(src(`src/features/notifications/${f}`).includes("if (n.href) return n.href;"), `${f} follows the server link`);
   ok("wiring: save-time only, same transaction, three CN points, no alert from reads / materialization / reschedule");

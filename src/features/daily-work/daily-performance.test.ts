@@ -193,8 +193,8 @@ async function main() {
   // The RM's page IS Performance: the shared from/to API, one row per person per date, and View on each submitted day.
   {
     const page = readFileSync(resolve("src/features/daily-work/performance-page.tsx"), "utf8");
-    assert.match(page, /const \[from, setFrom\] = useState\(currentBusinessDate\)/);
-    assert.match(page, /const \[to, setTo\] = useState\(currentBusinessDate\)/);
+    assert.match(page, /const \[from, setFrom\] = useViewState\("performance-page\.from", currentBusinessDate\)/);
+    assert.match(page, /const \[to, setTo\] = useViewState\("performance-page\.to", currentBusinessDate\)/);
     assert.match(page, /new URLSearchParams\(\{ from, to \}\)/);
     assert.match(page, /\/api\/daily-work\/performance\?\$\{query\.toString\(\)\}/);
     assert.match(page, /key=\{`\$\{r\.officerId\}-\$\{r\.date\}`\}/, "the table renders one row per person per date");

@@ -1,4 +1,6 @@
 "use client";
+
+import { useViewState } from "@/features/navigation/history";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
 import { useAdminPermission } from "@/features/accounts/permission-ui";
 import { formatDMY, formatDateTimeDMY } from "@/lib/date-format";
@@ -55,17 +57,18 @@ const dash = <span className="text-muted-foreground">—</span>;
 
 export function PerformancePage({ role }: { role: Role }) {
   const qc = useQueryClient();
-  const [from, setFrom] = useState(currentBusinessDate);
-  const [to, setTo] = useState(currentBusinessDate);
-  const [officerIds, setOfficerIds] = useState<string[]>([]);
-  const [groupIds, setGroupIds] = useState<string[]>([]);
-  const [detail, setDetail] = useState<{ officerId: string; date: string } | null>(null);
+  const [from, setFrom] = useViewState("performance-page.from", currentBusinessDate);
+  const [to, setTo] = useViewState("performance-page.to", currentBusinessDate);
+  const [officerIds, setOfficerIds] = useViewState<string[]>("performance-page.officerIds", []);
+  const [groupIds, setGroupIds] = useViewState<string[]>("performance-page.groupIds", []);
+  const [detail, setDetail] = useViewState<{ officerId: string; date: string } | null>("performance-page.detail", null, "panel");
   // Performance (the default, unchanged view) | Tasks (task analysis). Tasks opens on Auto; its filters live here so they survive switching back and forth, and so a Task Activity
   // link in the Performance table can open it pre-filtered. Once opened, Tasks stays mounted (hidden) so its page, calendar and selection are kept.
-  const [mode, setMode] = useState<"performance" | "tasks" | "requests">("performance");
-  const [requestsOpened, setRequestsOpened] = useState(false); // Requests are fetched only once that view is opened
+  const [mode, setMode] = useViewState<"performance" | "tasks" | "requests">("performance-page.mode", "performance", "step");
+  const [requestsVisited, setRequestsOpened] = useState(false); // Requests are fetched only once that view is opened
   const [tasksOpened, setTasksOpened] = useState(false);
-  const [taskFilters, setTaskFilters] = useState<TaskFilterState>(() => defaultTaskFilters(currentBusinessDate()));
+  const [taskFilters, setTaskFilters] = useViewState<TaskFilterState>("performance-page.taskFilters", () => defaultTaskFilters(currentBusinessDate()));
+  const requestsOpened = requestsVisited || mode === "requests";
   const showMode = (next: "performance" | "tasks" | "requests") => { setMode(next); if (next === "tasks") setTasksOpened(true); if (next === "requests") setRequestsOpened(true); };
   const openTasks = (r: PerfRow, basis: DateBasis) => {
     // The row's employee and date: tasks ORIGINALLY scheduled on that date, or the reschedules MADE on that date (the active basis is shown on the Tasks page). All types.
@@ -167,7 +170,7 @@ export function PerformancePage({ role }: { role: Role }) {
       </div>
       <TabHelp k={mode === "tasks" ? "tab_help.performance.tasks" : mode === "requests" ? "tab_help.performance.requests" : "tab_help.performance.performance"} />
       {requestsOpened && canReviewRequests && <div hidden={mode !== "requests"}><LateRequestsView active={mode === "requests"} /></div>}
-      {tasksOpened && <div hidden={mode !== "tasks"}><TaskAnalysisView role={role} filters={taskFilters} onFilters={setTaskFilters} /></div>}
+      {(tasksOpened || mode === "tasks") && <div hidden={mode !== "tasks"}><TaskAnalysisView role={role} filters={taskFilters} onFilters={setTaskFilters} /></div>}
 
       {mode === "performance" && (
         <>

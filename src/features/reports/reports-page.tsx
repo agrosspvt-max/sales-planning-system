@@ -1,9 +1,11 @@
 "use client";
+
+import { useViewState } from "@/features/navigation/history";
 import { useCanExport } from "@/features/accounts/permission-ui";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
 import { DealerTableBody as TableBody } from "@/features/dealers/dealer-table-ui";
 
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, ChevronRight, Download } from "lucide-react";
 import { api } from "@/lib/api-client";
@@ -71,10 +73,10 @@ function formatCell(value: string | number, format: CellFormat): string {
 
 export function ReportsPage({ initialType = "product", lockType = false, title, navigation }: { initialType?: ReportType; lockType?: boolean; title?: string; navigation?: ReactNode } = {}) {
   const canExport = useCanExport("reports");
-  const [baseType, setBaseType] = useState<ReportType>(initialType);
-  const [seasonId, setSeasonId] = useState("");
-  const [drill, setDrill] = useState<DrillStep[]>([]);
-  const [sort, setSort] = useState<ReportSort | null>(null);
+  const [baseType, setBaseType] = useViewState<ReportType>("reports-page.baseType", initialType);
+  const [seasonId, setSeasonId] = useViewState("reports-page.seasonId", "");
+  const [drill, setDrill] = useViewState<DrillStep[]>("reports-page.drill", []);
+  const [sort, setSort] = useViewState<ReportSort | null>("reports-page.sort", null);
 
   const { data: seasons } = useQuery<SeasonOption[]>({
     queryKey: ["seasons"],
@@ -109,7 +111,7 @@ export function ReportsPage({ initialType = "product", lockType = false, title, 
     setDrill((d) => [
       ...d,
       { label: String(row.label), param: DRILL_PARAM[currentType], id: row.id, childType: data.drillChild! },
-    ]);
+    ], "step");
     setSort(null);
   }
 

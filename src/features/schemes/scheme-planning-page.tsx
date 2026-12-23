@@ -1,4 +1,6 @@
 "use client";
+
+import { useViewState } from "@/features/navigation/history";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
 
 
@@ -101,8 +103,8 @@ function RmScopeBar<T extends string>({ value, onChange, items, officers, office
  * Review stays on View Plans (a separate flip), so this route is purely the planning surface.
  */
 function SchemeManagerCreatePlan({ role, userId }: { role: Role; userId: string }) {
-  const [scope, setScope] = useState<"self" | "team" | "all">("self");
-  const [officerId, setOfficerId] = useState("");
+  const [scope, setScope] = useViewState<"self" | "team" | "all">("scheme-planning-page.createScope", "self", "step");
+  const [officerId, setOfficerId] = useViewState("scheme-planning-page.createOfficerId", "");
   const { data: officers = [] } = useTeamOfficers();
   const lMy = useLabel("scheme_planning.view.my_schemes");
   const lTeam = useLabel("scheme_planning.view.team_schemes");
@@ -159,8 +161,8 @@ function SchemeAllPlanView({ userId, officers }: { userId: string; officers: { i
  * workspace, embedded so the outer chrome isn't duplicated.
  */
 function SchemeManagerViewPlans({ role, userId }: { role: Role; userId: string }) {
-  const [scope, setScope] = useState<"self" | "team" | "all" | "review">("self");
-  const [officerId, setOfficerId] = useState("");
+  const [scope, setScope] = useViewState<"self" | "team" | "all" | "review">("scheme-planning-page.viewScope", "self", "step");
+  const [officerId, setOfficerId] = useViewState("scheme-planning-page.viewOfficerId", "");
   const [planningId, setPlanningId] = useState<string | null>(null); // "Continue Planning" (My Schemes only)
   const { data: officers = [] } = useTeamOfficers();
   // Labels resolved unconditionally (before any early return) so hook order is stable.
@@ -232,7 +234,7 @@ function SchemeManagerViewPlans({ role, userId }: { role: Role; userId: string }
 function SchemeAdminCreatePlan({ role }: { role: Role }) {
   // Two inner options: "View All Scheme" (the Scheme Master list, its internal Enrolled pill hidden here)
   // and "Planned Scheme" (the existing read-only Planned Dealers by Scheme section — moved, not redesigned).
-  const [adminView, setAdminView] = useState<"schemes" | "planned">("schemes");
+  const [adminView, setAdminView] = useViewState<"schemes" | "planned">("scheme-planning-page.adminView", "schemes", "step");
   const lViewAll = useLabel("scheme_planning.view.view_all_scheme");
   const lPlanned = useLabel("scheme_planning.view.planned_scheme");
   return (
@@ -314,13 +316,13 @@ function SchemeReviewWorkspace({ role, userId, embedded = false }: { role: Role;
   // Admin View Plan → Scheme-wise: the rich server-aggregated summary (metrics + scope active-dealer denom).
   // Same scope as the plan list; loaded only for Admin (RM Review keeps its approval columns).
   // Column filters (State / Sales Officer / Booking / Document) recalculate the metrics server-side.
-  const [filters, setFilters] = useState<SummaryFilters>(EMPTY_SUMMARY_FILTERS);
+  const [filters, setFilters] = useViewState<SummaryFilters>("scheme-planning-page.filters", EMPTY_SUMMARY_FILTERS);
   const filterQ = summaryFilterQuery(filters);
   // Admin View Plan lifecycle tabs (first level) + Scheme-wise/Dealer-wise (second level). The lifecycle
   // narrows the SAME review table + summary; Submitted keeps the admin approve/return/reject dropdown,
   // Approved keeps Verify. RM's chrome is unchanged (it reaches Review via the RM View Plans scope bar).
-  const [adminLifecycle, setAdminLifecycle] = useState<Lifecycle | "ENROLLED">("SUBMITTED");
-  const [adminRep, setAdminRep] = useState<"scheme" | "dealer">("scheme");
+  const [adminLifecycle, setAdminLifecycle] = useViewState<Lifecycle | "ENROLLED">("scheme-planning-page.adminLifecycle", "SUBMITTED");
+  const [adminRep, setAdminRep] = useViewState<"scheme" | "dealer">("scheme-planning-page.adminRep", "scheme");
   // The summary metrics must match the rows the current lifecycle tab shows (Submitted/Approved/Older).
   const summaryLifecycle: Lifecycle | undefined = isAdmin && adminLifecycle !== "ENROLLED" ? adminLifecycle : undefined;
   const summaryQ = [filterQ, summaryLifecycle ? `lifecycle=${summaryLifecycle}` : ""].filter(Boolean).join("&");

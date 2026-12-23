@@ -1,5 +1,7 @@
 "use client";
 
+import { useViewState } from "@/features/navigation/history";
+
 import { useTaggedDealersFirst } from "@/features/dealers/dealer-table-ui";
 import { formatDMY } from "@/lib/date-format";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
@@ -61,7 +63,7 @@ const ENTRY_DOT: Record<CalendarEntryKind, string> = { TASK: "bg-primary", MEETI
 /** The `L` property holding each kind's visible label. */
 const KIND_LABEL_PROP: Record<CalendarEntryKind, string> = { TASK: "kindTask", MEETING: "kindMeeting", REMINDER: "kindReminder", OTHER: "kindOther" };
 
-export function CalendarView({ role, partyPlanningEnabled = false }: { role: Role; userId: string; partyPlanningEnabled?: boolean }) {
+export function CalendarView({ role, userId, partyPlanningEnabled = false }: { role: Role; userId: string; partyPlanningEnabled?: boolean }) {
   const searchParams = useSearchParams();
   const taggedFirst = useTaggedDealersFirst();
   const qc = useQueryClient();
@@ -75,15 +77,19 @@ export function CalendarView({ role, partyPlanningEnabled = false }: { role: Rol
     const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
     return d.toISOString().slice(0, 10) === raw ? raw : null;
   }, [searchParams]);
-  const [cursor, setCursor] = useState(linkedDate ? { year: Number(linkedDate.slice(0, 4)), month: Number(linkedDate.slice(5, 7)) } : { year: today.getUTCFullYear(), month: today.getUTCMonth() + 1 });
-  const [officerId, setOfficerId] = useState("");
-  const [groupId, setGroupId] = useState("");
+  const linkedOwner = linkedDate ? searchParams?.get("owner") : null;
+  const linkedItem = linkedDate ? searchParams?.get("item") : null;
+  // Each linked day starts fresh, also when a notification is opened while already on the Calendar.
+  const linked = linkedDate ? `.${linkedDate}` : "";
+  const [cursor, setCursor] = useViewState("calendar-view.cursor" + linked, linkedDate ? { year: Number(linkedDate.slice(0, 4)), month: Number(linkedDate.slice(5, 7)) } : { year: today.getUTCFullYear(), month: today.getUTCMonth() + 1 });
+  const [officerId, setOfficerId] = useViewState("calendar-view.officerId", "");
+  const [groupId, setGroupId] = useViewState("calendar-view.groupId", "");
   // Regional Manager: My Calendar (own) is the default; Team Calendar widens to the RM's existing team scope (server-enforced).
-  const [view, setView] = useState<"mine" | "team">("mine");
+  const [view, setView] = useViewState<"mine" | "team">("calendar-view.view" + linked, role === Role.REGIONAL_MANAGER && linkedOwner && linkedOwner !== userId ? "team" : "mine", "step");
   // ONE selected date drives both layouts (desktop right-hand panel, smartphone agenda): the same query, the same grouped data, nothing loaded twice.
-  const [selected, setSelected] = useState<string | null>(linkedDate);
+  const [selected, setSelected] = useViewState<string | null>("calendar-view.selected" + linked, linkedDate);
   // Smartphone: like a phone calendar, today is selected from the start. Desktop: the details panel stays blank until a day is clicked.
-  useEffect(() => { if (!linkedDate && typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) setSelected(todayKey); }, [todayKey, linkedDate]);
+  useEffect(() => { if (!linkedDate && typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) setSelected(day => day ?? todayKey); }, [todayKey, linkedDate, setSelected]);
 
   // Labels
   const L = {
@@ -383,6 +389,8 @@ export function CalendarView({ role, partyPlanningEnabled = false }: { role: Rol
         {selected && (
           <DayDetails
             key={selected}
+            linkedOwner={selected === linkedDate ? linkedOwner : null}
+            linkedItem={selected === linkedDate ? linkedItem : null}
             dateKey={selected}
             title={longDate(selected)}
             events={taggedFirst(eventsByDate.get(selected) ?? [], (e) => e.dealerId)}
@@ -422,13 +430,14 @@ function taskHeading(L: Labels, type: TaskTypeKind, section: string, subtype: Ta
  * entries directly. Inside each employee ONE numbered list (1, 2, 3… for the date) replaces the per-task boxes. Admin / RM also see the day's totals. Admin may add a Manual Task or
  * Reminder for a Sales Officer. Expanding / collapsing and picking a date only change the view; every entry keeps its own permitted actions.
  */
-function DayDetails({ dateKey: dk, title, events, partyEvents, notes, entries, billingTasks, planningTasks, payload, loading, role, groupByOfficer, partyPlanningEnabled, labels: L, onChanged }: {
+function DayDetails({ linkedOwner, linkedItem, dateKey: dk, title, events, partyEvents, notes, entries, billingTasks, planningTasks, payload, loading, role, groupByOfficer, partyPlanningEnabled, labels: L, onChanged }: {
   partyPlanningEnabled: boolean; loading: boolean;
+  linkedOwner?: string | null; linkedItem?: string | null;
   dateKey: string; title: string; events: ConversionEvent[]; partyEvents: PartyAppointmentEvent[]; notes: CalendarNoteDto[]; entries: CalendarEntryDto[]; billingTasks: CalendarBillingTaskDto[]; planningTasks: CalendarPlanningTaskDto[];
   payload: CalendarPayload | undefined; role: Role; groupByOfficer: boolean; labels: Labels; onChanged: () => void;
 }) {
   const [adding, setAdding] = useState<CalendarEntryKind | null>(null);
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set()); // expanded employees (several allowed); starts collapsed for every new date
+  const [open, setOpen] = useViewState<string[]>("calendar.employees." + dk, linkedOwner ? [linkedOwner] : []); // expanded employees (several allowed); starts collapsed for every new date
   const people = useMemo(() => payload?.people ?? {}, [payload]);
   const canAssign = payload?.canAssign ?? false;
   const canTask = role === Role.SALES_OFFICER || role === Role.REGIONAL_MANAGER || canAssign;
@@ -442,11 +451,11 @@ function DayDetails({ dateKey: dk, title, events, partyEvents, notes, entries, b
   const totals = useMemo(() => dayTotals(groups, (id) => people[id]?.role), [groups, people]);
   const showTotals = role !== Role.SALES_OFFICER; // Admin and RM
   const countText = (n: number) => (n === 1 ? L.entryOne : L.entryMany).replace("{n}", String(n));
-  const toggle = (id: string) => setOpen((cur) => { const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  const toggle = (id: string) => setOpen(cur => cur.includes(id) ? cur.filter(value => value !== id) : [...cur, id]);
   const list = (g: (typeof groups)[number]) => (
     <ol className="divide-y" data-testid="day-list">
       {orderedDayItems(g).map((it, i) => (
-        <li key={`${it.type}:${it.id}`} className="flex gap-3 py-3 first:pt-0 last:pb-0" data-testid="day-item">
+        <li key={`${it.type}:${it.id}`} className="flex gap-3 py-3 first:pt-0 last:pb-0" data-testid="day-item" aria-current={linkedItem === it.type + ":" + it.id ? "true" : undefined} style={linkedItem === it.type + ":" + it.id ? { backgroundColor: "hsl(var(--accent))" } : undefined}>
           <span className="w-6 shrink-0 text-right text-sm font-semibold tabular-nums text-muted-foreground" data-testid="item-number">{i + 1}.</span>
           <div className="min-w-0 flex-1">
             {it.type === "event" && <ConversionItem e={it.data as ConversionEvent} labels={L} />}
@@ -483,7 +492,7 @@ function DayDetails({ dateKey: dk, title, events, partyEvents, notes, entries, b
       ) : accordion ? (
         <div className="space-y-2" data-testid="employee-groups">
           {groups.map((g) => {
-            const expanded = open.has(g.employeeId);
+            const expanded = open.includes(g.employeeId);
             const panelId = `emp-${dk}-${g.employeeId}`;
             const header = employeeHeaderText(g.employeeName, people[g.employeeId]?.territory, people[g.employeeId]?.state);
             return (

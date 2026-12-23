@@ -1,4 +1,6 @@
 "use client";
+
+import { useViewState } from "@/features/navigation/history";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
 
 
@@ -68,11 +70,11 @@ export function RecoveryPlanning({ role, userId, mode }: { role: Role; userId: s
   const isCreate = mode === "create";
   const roleKey = role as "SALES_OFFICER" | "REGIONAL_MANAGER" | "SUPER_ADMIN" | "CUSTOM_ADMIN";
 
-  const [viewSub, setViewSub] = useState<ViewSub>("SUBMITTED");
-  const [historyFilters, setHistoryFilters] = useState<Record<string, string[]>>({});
+  const [viewSub, setViewSub] = useViewState<ViewSub>("recovery-planning.viewSub", "SUBMITTED", "step");
+  const [historyFilters, setHistoryFilters] = useViewState<Record<string, string[]>>("recovery-planning.historyFilters", {});
   // Clickable column-header filters (Month / Sales Officer / State, by role). They only narrow the rows the role scope
   // already returned: OR within a column, AND across columns, and together with the existing History filters.
-  const [columnFilters, setColumnFilters] = useState<RecoveryPlanFilters>({});
+  const [columnFilters, setColumnFilters] = useViewState<RecoveryPlanFilters>("recovery-planning.columnFilters", {});
   const filterKeys = useMemo(() => recoveryFilterKeys(role), [role]);
   const [open, setOpen] = useState(false);
   const isHistory = !isCreate && viewSub === "HISTORY";

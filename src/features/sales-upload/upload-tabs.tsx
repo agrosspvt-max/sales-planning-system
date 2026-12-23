@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useViewState } from "@/features/navigation/history";
+
 import { cn } from "@/lib/utils";
 import { useLabel } from "@/features/labels/label-ui";
 import { SalesUploadWizard } from "./wizard";
@@ -18,7 +19,7 @@ type Tab = "sales" | "daybook" | "scheme" | "historical";
  * only chooses which independent wizard to show. Sales/Daybook behaviour is unchanged.
  */
 export function UploadTabs() {
-  const [tab, setTab] = useState<Tab>("sales");
+  const [tab, setTab] = useViewState<Tab>("upload-tabs.tab", "sales");
   const schemeTabLabel = useLabel("scheme_upload.tab");
   const historicalTabLabel = useLabel("historical_daybook.tab");
   const labelOf = (t: Tab) => (t === "sales" ? "Sales Upload" : t === "daybook" ? "Daybook Upload" : t === "scheme" ? schemeTabLabel : historicalTabLabel);

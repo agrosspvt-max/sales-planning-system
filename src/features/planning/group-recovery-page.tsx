@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef } from "react";
+import { useViewState } from "@/features/navigation/history";
 import { createPortal } from "react-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
@@ -55,7 +56,7 @@ export function GroupRecovery({ optionsLoading = false, stateIds = [], stateLabe
   const [weekNo, setWeekNo] = liftedField(filters, setFilters, "weekNo");
   const [buckets, setBuckets] = liftedField(filters, setFilters, "buckets");
   const [includeUnplanned, setIncludeUnplanned] = liftedField(filters, setFilters, "includeUnplanned");
-  const [drawer, setDrawer] = useState<{ row: RecoveryOfficerRow; scope: string } | null>(null);
+  const [drawer, setDrawer] = useViewState<{ officerId: string; bucket: string; scope: string } | null>("group-recovery.officer", null, "panel");
   const trigger = useRef<HTMLButtonElement | null>(null);
   const label = useLabelResolver();
   const weekName = (n: number) => fillLabel(label("territory.view.weekNumber"), { n });
@@ -135,12 +136,13 @@ export function GroupRecovery({ optionsLoading = false, stateIds = [], stateLabe
     </details>
   </>;
   const scope = `${params}&weekNo=${weekNo}`;
+  const selectedOfficer = drawer?.scope === scope ? data.rows.find(row => row.officerId === drawer.officerId && row.bucket === drawer.bucket) : undefined;
   const officers = data.rows.map(row => ({
     key: `${row.officerId}:${row.bucket}`,
     dealers: row.dealers,
     name: <button type="button" aria-haspopup="dialog" className="inline-flex items-center gap-1 text-left text-primary hover:underline" onClick={event => {
       trigger.current = event.currentTarget;
-      setDrawer({ row, scope });
+      setDrawer({ officerId: row.officerId, bucket: row.bucket, scope });
     }}>
       {row.officerName} <ChevronRight className="h-3.5 w-3.5 shrink-0" />
       {row.bucket !== "season" && <span className="ml-1 text-[10px] font-normal text-muted-foreground">
@@ -166,8 +168,8 @@ export function GroupRecovery({ optionsLoading = false, stateIds = [], stateLabe
           seasonal={data.wholeSeason} weekNo={view === "week" ? weekNo : undefined} />
       </div>
     ) : <div className="rounded-lg border bg-background p-10 text-center text-sm text-muted-foreground">No recovery data for the selected period and filters.</div>}</StaleRegion>}
-    {drawer?.scope === scope && <OfficerRecoveryDrawer
-      groupId={groupId} row={drawer.row} params={params} report={data} initialView={view} initialWeek={weekNo}
+    {selectedOfficer && <OfficerRecoveryDrawer
+      groupId={groupId} row={selectedOfficer} params={params} report={data} initialView={view} initialWeek={weekNo}
       filterLabel={planNames} onClose={() => setDrawer(null)} onRestoreFocus={() => trigger.current?.focus()}
     />}
   </div>;
@@ -201,9 +203,9 @@ function OfficerRecoveryDrawer({ groupId, row, params, report, initialView, init
   onRestoreFocus: () => void;
 }) {
   const label = useLabelResolver();
-  const [view, setView] = useState<DetailView>(report.wholeSeason ? "season" : initialView);
-  const [month, setMonth] = useState(report.seasonMonthId || report.defaultDetailMonthId);
-  const [weekNo, setWeekNo] = useState(initialWeek);
+  const [view, setView] = useViewState<DetailView>("group-recovery.officerView", report.wholeSeason ? "season" : initialView);
+  const [month, setMonth] = useViewState("group-recovery.officerMonth", report.seasonMonthId || report.defaultDetailMonthId);
+  const [weekNo, setWeekNo] = useViewState("group-recovery.officerWeek", initialWeek);
   const query = new URLSearchParams(params);
   query.set("officerId", row.officerId);
   query.set("month", month);

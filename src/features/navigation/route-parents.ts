@@ -8,6 +8,17 @@
  * `router.back()`.
  */
 const PARENTS: Record<string, string> = {
+  "/planning/create": "/dashboard",
+  "/planning/view": "/dashboard",
+  "/planning/calendar": "/dashboard",
+  "/planning/approvals": "/dashboard",
+  "/planning/auto-tasks": "/dashboard",
+  "/planning/sales-upload": "/dashboard",
+  "/planning/sales-upload/history": "/planning/sales-upload",
+  "/planning/tally": "/dashboard",
+  "/planning/dealer-alias": "/dashboard",
+  "/planning/sales/additional": "/planning/sales",
+  "/planning/recovery/plans": "/planning/recovery",
   // Two-workspace planning lifecycle: Create Plan (drafts) and View Plans (approved).
   "/planning/sales": "/planning/create", // Sales Planning is opened from Create Plan
   "/planning/sales/plans": "/planning/view", // …and browsed from View Plans
@@ -35,7 +46,7 @@ const PARENTS: Record<string, string> = {
 export function routeParent(pathname: string): string | null {
   if (PARENTS[pathname]) return PARENTS[pathname];
   // A specific Sales Plan (/planning/<id>) logically returns to the plans list.
-  if (pathname !== "/planning" && /^\/planning\/[^/]+$/.test(pathname)) {
+  if (/^\/planning\/[^/]+$/.test(pathname)) {
     return "/planning/sales/plans";
   }
   return null;

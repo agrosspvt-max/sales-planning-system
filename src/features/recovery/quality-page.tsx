@@ -1,5 +1,7 @@
 "use client";
 
+import { useViewState } from "@/features/navigation/history";
+
 import { useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Info } from "lucide-react";
@@ -34,19 +36,19 @@ export function RecoveryQualityView({ initialState = "", shared }: {
 }) {
   const today = currentBusinessDate();
   const fiscalYear = Number(today.slice(0, 4)) - (Number(today.slice(5, 7)) < 4 ? 1 : 0);
-  const [mode, setMode] = useState("year");
-  const [year, setYear] = useState(String(fiscalYear));
-  const [season, setSeason] = useState("");
-  const [from, setFrom] = useState(today.slice(0, 7));
-  const [to, setTo] = useState(today.slice(0, 7));
-  const [tags, setTags] = useState<RecoveryDealerFilter[]>([]);
-  const [ownState, setOwnState] = useState(initialState);
-  const [ownOfficer, setOwnOfficer] = useState("");
+  const [mode, setMode] = useViewState("quality-page.mode", "year");
+  const [year, setYear] = useViewState("quality-page.year", String(fiscalYear));
+  const [season, setSeason] = useViewState("quality-page.season", "");
+  const [from, setFrom] = useViewState("quality-page.from", today.slice(0, 7));
+  const [to, setTo] = useViewState("quality-page.to", today.slice(0, 7));
+  const [tags, setTags] = useViewState<RecoveryDealerFilter[]>("quality-page.tags", []);
+  const [ownState, setOwnState] = useViewState("quality-page.ownState", initialState);
+  const [ownOfficer, setOwnOfficer] = useViewState("quality-page.ownOfficer", "");
   const state = shared ? shared.state : ownState;
   const officer = shared ? shared.officer : ownOfficer;
   const setState = shared ? shared.onStateChange : setOwnState;
   const setOfficer = shared ? shared.onOfficerChange : setOwnOfficer;
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useViewState("quality-page.page", 1);
   const [explanation, setExplanation] = useState<QualityExplanation | null>(null);
   const explanationTrigger = useRef<HTMLButtonElement | null>(null);
 

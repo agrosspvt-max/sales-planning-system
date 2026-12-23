@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { useViewState } from "@/features/navigation/history";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
 import { formatCurrency } from "@/lib/utils";
@@ -15,7 +16,7 @@ interface Row { productId: string; name: string; masterPrice: number; masterActi
 
 /** Master Product view — each product with the groups it's available in (relationship, not columns). */
 export function ProductGroupsPage() {
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useViewState("product-groups-page.search", "");
   const { data, isLoading } = useQuery<Row[]>({ queryKey: ["product-group-overview"], queryFn: () => api.get<Row[]>("/api/products/group-overview") });
 
   const rows = useMemo(() => {

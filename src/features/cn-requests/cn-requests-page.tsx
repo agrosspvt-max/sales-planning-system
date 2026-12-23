@@ -1,4 +1,6 @@
 "use client";
+
+import { useViewState } from "@/features/navigation/history";
 import { pollingInterval } from "@/lib/polling";
 import { CnBypassDialog, CnProcessingDialog } from "./cn-review-ui";
 import { cnReviewStatusKey, type CnReview } from "@/lib/cn-review";
@@ -209,11 +211,11 @@ export function CnRequestsPage({ role, userId }: { role: Role; userId: string })
     filterClear: useLabel("cn_requests.filter.clear"), filterEmpty: useLabel("cn_requests.filter.empty"),
   };
 
-  const [section, setSection] = useState<"submitted-rejected" | "accepted">("submitted-rejected");
-  const [decisionView, setDecisionView] = useState<"submitted" | "rejected" | "under-process">("submitted");
-  const [acceptedView, setAcceptedView] = useState<"accepted-not-posted" | "posted-in-ledger" | "cn-near-expire" | "expired-cn">("accepted-not-posted");
+  const [section, setSection] = useViewState<"submitted-rejected" | "accepted">("cn-requests-page.section", "submitted-rejected", "step");
+  const [decisionView, setDecisionView] = useViewState<"submitted" | "rejected" | "under-process">("cn-requests-page.decisionView", "submitted", "step");
+  const [acceptedView, setAcceptedView] = useViewState<"accepted-not-posted" | "posted-in-ledger" | "cn-near-expire" | "expired-cn">("cn-requests-page.acceptedView", "accepted-not-posted", "step");
   const view: CnRequestView = section === "submitted-rejected" ? decisionView : acceptedView;
-  const [filters, setFilters] = useState<CnFilters>({});
+  const [filters, setFilters] = useViewState<CnFilters>("cn-requests-page.filters", {});
 
   const { data: rows, isLoading } = useQuery<CnRequest[]>({
     queryKey: ["cn-requests", view],

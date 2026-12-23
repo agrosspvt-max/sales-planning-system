@@ -62,7 +62,7 @@ for (const f of ["src/features/daily-work/performance-page.tsx"]) {
   assert.ok(page.includes("<DateRangeFilterHeader") && page.includes("onApply={(f, t) => { setFrom(f); setTo(t); }}"), `${f}: Date column range filter`);
   assert.ok(readFileSync("src/components/ui/date-range-filter-header.tsx", "utf8").includes("<DateInputDMY value={draftFrom}"), `${f}: Custom Range reuses the shared DD/MM/YYYY field`);
   assert.ok(!/type="date"/.test(page), `${f}: no native date input left`);
-  assert.ok(/useState\(currentBusinessDate\)/.test(page) && /new URLSearchParams\(\{ from, to \}\)|query = new URLSearchParams\(\{ from, to \}\)/.test(page), `${f}: default range and the from/to API parameters are unchanged (ISO)`);
+  assert.ok(/(?:useState\(|useViewState\("performance-page\.from", )currentBusinessDate\)/.test(page) && /new URLSearchParams\(\{ from, to \}\)|query = new URLSearchParams\(\{ from, to \}\)/.test(page), `${f}: default range and the from/to API parameters are unchanged (ISO)`);
 }
 // Every date field in the application is the shared DD/MM/YYYY control: no native <input type="date"> is left as a VISIBLE field (the one inside the shared control is the hidden calendar picker).
 import { readdirSync, statSync } from "node:fs";

@@ -6,6 +6,7 @@ import { Breadcrumbs } from "./breadcrumbs";
 import { BackButton } from "./back-button";
 import { CrumbTrail, buildProfileCrumbs, type Crumb } from "./crumb-trail";
 import { useLabelResolver } from "@/features/labels/label-ui";
+import { useNavHistory } from "@/features/navigation/history";
 import { routeParent } from "@/features/navigation/route-parents";
 import { readProfileOrigin, profileKindLabel } from "@/features/navigation/profile-context";
 
@@ -72,8 +73,9 @@ export function PageHeader({
     backLabel = `Back to ${profileKindLabel(origin.kind)}`;
   }
 
+  const { canBack } = useNavHistory();
   const hasParent = resolvedCrumbs != null || backTo != null || routeParent(pathname) != null;
-  const back = showBack ?? hasParent;
+  const back = showBack ?? (hasParent || (canBack && pathname !== "/dashboard"));
 
   return (
     <div

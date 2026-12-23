@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useState } from "react";
+import { useViewState } from "@/features/navigation/history";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -46,10 +47,10 @@ function AdjustmentTable({ rows, showReason = false }: { rows: (BillAdjustment |
 }
 
 export function DealerBillsPage() {
-  const [dealerId, setDealerId] = useState("");
-  const [search, setSearch] = useState("");
-  const [stateId, setStateId] = useState("");
-  const [officerId, setOfficerId] = useState("");
+  const [dealerId, setDealerId] = useViewState("dealer-bills-page.dealerId", "");
+  const [search, setSearch] = useViewState("dealer-bills-page.search", "");
+  const [stateId, setStateId] = useViewState("dealer-bills-page.stateId", "");
+  const [officerId, setOfficerId] = useViewState("dealer-bills-page.officerId", "");
   const list = useQuery({
     queryKey: ["payment-bill-dealers"],
     queryFn: () => api.get<{ dealers: BillDealer[]; connected: boolean }>("/api/payment-bills"),
@@ -114,8 +115,8 @@ export function DealerBillsPage() {
 }
 
 function DealerBillDetails({ dealer, history }: { dealer: BillDealer; history: DealerBillHistory }) {
-  const [status, setStatus] = useState<BillStatus | "all">("all");
-  const [reference, setReference] = useState("");
+  const [status, setStatus] = useViewState<BillStatus | "all">("dealer-bills-page.status." + dealer.id, "all");
+  const [reference, setReference] = useViewState("dealer-bills-page.reference." + dealer.id, "");
   const [opened, setOpened] = useState<string | null>(null);
   const rows = history.bills.filter(bill => (status === "all" || bill.status === status) &&
     (bill.number + " " + bill.adjustments.map(item => item.reference ?? "").join(" ")).toLowerCase().includes(reference.trim().toLowerCase()));

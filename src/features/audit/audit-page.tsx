@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useViewState } from "@/features/navigation/history";
+
 import { localizeDatesInText } from "@/lib/date-format";
 import { DateInputDMY } from "@/components/ui/date-input-dmy";
 import { useQuery } from "@tanstack/react-query";
@@ -39,8 +40,8 @@ interface Options {
 }
 
 export function AuditPage() {
-  const [filters, setFilters] = useState({ user: "", entity: "", action: "", from: "", to: "" });
-  const [page, setPage] = useState(1);
+  const [filters, setFilters] = useViewState("audit-page.filters", { user: "", entity: "", action: "", from: "", to: "" });
+  const [page, setPage] = useViewState("audit-page.page", 1);
 
   const { data: options } = useQuery<Options>({
     queryKey: ["audit-options"],

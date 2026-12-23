@@ -28,7 +28,7 @@ const base = (over: Record<string, unknown> = {}) => ({
   states: [], view: "team", canTeamView: false, taskSections: ["SALES", "RECOVERY", "APPOINTMENT", "VISITS", "OTHERS"], paymentModes: ["UPI"], myDealers: [], people, canAssign: true, ...over,
 });
 const load = testLoader({
-  react: { ...React, useState: (i: unknown) => [i instanceof Set ? new Set(expandAll ? ["so1", "so2", "so3", "admin"] : []) : i, () => {}] },
+  "@/features/navigation/history": { useViewState: (key: string, initial: unknown) => [key.startsWith("calendar.employees.") && expandAll ? ["so1", "so2", "so3", "admin"] : initial, () => {}] },
   "next/navigation": { useSearchParams: () => new URLSearchParams(`date=${selectedDay}`) },
   "next/link": { __esModule: true, default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> },
   "@tanstack/react-query": {

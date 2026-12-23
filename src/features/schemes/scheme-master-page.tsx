@@ -1,5 +1,7 @@
 "use client";
 
+import { useViewState } from "@/features/navigation/history";
+
 import { useState, type ReactNode } from "react";
 import { FileText, Lock, Unlock, Plus, X, MoreVertical, Info, Share2, Pencil, Trash2, AlertTriangle } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -218,8 +220,8 @@ export function SchemeMasterPage({ canManage = true, crumbs, nav, hideViewToggle
     colStatus: useLabel("scheme_master.col.status"),
     colActions: useLabel("scheme_master.col.actions"),
   };
-  const [status, setStatus] = useState("");
-  const [state, setState] = useState("");
+  const [status, setStatus] = useViewState("scheme-master-page.status", "");
+  const [state, setState] = useViewState("scheme-master-page.state", "");
   const [create, setCreate] = useState(false);
   const [editing, setEditing] = useState<Scheme | null>(null);
   const [detail, setDetail] = useState<Scheme | null>(null);

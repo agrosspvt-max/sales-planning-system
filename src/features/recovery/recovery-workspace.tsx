@@ -1,4 +1,6 @@
 "use client";
+
+import { useViewState } from "@/features/navigation/history";
 import { AutosaveStatus } from "@/features/planning/autosave-status";
 import { applySavedMonth, applySavedWeek, recoveryDealerCompleted, weekPlanCovered, type WeekValues } from "@/lib/recovery-plan-cache";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
@@ -267,9 +269,9 @@ export function RecoveryWorkspace({ id, role, userId, initialView = "month", ini
   id: string; role: Role; userId: string; initialView?: "month" | "week"; initialTag?: string;
 }) {
   const router = useRouter();
-  const [tab, setTab] = useState<Tab>(initialView);
+  const [tab, setTab] = useViewState<Tab>("recovery-workspace.tab", initialView, "step");
   // Dealer Tag filter: multi-select (any of the ticked tags); kept in the URL as ?tag=LEGAL,DEFAULTER when switching months.
-  const [dealerTags, setDealerTags] = useState<RecoveryDealerFilter[]>(() => parseDealerTagFilter(initialTag));
+  const [dealerTags, setDealerTags] = useViewState<RecoveryDealerFilter[]>("recovery-workspace.dealerTags", () => parseDealerTagFilter(initialTag));
   const monthPlans = useQuery({
     queryKey: ["recovery-workspace-months"],
     queryFn: () => api.get<RecoveryMonthOption[]>("/api/recovery/plans"),
@@ -784,7 +786,7 @@ function WeekView({ detail, visibleDealers, isAdmin, canSubmit = false, onAdminE
   const qc = useQueryClient();
   const editable = detail.weekEditable;
   // Open on the current (first editable) business week.
-  const [weekNo, setWeekNo] = useState(Math.min(Math.max(detail.currentWeek, 1), detail.weekCount));
+  const [weekNo, setWeekNo] = useViewState("recovery-workspace.weekNo", Math.min(Math.max(detail.currentWeek, 1), detail.weekCount));
   const lockByWeek = useMemo(() => new Map(detail.weekLocks.map((w) => [w.weekNo, w])), [detail.weekLocks]);
   const submittedByWeek = new Map((detail.weekSubmissions ?? []).map((w) => [w.weekNo, w]));
 

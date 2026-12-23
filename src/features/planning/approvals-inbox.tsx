@@ -1,4 +1,6 @@
 "use client";
+
+import { useViewState } from "@/features/navigation/history";
 import { useAdminPermission } from "@/features/accounts/permission-ui";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
 
@@ -6,7 +8,7 @@ import { isAdministrativeRole } from "@/features/accounts/permissions";
 import { DealerTableBody as TableBody } from "@/features/dealers/dealer-table-ui";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Role } from "@prisma/client";
 import { api } from "@/lib/api-client";
@@ -68,9 +70,9 @@ export function ApprovalsInbox({ role, userId }: { role: Role; userId: string })
     { value: "cn", label: t("approvals.category.cn") },
     ...(canTags || canExtensions ? [{ value: "other", label: t("approvals.category.other") }] : []),
   ];
-  const [requestedCategory, setCategory] = useState("sales");
+  const [requestedCategory, setCategory] = useViewState("approvals-inbox.requestedCategory", "sales", "step");
   const category = categories.some((c) => c.value === requestedCategory) ? requestedCategory : categories[0].value;
-  const [requestedCnView, setCnView] = useState("requests");
+  const [requestedCnView, setCnView] = useViewState("approvals-inbox.requestedCnView", "requests", "step");
   const cnView = canCn ? requestedCnView : "dependency";
   const { data, isLoading } = useQuery<InboxItem[]>({
     queryKey: ["approvals"],

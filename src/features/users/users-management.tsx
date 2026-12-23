@@ -1,5 +1,7 @@
 "use client";
 
+import { useViewState } from "@/features/navigation/history";
+
 import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -38,8 +40,8 @@ interface Group { id: string; name: string; description: string | null; memberCo
  * Territory Plan button (opening their group's plan). Both reuse UsersTablePanel.
  */
 export function UsersManagement({ role = Role.SUPER_ADMIN, groupId = null }: { role?: Role; groupId?: string | null }) {
-  const [view, setView] = useState<View>("group");
-  const [group, setGroup] = useState<{ id: string; name: string } | null>(null);
+  const [view, setView] = useViewState<View>("users-management.view", "group", "step");
+  const [group, setGroup] = useViewState<{ id: string; name: string } | null>("users-management.group", null, "panel");
 
   // Regional Manager: no Group View, no user management — just their group's officer list (read-only).
   if (role === Role.REGIONAL_MANAGER) {

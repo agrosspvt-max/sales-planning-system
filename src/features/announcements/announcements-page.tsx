@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useViewState } from "@/features/navigation/history";
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
 import { formatDate } from "@/lib/utils";
@@ -24,8 +25,8 @@ interface AnnouncementItem {
 
 export function AnnouncementsPage() {
   const qc = useQueryClient();
-  const [showAll, setShowAll] = useState(false);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [showAll, setShowAll] = useViewState("announcements-page.showAll", false);
+  const [openId, setOpenId] = useViewState<string | null>("announcements-page.openId", null, "panel");
 
   const { data, isLoading } = useQuery<AnnouncementItem[]>({
     queryKey: ["announcements-feed", showAll],

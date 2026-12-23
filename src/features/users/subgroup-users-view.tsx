@@ -1,5 +1,7 @@
 "use client";
 
+import { useViewState } from "@/features/navigation/history";
+
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ChevronRight, Plus, UserPlus } from "lucide-react";
@@ -34,9 +36,9 @@ function SubgroupEmpty({ children }: { children: string }) {
 }
 
 export function SubgroupUsersView() {
-  const [subgroupId, setSubgroupId] = useState<string | null>(null);
-  const [stateId, setStateId] = useState("");
-  const [search, setSearch] = useState("");
+  const [subgroupId, setSubgroupId] = useViewState<string | null>("subgroup-users-view.subgroupId", null, "panel");
+  const [stateId, setStateId] = useViewState("subgroup-users-view.stateId", "");
+  const [search, setSearch] = useViewState("subgroup-users-view.search", "");
   const [creating, setCreating] = useState(false);
   const canCreate = useAdminPermission("users", "create");
   const subgroups = useQuery({
@@ -110,9 +112,9 @@ export function SubgroupUsersView() {
       )}
       {creating && <CreateSubgroupDialog defaultState={stateId} onClose={() => setCreating(false)} onCreate={(subgroup) => {
         setCreating(false);
-        setSubgroupId(subgroup.id);
         setStateId(subgroup.group.id);
         setSearch("");
+        setSubgroupId(subgroup.id);
       }} />}
     </section>
   );

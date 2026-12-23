@@ -1,5 +1,7 @@
 "use client";
 
+import { useViewState } from "@/features/navigation/history";
+
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Pencil, UserX, UserCheck, Trash2, GitMerge, X } from "lucide-react";
@@ -33,8 +35,8 @@ interface MasterData { groups: GroupOpt[]; categories: Opt[]; brands: Opt[]; pro
 export function ProductMasterPage() {
   const qc = useQueryClient();
   const categories = useCategories();
-  const [search, setSearch] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("");
+  const [search, setSearch] = useViewState("product-master-page.search", "");
+  const [categoryFilter, setCategoryFilter] = useViewState("product-master-page.categoryFilter", "");
   const [editRow, setEditRow] = useState<Row | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);

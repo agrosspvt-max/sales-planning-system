@@ -19,6 +19,10 @@ const shortDate = (dk: string) => formatDMY(dk);
  * Dashboard "Upcoming — Next 5 Days" card. Reuses /api/calendar/upcoming (scoped server-side), showing only
  * future conversions + notes. Conversions link to Scheme Planning; notes link to the calendar.
  */
+function calendarItemHref(date: string, type: string, item: { ownerId: string; id: string }) {
+  return "/planning/calendar?" + new URLSearchParams({ date, owner: item.ownerId, item: type + ":" + item.id });
+}
+
 export function UpcomingCard({ partyPlanningEnabled = false }: { partyPlanningEnabled?: boolean }) {
   const { data, isLoading } = useQuery<UpcomingItem[]>({ queryKey: ["calendar-upcoming"], queryFn: () => api.get("/api/calendar/upcoming") });
   const L = {
@@ -68,19 +72,19 @@ export function UpcomingCard({ partyPlanningEnabled = false }: { partyPlanningEn
                     {it.partyEvent.marketName && <div className="text-xs text-muted-foreground">{L.market}: {it.partyEvent.marketName}</div>}
                   </PartyLink>
                 ) : it.kind === "BILLING_TASK" && it.billingTask ? (
-                  <Link href="/planning/calendar" className="min-w-0 flex-1 hover:underline">
+                  <Link href={calendarItemHref(it.dateKey, "billing", it.billingTask)} className="min-w-0 flex-1 hover:underline">
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{L.billingTask}</div>
                     <div className="truncate font-medium"><DealerName id={it.billingTask.dealerId} name={it.billingTask.dealerName} /></div>
                     <div className="text-xs text-muted-foreground">{formatCurrency(it.billingTask.amount)} · {it.billingTask.ownerName}</div>
                   </Link>
                 ) : it.kind === "PLANNING_TASK" && it.planningTask ? (
-                  <Link href="/planning/calendar" className="min-w-0 flex-1 hover:underline" data-upcoming-kind="planning">
+                  <Link href={calendarItemHref(it.dateKey, "planning", it.planningTask)} className="min-w-0 flex-1 hover:underline" data-upcoming-kind="planning">
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{L.planningTask}</div>
                     <div className="truncate font-medium">{it.planningTask.title}</div>
                     <div className="text-xs text-muted-foreground">{it.planningTask.ownerName}</div>
                   </Link>
                 ) : it.kind === "MANUAL_TASK" && it.manualTask?.task ? (
-                  <Link href="/planning/calendar" className="min-w-0 flex-1 hover:underline" data-upcoming-kind="manual">
+                  <Link href={calendarItemHref(it.dateKey, "task", it.manualTask)} className="min-w-0 flex-1 hover:underline" data-upcoming-kind="manual">
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{L.manualTask.replace("{section}", sectionText(it.manualTask.task.section))}</div>
                     <div className="truncate font-medium">
                       {it.manualTask.task.dealerId && it.manualTask.task.dealerName ? <DealerName id={it.manualTask.task.dealerId} name={it.manualTask.task.dealerName} />
@@ -91,7 +95,7 @@ export function UpcomingCard({ partyPlanningEnabled = false }: { partyPlanningEn
                     <div className="text-xs text-muted-foreground">{it.manualTask.task.amount != null ? `${formatCurrency(it.manualTask.task.amount)} · ` : ""}{it.manualTask.ownerName}</div>
                   </Link>
                 ) : it.note ? (
-                  <Link href="/planning/calendar" className="min-w-0 flex-1 hover:underline">
+                  <Link href={calendarItemHref(it.dateKey, "note", it.note)} className="min-w-0 flex-1 hover:underline">
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{L.note}</div>
                     <div className="truncate">{it.note.text}</div>
                   </Link>

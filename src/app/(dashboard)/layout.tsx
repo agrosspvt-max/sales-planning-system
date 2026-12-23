@@ -26,7 +26,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
     >
       {/* Centralized navigation history — records the real journey so Back is history-aware. */}
       <Suspense fallback={null}>
-        <NavHistoryProvider>{children}</NavHistoryProvider>
+        <NavHistoryProvider key={session.user.id + ":" + session.user.role} owner={session.user.id + ":" + session.user.role}>{children}</NavHistoryProvider>
       </Suspense>
     </AppShell>
   );

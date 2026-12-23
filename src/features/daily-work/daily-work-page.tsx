@@ -1,4 +1,6 @@
 "use client";
+
+import { useViewState } from "@/features/navigation/history";
 import { BillingTaskRescheduleDialog } from "./billing-task-ui";
 import type { DealerVisitResult } from "./dealer-visit-report";
 import { DateInputDMY } from "@/components/ui/date-input-dmy";
@@ -209,10 +211,10 @@ export function DailyWorkPage({ role }: { role: Role }) {
 
 function OwnerDailyWorkPage() {
   const qc = useQueryClient();
-  const [view, setView] = useState<DailyWorkViewType>(DEFAULT_DAILY_WORK_VIEW);
-  const [requestedSection, setRequestedSection] = useState<Section>("SALES");
+  const [view, setView] = useViewState<DailyWorkViewType>("daily-work-page.view", DEFAULT_DAILY_WORK_VIEW, "step");
+  const [requestedSection, setRequestedSection] = useViewState<Section>("daily-work-page.requestedSection", "SALES");
   // Daily Work → Planning (Admin-sent planning tasks) is its own tab, outside the mandatory section machinery.
-  const [planningTab, setPlanningTab] = useState(false);
+  const [planningTab, setPlanningTab] = useViewState("daily-work-page.planningTab", false);
   const setSection = (s: Section) => { setPlanningTab(false); setRequestedSection(s); };
   // A stale/disabled section (e.g. Scheme Conversion while switched off) falls back to Sales — never an unusable page, no loop.
   const section = resolveDailyWorkSection(requestedSection);

@@ -1,4 +1,6 @@
 "use client";
+
+import { useViewState } from "@/features/navigation/history";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
 
 
@@ -75,13 +77,13 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
   const isCreate = mode === "create";
   const roleKey = role as "SALES_OFFICER" | "REGIONAL_MANAGER" | "SUPER_ADMIN" | "CUSTOM_ADMIN";
 
-  const [tab, setTab] = useState<Tab>("SEASONAL");
-  const [viewSub, setViewSub] = useState<ViewSub>("SUBMITTED");
-  const [officerFilter, setOfficerFilter] = useState(""); // admin, non-history
-  const [historyFilters, setHistoryFilters] = useState<Record<string, string[]>>({});
+  const [tab, setTab] = useViewState<Tab>("sales-planning.tab", "SEASONAL", "step");
+  const [viewSub, setViewSub] = useViewState<ViewSub>("sales-planning.viewSub", "SUBMITTED", "step");
+  const [officerFilter, setOfficerFilter] = useViewState("sales-planning.officerFilter", ""); // admin, non-history
+  const [historyFilters, setHistoryFilters] = useViewState<Record<string, string[]>>("sales-planning.historyFilters", {});
   // Clickable column-header filters (Month / Sales Officer / State, by role). They only narrow the rows the role scope
   // already returned: OR within a column, AND across columns, and together with the existing tab/History controls.
-  const [columnFilters, setColumnFilters] = useState<PlanFilters>({});
+  const [columnFilters, setColumnFilters] = useViewState<PlanFilters>("sales-planning.columnFilters", {});
   const filterKeys = useMemo(() => planFilterKeys(role), [role]);
   const [open, setOpen] = useState(false);
 
@@ -185,7 +187,7 @@ export function SalesPlanning({ role, userId, mode, territoryHref = null }: { ro
   const [choosing, setChoosing] = useState(false); // "Monthly Plan or Seasonal Plan?"
   const [monthlySignal, setMonthlySignal] = useState(0); // opens the Monthly creation flow
   const [monthlyCount, setMonthlyCount] = useState<number | null>(null);
-  const [openFiles, setOpenFiles] = useState<Record<string, boolean>>({}); // every plan-file section starts collapsed
+  const [openFiles, setOpenFiles] = useViewState<Record<string, boolean>>("sales-planning.openFiles", {}); // every plan-file section starts collapsed
   const toggleFiles = (id: string) => setOpenFiles((m) => ({ ...m, [id]: !m[id] }));
   const C = useLabels({
     create: "sales_planning.create.button", chooseTitle: "sales_planning.create.choose_title", chooseHelp: "sales_planning.create.choose_help",

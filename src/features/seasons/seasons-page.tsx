@@ -1,5 +1,7 @@
 "use client";
 
+import { useViewState } from "@/features/navigation/history";
+
 import { announcePlanningPeriodChange } from "@/lib/planning-period-cache";
 
 import { useMemo, useState } from "react";
@@ -67,7 +69,7 @@ export function SeasonsPage({ canManage }: { canManage: boolean }) {
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingLocked, setEditingLocked] = useState(false);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useViewState("seasons-page.search", "");
 
   const [name, setName] = useState("");
   const [startMonth, setStartMonth] = useState(6);

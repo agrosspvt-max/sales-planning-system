@@ -1,5 +1,7 @@
 "use client";
 
+import { useViewState } from "@/features/navigation/history";
+
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { LinkPending } from "@/components/layout/link-pending";
@@ -54,9 +56,9 @@ export function AdditionalPlanPage({ role, userId, initialTab = "draft" }: { rol
   const L = useLabels(LABELS);
   const isAdmin = isAdministrativeRole(role);
   const canCreate = role === Role.SALES_OFFICER || role === Role.REGIONAL_MANAGER;
-  const [tab, setTab] = useState<AdditionalTab>(initialTab);
-  const [officerFilter, setOfficerFilter] = useState("");
-  const [filters, setFilters] = useState<PlanFilters>({});
+  const [tab, setTab] = useViewState<AdditionalTab>("additional-plan-page.tab", initialTab);
+  const [officerFilter, setOfficerFilter] = useViewState("additional-plan-page.officerFilter", "");
+  const [filters, setFilters] = useViewState<PlanFilters>("additional-plan-page.filters", {});
   const [creating, setCreating] = useState(false);
   const filterKeys = useMemo(() => planFilterKeys(role), [role]);
   const { data, isLoading, isError, refetch } = useQuery({

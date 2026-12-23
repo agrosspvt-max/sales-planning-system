@@ -1,4 +1,6 @@
 "use client";
+
+import { useViewState } from "@/features/navigation/history";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
 
 import { useState } from "react";
@@ -46,8 +48,8 @@ export function ResourcePage({
   canDeactivate?: boolean;
 }) {
   const qc = useQueryClient();
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState("");
+  const [page, setPage] = useViewState("resource-page.page", 1);
+  const [search, setSearch] = useViewState("resource-page.search", "");
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Row | null>(null);
   const [deactivateTarget, setDeactivateTarget] = useState<Row | null>(null);

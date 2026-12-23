@@ -1,4 +1,6 @@
 "use client";
+
+import { useViewState } from "@/features/navigation/history";
 import { useDealerNameResolver } from "@/features/dealers/dealer-name-ui";
 import { useTaggedDealersFirst } from "@/features/dealers/dealer-table-ui";
 
@@ -91,26 +93,26 @@ export interface TerritoryAccess { isAdmin: boolean; officer?: OfficerOpt; tally
 
 export function GroupPlanPage({ groupId, groupName, showUnplanned = false, recoveryUnplanned = false, access }: { groupId: string; groupName: string; showUnplanned?: boolean; recoveryUnplanned?: boolean; access: TerritoryAccess }) {
   const lockedOfficer = access.officer;
-  const [mode, setMode] = useState<Mode>("sales");
+  const [mode, setMode] = useViewState<Mode>("group-plan-page.mode", "sales", "step");
   // Each side of the flip remembers its own tab.
-  const [modeTab, setModeTab] = useState<Record<Mode, Tab>>({ sales: "territory", recovery: "recovery" });
+  const [modeTab, setModeTab] = useViewState<Record<Mode, Tab>>("group-plan-page.modeTab", { sales: "territory", recovery: "recovery" }, "step");
   const tab = modeTab[mode];
-  const setTab = (next: Tab) => { setModeTab(current => ({ ...current, [mode]: next })); if (next === "quality") setQualityOpened(true); };
-  const [period, setPeriod] = useState<ReportPeriod | null>(null);
-  const [stateIds, setStateIds] = useState<string[]>([groupId]);
-  const [officerState, setOfficerId] = useState("");
+  const setTab = (next: Tab) => { setModeTab(current => current[mode] === next ? current : { ...current, [mode]: next }); if (next === "quality") setQualityOpened(true); };
+  const [period, setPeriod] = useViewState<ReportPeriod | null>("group-plan-page.period", null);
+  const [stateIds, setStateIds] = useViewState<string[]>("group-plan-page.stateIds", [groupId]);
+  const [officerState, setOfficerId] = useViewState("group-plan-page.officerState", "");
   const officerId = lockedOfficer?.id ?? officerState;
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
   // Each view's own filters are kept here, so flipping Sales ↔ Recovery (or switching tabs) never resets them.
-  const [salesFilters, setSalesFilters] = useState<SalesFilters>(DEFAULT_SALES_FILTERS);
-  const [recoveryFilters, setRecoveryFilters] = useState<RecoveryFilters>(DEFAULT_RECOVERY_FILTERS);
+  const [salesFilters, setSalesFilters] = useViewState<SalesFilters>("group-plan-page.salesFilters", DEFAULT_SALES_FILTERS);
+  const [recoveryFilters, setRecoveryFilters] = useViewState<RecoveryFilters>("group-plan-page.recoveryFilters", DEFAULT_RECOVERY_FILTERS);
   // Recovery Quality stays mounted once opened (its Duration / Tag filters are kept); State and Sales Officer are shared.
-  const [qualityOpened, setQualityOpened] = useState(false);
+  const [qualityVisited, setQualityOpened] = useState(false);
+  const qualityOpened = qualityVisited || tab === "quality";
   const t = useLabelResolver();
   // The header scrolls away with the page; scrolling back up shows a slim "where am I" bar instead.
   const headerRef = useRef<HTMLDivElement>(null);
   const showSectionBar = useScrollUpReveal(headerRef);
-  useEffect(() => { setStateIds([groupId]); setOfficerId(""); }, [groupId]);
   const { data: reportOptions, error: optionsError } = useQuery<{ states: { id: string; name: string }[]; seasons: ReportSeason[] }>({ queryKey: ["group-report-options", groupId], queryFn: () => api.get(`/api/planning/groups/${groupId}/report-options`) });
   const seasons = reportOptions?.seasons ?? [];
   const states = reportOptions?.states ?? [];
@@ -214,29 +216,22 @@ function GroupSalesPlan({ optionsLoading = false, stateIds, stateLabel, periodQu
   const [includeUnplanned, setIncludeUnplanned] = liftedField(filters, setFilters, "includeUnplanned");
   const { view, financialYear } = periodQuery;
   const [buckets, setBuckets] = liftedField(filters, setFilters, "buckets");
-  const [drawerProductId, setDrawerProductId] = useState<string | null>(null);
-  const [drawerDealerId, setDrawerDealerId] = useState<string | null>(null);
   // Product Plan "View Type": Product (default), Category (NBV categories) or Plan (seasonal target split).
   const [productView, setProductView] = liftedField(filters, setFilters, "productView");
   const [planViewScope, setPlanViewScope] = liftedField(filters, setFilters, "planViewScope");
-  const [expandedPlanGroups, setExpandedPlanGroups] = useState<string[]>([]);
-  const [drawerGroupKey, setDrawerGroupKey] = useState<string | null>(null);
   const productTab = !dealerView && !dealerPlanView;
   const activeView: ProductPlanView = productTab ? productView : "product";
-  useEffect(() => {
-    setDrawerGroupKey(null);
-    setDrawerProductId(null);
-    setExpandedPlanGroups([]);
-  }, [activeView, planViewScope]);
+
+  const tableScope = [activeView, planViewScope, dealerView, productTab].join(".");
+  const [drawerProductId, setDrawerProductId] = useViewState<string | null>("territory.drawerProductId." + tableScope, null, "panel");
+  const [expandedPlanGroups, setExpandedPlanGroups] = useViewState<string[]>("territory.expandedPlanGroups." + tableScope, []);
+  const [drawerGroupKey, setDrawerGroupKey] = useViewState<string | null>("territory.drawerGroupKey." + tableScope, null, "panel");
+  const [drawerDealerId, setDrawerDealerId] = useViewState<string | null>("territory.drawerDealerId." + tableScope, null, "panel");
   const productTrigger = useRef<HTMLButtonElement>(null);
   const dealerTrigger = useRef<HTMLButtonElement>(null);
   const creditTrigger = useRef<HTMLButtonElement>(null);
   const [creditDrawerOpen, setCreditDrawerOpen] = useState(false);
-  useEffect(() => {
-    setCreditDrawerOpen(false);
-    if (dealerView) setDrawerProductId(null);
-    else setDrawerDealerId(null);
-  }, [dealerView]);
+  useEffect(() => { setCreditDrawerOpen(false); }, [dealerView]);
   const categories = useCategories();
   const [categoryFilter, setCategoryFilter] = liftedField(filters, setFilters, "categoryFilter");
   // Season Baseline mode (default Approved). Show Amounts is a persisted per-user UI preference.

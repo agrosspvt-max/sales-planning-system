@@ -1,4 +1,6 @@
 "use client";
+
+import { useViewState } from "@/features/navigation/history";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
 
 
@@ -272,11 +274,11 @@ type FollowUpTab = "conversion" | "billing" | "payment";
 export function SchemeFollowUpMonitorPage({ role }: { role: Role }) {
   const isOfficer = role === Role.SALES_OFFICER;
   const isManager = role === Role.REGIONAL_MANAGER;
-  const [tab, setTab] = useState<FollowUpTab>("conversion");
+  const [tab, setTab] = useViewState<FollowUpTab>("scheme-follow-up-monitor.tab", "conversion", "step");
   // ONE shared Scheme-wise / Dealer-wise switch that applies to whichever Follow-up Type (VIEW) is selected.
-  const [rep, setRep] = useState<"scheme" | "dealer">("scheme");
-  const [scope, setScope] = useState<"self" | "team">("self");
-  const [officerId, setOfficerId] = useState("");
+  const [rep, setRep] = useViewState<"scheme" | "dealer">("scheme-follow-up-monitor.rep", "scheme");
+  const [scope, setScope] = useViewState<"self" | "team">("scheme-follow-up-monitor.scope", "self");
+  const [officerId, setOfficerId] = useViewState("scheme-follow-up-monitor.officerId", "");
   const conversionLbl = useLabel("scheme_planning.follow_up.conversion");
   const billingLbl = useLabel("scheme_planning.follow_up.billing");
   const paymentLbl = useLabel("scheme_planning.follow_up.payment");

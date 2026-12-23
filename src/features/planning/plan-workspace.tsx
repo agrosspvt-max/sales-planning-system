@@ -1,4 +1,6 @@
 "use client";
+
+import { useViewState } from "@/features/navigation/history";
 import { isAdministrativeRole } from "@/features/accounts/permissions";
 
 
@@ -53,7 +55,7 @@ export function PlanWorkspace({
   userId: string;
 }) {
   const searchParams = useSearchParams();
-  const [tab, setTab] = useState<Tab>(mapParamTab(searchParams.get("tab")));
+  const [tab, setTab] = useViewState<Tab>("plan-workspace.tab", mapParamTab(searchParams.get("tab")), "step");
   const [monthlyOpen, setMonthlyOpen] = useState(false);
   const { data: detail, isLoading, error: loadError } = useQuery<PlanDetail>({
     queryKey: ["plan", planId],

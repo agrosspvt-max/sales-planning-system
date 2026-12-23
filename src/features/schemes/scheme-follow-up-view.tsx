@@ -1,5 +1,7 @@
 "use client";
 
+import { useViewState } from "@/features/navigation/history";
+
 import { DealerOrder } from "@/features/dealers/dealer-table-ui";
 import { DealerTableBody as TableBody, DealerRowGroup } from "@/features/dealers/dealer-table-ui";
 import { DealerName } from "@/features/dealers/dealer-name-ui";
@@ -362,8 +364,8 @@ export function SchemeFollowUpPage({ role }: { role: Role }) {
   const isOfficer = role === Role.SALES_OFFICER;
   const isManager = role === Role.REGIONAL_MANAGER;
   // RM Follow-up scope: My Schemes (own) / Team Schemes (one Sales Officer). Admin/SO have no selector.
-  const [scope, setScope] = useState<"self" | "team">("self");
-  const [officerId, setOfficerId] = useState("");
+  const [scope, setScope] = useViewState<"self" | "team">("scheme-follow-up-view.scope", "self");
+  const [officerId, setOfficerId] = useViewState("scheme-follow-up-view.officerId", "");
   const myLbl = useLabel("scheme_planning.view.my_schemes");
   const teamLbl = useLabel("scheme_planning.view.team_schemes");
   const { data: officers = [] } = useQuery<{ id: string; name: string }[]>({
@@ -410,10 +412,10 @@ export function SchemeFollowUpPage({ role }: { role: Role }) {
 /* --------------------------------- Workspace (filters + tables) --------------------------------- */
 
 function FollowUpWorkspace({ officerId }: { officerId?: string } = {}) {
-  const [tab, setTab] = useState<FollowUpTab>("scheme");
-  const [mode, setMode] = useState<FollowUpMode>("installments"); // Installments is the default sub-view
-  const [month, setMonth] = useState<string>(currentMonthKey); // default: the current month's snapshot
-  const [week, setWeek] = useState<string>("all");
+  const [tab, setTab] = useViewState<FollowUpTab>(`scheme-follow-up-view.tab.${officerId ?? "self"}`, "scheme", "step");
+  const [mode, setMode] = useViewState<FollowUpMode>(`scheme-follow-up-view.mode.${officerId ?? "self"}`, "installments"); // Installments is the default sub-view
+  const [month, setMonth] = useViewState<string>(`scheme-follow-up-view.month.${officerId ?? "self"}`, currentMonthKey); // default: the current month's snapshot
+  const [week, setWeek] = useViewState<string>(`scheme-follow-up-view.week.${officerId ?? "self"}`, "all");
   const [drillDealer, setDrillDealer] = useState<string | null>(null);
   const [share, setShare] = useState<ShareTarget | null>(null);
 

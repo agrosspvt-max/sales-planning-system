@@ -1,7 +1,9 @@
 "use client";
 
+import { useViewState } from "@/features/navigation/history";
+
 import { AutosaveStatus } from "@/features/planning/autosave-status";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Role } from "@prisma/client";
 import { api } from "@/lib/api-client";
@@ -50,7 +52,7 @@ export function MonthlyPlanWorkspace({
   role: Role;
   userId: string;
 }) {
-  const [tab, setTab] = useState<Tab>("dealer");
+  const [tab, setTab] = useViewState<Tab>("monthly-plan-workspace.tab", "dealer", "step");
   const { data, isLoading, error: loadError } = useQuery<MonthlyPlanDetail>({
     queryKey: ["monthly-plan", monthlyPlanId],
     queryFn: () => api.get(`/api/planning/monthly-plans/${monthlyPlanId}`),

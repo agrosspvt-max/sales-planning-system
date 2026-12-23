@@ -1,5 +1,7 @@
 "use client";
 
+import { useViewState } from "@/features/navigation/history";
+
 import { useState } from "react";
 import Link from "next/link";
 import { useLabel } from "@/features/labels/label-ui";
@@ -46,7 +48,7 @@ export function ProductCataloguePage({ groupId }: { groupId: string }) {
   const [refreshProduct, setRefreshProduct] = useState<string | null>(null); // product whose price refresh modal is open
   const [clearanceFor, setClearanceFor] = useState<string[] | null>(null); // product ids to mark clearance (popup)
   const categories = useCategories();
-  const [categoryFilter, setCategoryFilter] = useState("");
+  const [categoryFilter, setCategoryFilter] = useViewState("product-catalogue-page.categoryFilter", "");
 
   const { data, isLoading } = useQuery<Catalogue>({
     queryKey: ["group-catalogue", groupId],

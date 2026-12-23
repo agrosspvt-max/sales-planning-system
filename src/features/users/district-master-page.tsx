@@ -1,5 +1,7 @@
 "use client";
 
+import { useViewState } from "@/features/navigation/history";
+
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -33,7 +35,7 @@ async function postFile<T>(url: string, file: File, failed: string): Promise<T> 
 /** State Catalogue → Districts: this state's District master (separate from the product catalogue). Upload adds districts; nothing is ever deleted. */
 export function DistrictMasterPage({ groupId }: { groupId: string }) {
   const qc = useQueryClient();
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useViewState("district-master-page.search", "");
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);

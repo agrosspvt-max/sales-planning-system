@@ -1,5 +1,7 @@
 "use client";
 
+import { useViewState } from "@/features/navigation/history";
+
 import { useState } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { L, useLabelResolver } from "@/features/labels/label-ui";
@@ -9,7 +11,8 @@ import { DealerBillsPage } from "./dealer-bills-page";
 
 export function PaymentsPage({ canViewBills }: { canViewBills: boolean }) {
   const t = useLabelResolver();
-  const [tab, setTab] = useState(canViewBills ? "bills" : "payments");
+  const [selectedTab, setTab] = useViewState("payments-page.tab", canViewBills ? "bills" : "payments", "step");
+  const tab = canViewBills ? selectedTab : "payments";
   const [paymentsOpened, setPaymentsOpened] = useState(!canViewBills);
 
   return (
@@ -28,7 +31,7 @@ export function PaymentsPage({ canViewBills }: { canViewBills: boolean }) {
         }}
       />}
       {canViewBills && <section aria-label="Bills" hidden={tab !== "bills"}><DealerBillsPage /></section>}
-      {paymentsOpened && <section aria-label="Scheme payments" hidden={tab !== "payments"}><SchemePaymentsPage /></section>}
+      {(paymentsOpened || tab === "payments") && <section aria-label="Scheme payments" hidden={tab !== "payments"}><SchemePaymentsPage /></section>}
     </div>
   );
 }

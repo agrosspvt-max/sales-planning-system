@@ -1,5 +1,7 @@
 "use client";
 
+import { useViewState } from "@/features/navigation/history";
+
 import { useEffect, useRef, useState } from "react";
 import { formatDMY, formatDateTimeDMY } from "@/lib/date-format";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -64,7 +66,7 @@ const dash = <span className="text-muted-foreground">—</span>;
 /* ===================================================== Page ===================================================== */
 
 export function TerritoryMappingPage({ role }: { role: Role }) {
-  const [tab, setTab] = useState<"existing" | "add" | "retailer" | "request">("existing");
+  const [tab, setTab] = useViewState<"existing" | "add" | "retailer" | "request">("territory-mapping-page.tab", "existing", "step");
   const [retailerAddOpen, setRetailerAddOpen] = useState(false);
   const isAdmin = isAdministrativeRole(role);
   const territory = useLabel("party_planning.nav.territory"); // standalone module: its own title (it is no longer inside Party Planning)
@@ -96,7 +98,7 @@ export function TerritoryMappingPage({ role }: { role: Role }) {
 }
 
 function TerritoryRequests() {
-  const [kind, setKind] = useState<"party" | "retailer">("party");
+  const [kind, setKind] = useViewState<"party" | "retailer">("territory-mapping-page.kind", "party");
   const canReviewRetailers = useAdminPermission("partyPlanning", "manage");
   const labels = useLabels({ party: "party_planning.retailer.party_requests", retailer: "party_planning.retailer.retailer_requests" });
   return <div className="space-y-4"><div className="inline-flex rounded-md border bg-background p-0.5 text-sm" role="group" aria-label={`${labels.party} / ${labels.retailer}`}>
@@ -108,10 +110,10 @@ function TerritoryRequests() {
 
 function ExistingDealers({ role }: { role: Role }) {
   const qc = useQueryClient();
-  const [market, setMarket] = useState("");
-  const [officer, setOfficer] = useState(""); // RM / Admin only
-  const [state, setState] = useState(""); // Admin only
-  const [page, setPage] = useState(1);
+  const [market, setMarket] = useViewState("territory-mapping-page.market", "");
+  const [officer, setOfficer] = useViewState("territory-mapping-page.officer", ""); // RM / Admin only
+  const [state, setState] = useViewState("territory-mapping-page.state", ""); // Admin only
+  const [page, setPage] = useViewState("territory-mapping-page.page", 1);
   const isAdmin = isAdministrativeRole(role);
   const showOfficer = isAdmin || role === Role.REGIONAL_MANAGER;
   const [importOpen, setImportOpen] = useState(false);

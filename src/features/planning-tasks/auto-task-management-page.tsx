@@ -1,4 +1,6 @@
 "use client";
+
+import { useViewState } from "@/features/navigation/history";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, MoreVertical, Save, Send } from "lucide-react";
@@ -38,7 +40,7 @@ const VIEWS = {
 } as const;
 
 export function AutoTaskManagementPage() {
-  const [view, setView] = useState<View>("plan");
+  const [view, setView] = useViewState<View>("auto-task-management-page.view", "plan", "step");
   const T = useLabels({ plan: VIEWS.plan.label, manual: VIEWS.manual.label, daily: VIEWS.daily.label });
   const help = useLabel(VIEWS[view].help);
   const group = useLabel("task_mgmt.tab.group");
@@ -60,10 +62,10 @@ export function AutoTaskManagementPage() {
 function PlanAutoTasks() {
   const qc = useQueryClient();
   const { data, isLoading, error } = useQuery<AutoTaskBoard>({ queryKey: BOARD_KEY, queryFn: () => api.get<AutoTaskBoard>("/api/auto-tasks/planning") });
-  const [states, setStates] = useState<string[]>([]);
-  const [types, setTypes] = useState<string[]>([]);
-  const [statuses, setStatuses] = useState<string[]>([]);
-  const [taskFilter, setTaskFilter] = useState<TaskFilter>("ALL");
+  const [states, setStates] = useViewState<string[]>("auto-task-management-page.states", []);
+  const [types, setTypes] = useViewState<string[]>("auto-task-management-page.types", []);
+  const [statuses, setStatuses] = useViewState<string[]>("auto-task-management-page.statuses", []);
+  const [taskFilter, setTaskFilter] = useViewState<TaskFilter>("auto-task-management-page.taskFilter", "ALL");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [sendOpen, setSendOpen] = useState(false);
   const [abandonRow, setAbandonRow] = useState<AutoTaskBoardRow | null>(null);

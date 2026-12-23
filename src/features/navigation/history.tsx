@@ -1,106 +1,67 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { VisitHistory } from "./visit-history";
 
-/**
- * Centralized navigation history — the ONE source of truth for "Back".
- *
- * A sessionStorage-backed stack of visited URLs (path + query) records the user's real journey, so
- * Back returns to the page they actually came from (with its query params: filters, tabs, selected
- * officer/season) instead of a hardcoded logical parent. The Dashboard (home) RESETS the stack, so a
- * new journey never inherits the previous one. Every page inherits this through the shared
- * PageHeader/BackButton — no per-page wiring.
- */
+/** `path` is the page React is showing. It can lag behind the browser entry while a navigation is in progress. */
+const Ctx = createContext<{ visits: VisitHistory; path: string } | null>(null);
+const BackContext = createContext<(fallback?: string) => void>((fallback) => {
+  if (fallback) window.location.replace(fallback);
+  else window.history.back();
+});
+const noopSubscribe = () => () => {};
+const absent = () => undefined;
+const noPrevious = () => null;
 
-const HOME = "/dashboard";
-const STORAGE_KEY = "nav:stack";
-const MAX = 50;
-
-interface NavHistoryValue {
-  /** The URL the user came from, or null at the start of a journey. */
-  previous: string | null;
-  /** Navigate back: real history first, else the given fallback, else the browser stack. */
-  back: (fallback?: string) => void;
-  canBack: boolean;
-}
-
-const Ctx = createContext<NavHistoryValue | null>(null);
-
-function loadStack(): string[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.sessionStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as string[]) : [];
-  } catch {
-    return [];
-  }
-}
-function saveStack(stack: string[]) {
-  try {
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(stack));
-  } catch {
-    /* sessionStorage unavailable (private mode) — Back falls back to the browser stack. */
-  }
-}
-
-export function NavHistoryProvider({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
+export function NavHistoryProvider({ owner, children }: { owner: string; children: React.ReactNode }) {
+  const [visits] = useState(() => new VisitHistory(owner));
+  useLayoutEffect(() => visits.start(), [visits]);
   const router = useRouter();
-  const [stack, setStack] = useState<string[]>([]);
-
-  const qs = searchParams?.toString();
-  const current = qs ? `${pathname}?${qs}` : pathname;
-
-  useEffect(() => {
-    let next = loadStack();
-    if (pathname === HOME) {
-      // Dashboard is home — reset the journey so Back doesn't cross into a previous one.
-      next = [current];
-    } else if (next.length && next[next.length - 1] === current) {
-      // Same page re-render (e.g. a query-param no-op) — leave the stack unchanged.
-    } else if (next.length >= 2 && next[next.length - 2] === current) {
-      // The user navigated Back — pop the current top.
-      next = next.slice(0, -1);
-    } else {
-      next = [...next, current];
-      if (next.length > MAX) next = next.slice(next.length - MAX);
-    }
-    saveStack(next);
-    setStack(next);
-    // `current` fully captures pathname + query.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current]);
-
-  const previous = stack.length >= 2 ? stack[stack.length - 2] : null;
-
-  const back = useCallback(
-    (fallback?: string) => {
-      // Re-read from storage so we act on the freshest stack even mid-transition.
-      const s = loadStack();
-      const prev = s.length >= 2 ? s[s.length - 2] : null;
-      if (prev) router.push(prev);
-      else if (fallback) router.push(fallback);
-      else router.back();
-    },
-    [router],
-  );
-
-  return <Ctx.Provider value={{ previous, back, canBack: previous != null }}>{children}</Ctx.Provider>;
+  const path = usePathname();
+  const value = useMemo(() => ({ visits, path }), [visits, path]);
+  const back = useCallback((fallback?: string) => {
+    if (visits.previous() || !fallback) router.back();
+    else router.replace(fallback);
+  }, [visits, router]);
+  return <Ctx.Provider value={value}><BackContext.Provider value={back}>{children}</BackContext.Provider></Ctx.Provider>;
 }
 
-/** Access the navigation history. Falls back to the browser stack when no provider is mounted. */
-export function useNavHistory(): NavHistoryValue {
-  const ctx = useContext(Ctx);
-  if (ctx) return ctx;
-  return {
-    previous: null,
-    canBack: false,
-    back: (fallback?: string) => {
-      if (typeof window === "undefined") return;
-      if (fallback) window.location.href = fallback;
-      else window.history.back();
-    },
-  };
+const resolve = <T,>(initial: T | (() => T)) => typeof initial === "function" ? (initial as () => T)() : initial;
+
+/** Filters update this visit. A step or opened panel gets a real Back/Forward stop. */
+export function useViewState<T>(key: string, initial: T | (() => T), kind: "filter" | "step" | "panel" = "filter"): [T, (update: SetStateAction<T>, action?: "filter" | "step" | "panel") => void] {
+  const nav = useContext(Ctx), visits = nav?.visits, path = nav?.path;
+  // The starting value belongs to its key: a new key (another table, another linked day) starts from its own.
+  const [starting, setStarting] = useState(initial);
+  const startKey = useRef(key);
+  let fallback = starting;
+  if (startKey.current !== key) {
+    startKey.current = key;
+    const own = fallback = resolve(initial);
+    setStarting(() => own);
+  }
+  // While a navigation is in progress the browser entry already belongs to the other page: the outgoing page keeps
+  // what it was showing, and never reads or writes that page's choices.
+  const shown = useRef<{ key: string; value: unknown }>(undefined);
+  const read = useCallback(() => {
+    if (visits && visits.path() === path) shown.current = { key, value: visits.read(key) };
+    return shown.current?.key === key ? shown.current.value : undefined;
+  }, [key, visits, path]);
+  const saved = useSyncExternalStore(visits?.subscribe ?? noopSubscribe, read, absent);
+  const set = useCallback((update: SetStateAction<T>, action = kind) => {
+    if (!visits) { setStarting(update); return; }
+    if (visits.path() !== path) return;
+    const stored = visits.read(key);
+    const current = stored === undefined ? fallback : stored as T;
+    const next = typeof update === "function" ? (update as (v: T) => T)(current) : update;
+    if (!Object.is(current, next)) visits.write(key, next, action);
+  }, [key, kind, visits, path, fallback]);
+  return [saved === undefined ? fallback : saved as T, set];
+}
+
+export function useNavHistory() {
+  const visits = useContext(Ctx)?.visits;
+  const previous = useSyncExternalStore(visits?.subscribe ?? noopSubscribe, visits?.previous ?? noPrevious, noPrevious);
+  return { previous, back: useContext(BackContext), canBack: previous !== null };
 }

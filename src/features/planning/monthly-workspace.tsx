@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useViewState } from "@/features/navigation/history";
+
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/layout/page-header";
@@ -19,7 +20,7 @@ type Tab = "dealer" | "product" | "dealer-summary" | "history";
  */
 export function MonthlyWorkspace({ planId }: { planId: string }) {
   const { data, isLoading } = useMonthlyData(planId);
-  const [tab, setTab] = useState<Tab>("dealer");
+  const [tab, setTab] = useViewState<Tab>("monthly-workspace.tab", "dealer", "step");
 
   if (isLoading || !data) return <Skeleton className="h-64 w-full" />;
 

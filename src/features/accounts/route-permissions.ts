@@ -30,6 +30,8 @@ export function apiPermission(path: string, method: string): Rule | "personal" |
       return ["tallyConnection", "refresh"];
     return null;
   }
+  if (p === "dealer-ledger/sync") return method === "POST" ? ["tallyConnection", "refresh"] : null;
+  if (p.startsWith("dealer-ledger/")) return read ? ["dealerLedger", "read"] : method === "POST" && p.endsWith("/pdf") ? ["dealerLedger", "export"] : null;
   if (p === "audit") return ["audit", "read"];
   if (p.startsWith("auto-tasks")) return ["autoTaskManagement", read ? "read" : p.endsWith("/settings") || p.endsWith("/daily-limits") || p.endsWith("/schedule") ? "update" : "send"];
   // Recording a Billing Exception is its OWN action: a read (or export) grant never allows it.

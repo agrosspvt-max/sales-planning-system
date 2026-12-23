@@ -1,6 +1,7 @@
 import { CN_REVIEW_LABELS } from "@/lib/cn-review";
 import { APPROVAL_LABELS } from "@/features/planning/approval-labels";
 import { NAV_LABELS } from "@/features/navigation/nav-labels";
+import { LEDGER_LABELS } from "@/features/ledger/labels";
 import { TAB_HELP_LABELS, TASK_MGMT_LABELS } from "@/features/planning-tasks/task-labels";
 import { TALLY_CONNECTION_LABELS } from "@/features/tally/tally-labels";
 /**
@@ -28,6 +29,7 @@ export const DEFAULT_LABELS = {
   ...CN_REVIEW_LABELS,
   ...APPROVAL_LABELS,
   ...NAV_LABELS,
+  ...LEDGER_LABELS,
   ...TASK_MGMT_LABELS,
   ...TAB_HELP_LABELS,
   ...TALLY_CONNECTION_LABELS,
@@ -2953,6 +2955,7 @@ const SCHEME_PLANNING_META: Partial<Record<LabelKey, LabelMeta>> = {} as Partial
 
 /** Classify any key into { module, group } — explicit Scheme Planning metadata first, else by prefix. */
 export function labelMeta(key: LabelKey): LabelMeta {
+  if (key.startsWith("dealer_ledger.")) return { module: "Dealers & Ledgers", group: /^dealer_ledger\.(col\.|opening|brought_forward|totals|closing)/.test(key) ? "Table Columns" : /^dealer_ledger\.(share|sync)$/.test(key) ? "View Buttons" : "Form Fields" };
   if (key.startsWith("planning.details.")) return { module: "Plan Details", group: "Form Fields" };
   if (key.startsWith("seasons.")) return { module: "Seasons", group: "Form Fields" };
   if (key.startsWith("territory.")) {

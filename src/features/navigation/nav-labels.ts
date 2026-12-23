@@ -24,6 +24,7 @@ export const NAV_LABELS = {
   "nav.import_seasonal_plan": "Import Seasonal Plan",
   "nav.sales_reports": "Sales Reports",
   "nav.recovery_quality_report": "Recovery Quality Report",
+  "dealer_ledger.title": "Dealers & Ledgers",
   "nav.bills_payments": "Bills & Payments",
   "nav.bills": "Bills",
   "nav.scheme_payments": "Scheme Payments",

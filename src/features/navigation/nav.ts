@@ -30,8 +30,7 @@ import {
   Wallet,
   Receipt,
   ListChecks,
-  type LucideIcon,
-} from "lucide-react";
+  type LucideIcon, BookOpen } from "lucide-react";
 
 export interface NavItem {
   /** Default name; the sidebar, tabs and breadcrumbs show the editable text of `labelKey`. */
@@ -91,6 +90,7 @@ export const NAV_ITEMS: NavItem[] = [
   page("daily_work.performance.title", "/performance", BarChart3, "Insights", ALL_ROLES),
   page("nav.sales_reports", "/reports", BarChart3, "Insights", ALL_ROLES, "Reports"),
   page("last_payment.page.title", "/reports/last-payment", Receipt, "Insights", ALL_ROLES, "Reports"),
+  page("dealer_ledger.title", "/dealer-ledger", BookOpen, "My Work", ALL_ROLES),
   page("nav.bills_payments", "/payments", Wallet),
   page("nav.announcements", "/announcements", Megaphone, undefined, ALL_ROLES, "Announcements"),
   page("nav.manage_announcements", "/masters/announcements", Megaphone, undefined, ADMIN_ONLY, "Announcements"),

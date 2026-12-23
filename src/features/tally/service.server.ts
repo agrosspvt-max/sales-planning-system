@@ -457,13 +457,17 @@ const manifestSchema = z
   .object({ chunks: z.number().int(), bytes: z.number().int(), sha256: hash })
   .strict();
 
-export async function authenticateConnector(req: Request) {
+/** The machine credential a request presents, hashed. Nothing is checked against the database here. */
+export function presentedConnector(req: Request) {
   assertEnabled();
   const agentId = req.headers.get("x-agent-id") ?? "",
     bearer = req.headers.get("authorization") ?? "";
   if (!/^[a-f0-9-]{36}$/.test(agentId) || !/^Bearer [A-Za-z0-9_-]{40,100}$/.test(bearer))
     throw new ApiError(401, "Connector credential rejected");
-  const presented = tokenHash(bearer.slice(7));
+  return { agentId, presented: tokenHash(bearer.slice(7)) };
+}
+export async function authenticateConnector(req: Request) {
+  const { agentId, presented } = presentedConnector(req);
   // Commit the rate gate independently, so rejected uploads also consume the request budget.
   const gate = await prisma.$queryRaw<
     { requestCount: number }[]
@@ -474,6 +478,10 @@ export async function authenticateConnector(req: Request) {
 }
 export async function lockConnector(tx: Prisma.TransactionClient, agentId: string, presented: string) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${agentId}))`;
+        return verifyConnector(tx, agentId, presented);
+}
+/** The credential and its owner are still valid. Reads only: the caller decides what to lock. */
+export async function verifyConnector(tx: Prisma.TransactionClient, agentId: string, presented: string) {
         const c = await tx.tallyConnection.findUnique({ where: { id: agentId } });
         if (
           !c ||

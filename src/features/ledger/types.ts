@@ -1,0 +1,80 @@
+/** Shapes shared by the server, the screen and the PDF. Money travels as decimal strings, debit positive. */
+
+export interface LedgerDealer {
+  id: string;
+  name: string;
+  address: string;
+  mobile: string;
+  status: string;
+  officer: string;
+  manager: string;
+  team: string;
+  ledgerNames: string[];
+  combined: boolean;
+}
+
+export interface LedgerDealerOption {
+  id: string;
+  name: string;
+  place: string;
+  mobile: string;
+  officer: string;
+  inactive: boolean;
+}
+
+export interface LedgerRow {
+  key: string;
+  date: string;
+  particulars: string;
+  voucherType: string;
+  voucherNumber: string;
+  ledgerName: string;
+  debit: string | null;
+  credit: string | null;
+  balance: string | null;
+}
+
+export interface LedgerResponse {
+  dealer: LedgerDealer;
+  from: string;
+  to: string;
+  page: number;
+  pageCount: number;
+  rowCount: number;
+  rows: LedgerRow[];
+  /** Balance before the first row of this page. */
+  broughtForward: string | null;
+  opening: string | null;
+  closing: string | null;
+  totalDebit: string;
+  totalCredit: string;
+  issues: string[];
+  reconciled: boolean;
+  through: string | null;
+  syncedAt: string | null;
+  syncPending: boolean;
+  syncError: string | null;
+  canShare: boolean;
+  canSync: boolean;
+}
+
+export interface VoucherDetail {
+  key: string;
+  voucherGuid: string;
+  masterId: string;
+  voucherNumber: string;
+  voucherType: string;
+  ledgerName: string;
+  narration: string;
+  complete: boolean;
+  /** Whether the statement this row belongs to is reconciled with Tally. */
+  statementReconciled: boolean;
+  items: { name: string; actualQty: string; billedQty: string; rate: string; amount: string; discount: string }[];
+  /** amount: paise as a string, debit positive. */
+  entries: {
+    ledger: string;
+    amount: string;
+    bills: { name: string; type: string; amount: string }[];
+    bank: { type: string; instrumentNumber: string; instrumentDate: string; bankName: string }[];
+  }[];
+}

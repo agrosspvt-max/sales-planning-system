@@ -1,0 +1,23 @@
+/** Wording of the Dealers & Ledgers screen (editable on the Labels page). The title is "dealer_ledger.title" in nav-labels. */
+export const LEDGER_LABELS = {
+  "dealer_ledger.dealer": "Dealer",
+  "dealer_ledger.choose": "Choose a dealer…",
+  "dealer_ledger.search": "Search name, town, mobile, officer or Tally name",
+  "dealer_ledger.from": "From Date",
+  "dealer_ledger.to": "To Date",
+  "dealer_ledger.share": "Share",
+  "dealer_ledger.sync": "Sync from Tally",
+  "dealer_ledger.col.date": "Date",
+  "dealer_ledger.col.particulars": "Particulars",
+  "dealer_ledger.col.voucher_type": "Voucher Type",
+  "dealer_ledger.col.voucher_no": "Voucher No.",
+  "dealer_ledger.col.debit": "Debit",
+  "dealer_ledger.col.credit": "Credit",
+  "dealer_ledger.col.balance": "Balance",
+  "dealer_ledger.opening": "Opening Balance",
+  "dealer_ledger.brought_forward": "Brought forward from the previous page",
+  "dealer_ledger.totals": "Transaction totals (excluding opening balance)",
+  "dealer_ledger.closing": "Closing Balance",
+  "dealer_ledger.incomplete": "Incomplete statement: not reconciled with Tally",
+  "dealer_ledger.reconciled": "Reconciled with Tally",
+} as const;

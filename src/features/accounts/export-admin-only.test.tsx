@@ -69,6 +69,13 @@ async function routes() {
     if (!entry.endsWith("route.ts")) continue;
     const source = page(`src/app/api/${entry}`), name = entry.replace(/\/route\.ts$/, "");
     if (!/Content-Disposition/.test(source) || /^cn-re(quests|views)\/\[id\]\//.test(name)) continue; // a CN request's own attached document is not an export
+    // Requested exception (Dealers & Ledgers): a Sales Officer or Regional Manager shares the statement of a dealer they currently own with that
+    // dealer. Administrative accounts still need the export grant.
+    if (name === "dealer-ledger/dealers/[dealerId]/pdf") {
+      assert.ok(page("src/features/ledger/view.server.ts").includes('assertAdminPermission(ctx, "dealerLedger", "export")'), "administrative accounts need the export grant");
+      assert.ok(page("src/features/ledger/service.server.ts").includes("await assertDealerAccess(ctx, dealerId)"), "every statement is scoped to the caller's own dealers");
+      continue;
+    }
     found++;
     if (source.includes("assertMayExport(")) continue;
     const known = inService[name];

@@ -32,13 +32,8 @@ export function salesSyncEnabled(env: Env = process.env): boolean {
 
 export const SALES_DISABLED_MESSAGE = "Tally Sales sync is not enabled on this site.";
 
-/** Dealers & Ledgers: monthly voucher and ledger-balance reads (TALLY_LEDGER_SYNC_ENABLED=true). Stored
- * statements stay readable when it is switched off; only new reads stop. */
-export function ledgerSyncEnabled(env: Env = process.env): boolean {
-  return env.TALLY_LEDGER_SYNC_ENABLED === "true" && tallyDatabaseVerified(env);
-}
-
-export const LEDGER_DISABLED_MESSAGE = "Tally Ledger sync is not enabled on this site.";
+/** Dealers & Ledgers has no switch of its own: its transactions come with the Daybook, so it follows that one. */
+export const LEDGER_RETIRED_MESSAGE = "Tally Ledger sync is not enabled on this site.";
 
 /** With Tally Sales on, every website dealer's sales are kept for the month, planned or not (Unplanned). */
 export function salesCompanyActualsEnabled(env: Env = process.env): boolean {

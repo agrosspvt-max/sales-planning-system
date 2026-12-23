@@ -2910,6 +2910,7 @@ model TallyConnection {
   ledgerMonths       TallyLedgerMonth[]
   ledgerNames        TallyLedgerName[]
   ledgerGate         TallyLedgerGate?
+  ledgerAccounts     TallyLedgerAccount[]
   createdAt          DateTime             @default(now())
 }
 
@@ -2975,6 +2976,8 @@ model TallyDaybookJob {
   createdAt      DateTime            @default(now())
   startedAt      DateTime?
   completedAt    DateTime?
+  /// Read for Dealers & Ledgers alone: Recovery and the Daybook review never see it. Succeeds as LEDGER_READ.
+  ledgerOnly     Boolean             @default(false)
   chunks         TallyDaybookChunk[]
 
   @@unique([connectionId, claimRequestId])
@@ -3155,7 +3158,8 @@ model AdditionalRequest {
   @@index([seasonMonthId])
 }
 
-/// One office-connector read of a calendar month's vouchers and dealer ledger balances (Dealers & Ledgers).
+/// One read of ledger balances for Dealers & Ledgers. monthKey is "balances:all" for the daily read and
+/// "balances:<dealer id>" for one dealer; a calendar month there is a read by connector 1.7, which is no longer used.
 model TallyLedgerJob {
   id             String             @id @default(uuid())
   connectionId   String
@@ -3191,7 +3195,7 @@ model TallyLedgerChunk {
   @@id([jobId, sequence])
 }
 
-/// The published capture of one month: its coverage, the company heading and everything read for it.
+/// The published vouchers of one month. Only source DAYBOOK is read; LEDGER rows came from connector 1.7.
 model TallyLedgerMonth {
   id           String               @id @default(uuid())
   connectionId String
@@ -3202,13 +3206,16 @@ model TallyLedgerMonth {
   observedAt   DateTime
   publishedAt  DateTime             @default(now())
   company      Json
+  source       String               @default("LEDGER")
+  /// Of the vouchers, so an unchanged month is not written again.
+  contentHash  String?
   balances     TallyLedgerBalance[]
   vouchers     TallyLedgerVoucher[]
 
   @@unique([connectionId, monthKey])
 }
 
-/// A dealer ledger as Tally reported it for one month. Amounts are signed: debit positive, credit negative.
+/// Unused since the balances moved to TallyLedgerAccount; kept so the previous website version still runs.
 model TallyLedgerBalance {
   monthId  String
   month    TallyLedgerMonth @relation(fields: [monthId], references: [id], onDelete: Cascade)
@@ -3246,6 +3253,8 @@ model TallyLedgerGate {
   connection      TallyConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
   requestWindowAt DateTime        @default(now())
   requestCount    Int             @default(0)
+  /// Company heading for statements, as last read from Tally.
+  company         Json?
 }
 
 model TallyLedgerVoucher {
@@ -3260,12 +3269,46 @@ model TallyLedgerVoucher {
   narration  String
   /// Full ledger, product, bill and bank lines, read only when a row is opened.
   details    Json
+  entries   TallyLedgerEntry[]
   lines      TallyLedgerLine[]
 
   @@unique([monthId, guid])
 }
 
-/// One dealer ledger's amount in one voucher (debit positive). The statement is computed from these.
+/// A ledger's balances as Tally itself reports them (debit positive): opening on 1 April, closing at the end of asOf.
+model TallyLedgerAccount {
+  connectionId String
+  connection   TallyConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  guid         String
+  name         String
+  nameKey      String
+  opening      Decimal         @db.Decimal(16, 2)
+  closing      Decimal?        @db.Decimal(16, 2)
+  asOf         String
+  observedAt   DateTime
+  /// The transactions do not add up to the closing balance, so both are read again soon.
+  recheck      Boolean         @default(false)
+
+  @@id([connectionId, guid])
+}
+
+/// One ledger's amount in one Daybook voucher (debit positive), by the ledger's name in lower case.
+model TallyLedgerEntry {
+  voucherId   String
+  voucher     TallyLedgerVoucher @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+  ledgerKey   String
+  monthId     String
+  date        String
+  amount      Decimal            @db.Decimal(16, 2)
+  /// The other side of the entry as shown in the Particulars column.
+  particulars String
+
+  @@id([voucherId, ledgerKey])
+  @@index([ledgerKey, monthId])
+  @@index([monthId])
+}
+
+/// Unused since the entries moved to TallyLedgerEntry; kept so the previous website version still runs.
 model TallyLedgerLine {
   voucherId   String
   voucher     TallyLedgerVoucher @relation(fields: [voucherId], references: [id], onDelete: Cascade)

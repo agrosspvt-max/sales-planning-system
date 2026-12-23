@@ -1,19 +1,26 @@
 /**
  * The account statement for one dealer over a date range (pure). Amounts are paise, debit positive.
  *
- * A statement is only called reconciled when every ledger the dealer is linked to is present in every
- * month the range needs, and for each of them the previous closing balance plus the month's
- * transactions equals the closing balance Tally reported. Anything missing or different is listed in
- * `issues`; a balance that cannot be established stays null, which is not the same as zero.
+ * The opening balance of 1 April is Tally's own figure, never worked out here. A period that starts later
+ * carries it forward through the Daybook's transactions, the way Tally's own ledger report does. Tally's
+ * closing balance is the check: only when opening plus transactions equals it, for every ledger of the
+ * dealer, is the statement called reconciled. Anything missing or different is listed in `issues`; a
+ * balance that cannot be established stays null, which is not the same as zero.
  */
 
 export const FIRST_MONTH_OF_YEAR = 4;
 
+/** One month of transactions, complete up to throughDate. */
 export interface MonthCapture {
   monthKey: string;
   throughDate: string;
-  /** Only the dealer's own ledgers. */
-  balances: ReadonlyMap<string, { name: string; opening: bigint; closing: bigint }>;
+}
+
+/** What Tally reports for one ledger: 1 April's opening, and the closing at the end of asOf (null when not given). */
+export interface TallyBalance {
+  opening: bigint;
+  closing: bigint | null;
+  asOf: string;
 }
 
 export interface LedgerLine {
@@ -52,6 +59,8 @@ export interface Statement {
   reconciled: boolean;
   /** The last date the statement's transactions are known to cover. */
   through: string | null;
+  /** The last date up to which the balance has been compared with Tally's own and agrees. */
+  checkedThrough: string | null;
 }
 
 export const rowKey = (voucherGuid: string, ledgerGuid: string) => `${voucherGuid}|${ledgerGuid}`;
@@ -110,32 +119,50 @@ export function buildStatement(input: {
   from: string;
   to: string;
   today: string;
-  /** Every Tally ledger the statement must contain, whether or not any capture has it. */
+  /** Every Tally ledger the statement must contain, whether or not its balance has been read. */
   accounts: readonly { guid: string; name: string }[];
   /** Linked names that could not be tied to one ledger. Any of these leaves the balances unknown. */
   problems?: readonly string[];
-  /** Every published capture of the range's months, and of the month before the first one. */
+  /** Tally's balances for this financial year, by ledger. */
+  balances: ReadonlyMap<string, TallyBalance>;
+  /** Every month of the financial year whose transactions have been read. */
   months: readonly MonthCapture[];
-  /** Every line of the dealer's ledgers in the range's months. */
+  /** Every line of the dealer's ledgers in those months. */
   lines: readonly LedgerLine[];
 }): Statement {
-  const { from, to, today, accounts, problems = [] } = input;
+  const { from, to, today, accounts, problems = [], balances } = input;
+  const yearFirst = yearStart(financialYear(from));
+  const upto = to < today ? to : today;
   const captures = new Map(input.months.map((m) => [m.monthKey, m]));
-  const wanted = monthsBetween(from, to < today ? to : today);
-  const first = from.slice(0, 7);
-  // April opens with the figure Tally carries at the start of its books; any other month with the previous closing.
-  const opensBooks = Number(first.slice(5)) === FIRST_MONTH_OF_YEAR;
-  const evidence = opensBooks ? first : previousMonth(first);
-  const issues: string[] = [...problems];
-  // With no month read at all, the missing months below say it better.
-  if (!accounts.length && !problems.length && captures.size) issues.push("No Tally ledger is captured for this dealer in the selected period.");
-
   const names = new Map(accounts.map((a) => [a.guid, a.name]));
-  for (const key of [evidence, ...wanted])
-    for (const { guid } of accounts) {
-      const balance = captures.get(key)?.balances.get(guid);
-      if (balance) names.set(guid, balance.name); // later months win, so a renamed ledger shows its current name
+  const issues: string[] = [...problems];
+
+  if (!accounts.length && !problems.length) issues.push("The dealer's Tally ledger has not been read yet, so there are no balances.");
+  for (const { guid, name } of accounts)
+    if (!balances.has(guid)) issues.push(`${name}: the opening balance has not been read from Tally.`);
+
+  // A balance needs every transaction since 1 April, whatever the period shown.
+  const wanted = monthsBetween(yearFirst, upto);
+  for (const { text, many } of spans(wanted.filter((m) => !captures.has(m))))
+    issues.push(`${text} ${many ? "have" : "has"} not been read from Tally's Daybook.`);
+  for (const monthKey of wanted) {
+    const capture = captures.get(monthKey);
+    if (capture && capture.throughDate < [monthEnd(monthKey), upto].sort()[0])
+      issues.push(`${monthName(monthKey)} is read from Tally's Daybook only up to ${dmy(capture.throughDate)}.`);
+  }
+  /** The last day before the first gap in the transactions, looking no further than `limit`. */
+  const unbrokenTo = (limit: string): string | null => {
+    let known: string | null = null;
+    for (const monthKey of monthsBetween(yearFirst, limit)) {
+      const capture = captures.get(monthKey);
+      if (!capture) break;
+      const needed = [monthEnd(monthKey), limit].sort()[0];
+      known = [capture.throughDate, needed].sort()[0];
+      if (known < needed) break;
     }
+    return known;
+  };
+  const known = unbrokenTo(upto);
 
   const own = new Set(accounts.map((a) => a.guid));
   const sorted = input.lines
@@ -147,70 +174,37 @@ export function buildStatement(input: {
         a.voucherGuid.localeCompare(b.voucherGuid) ||
         a.guid.localeCompare(b.guid),
     );
-  const moved = (guid: string, monthKey: string, before = "9999") =>
-    sorted.reduce(
-      (sum, l) => (l.guid === guid && l.date.slice(0, 7) === monthKey && l.date < before ? sum + l.amount : sum),
-      0n,
-    );
 
-  for (const { text, many } of spans(wanted.filter((m) => !captures.has(m))))
-    issues.push(`${text} ${many ? "have" : "has"} not been synced from Tally.`);
-  // Absent from a month that was read is not a zero balance: Tally lists an unused ledger with an explicit zero.
-  const required = opensBooks ? wanted : [evidence, ...wanted];
-  for (const { guid } of accounts)
-    for (const { text } of spans(required.filter((m) => captures.has(m) && !captures.get(m)!.balances.has(guid))))
-      issues.push(`${names.get(guid)} was not in the ${text} data read from Tally, so its balance for that period is not known.`);
-
-  /** One ledger's balance before the first day of a month, or null when it is not established. */
-  const balanceBefore = (guid: string, monthKey: string): bigint | null => {
-    if (Number(monthKey.slice(5)) === FIRST_MONTH_OF_YEAR) return captures.get(monthKey)?.balances.get(guid)?.opening ?? null;
-    const key = previousMonth(monthKey);
-    const earlier = captures.get(key);
-    return earlier && earlier.throughDate >= monthEnd(key) ? (earlier.balances.get(guid)?.closing ?? null) : null;
-  };
-
-  // A month is sound when every ledger's opening plus its transactions gives the closing balance Tally reported.
-  let through: string | null = null;
-  let unbroken = accounts.length > 0 && !problems.length;
-  const sound = new Set<string>();
-  for (const monthKey of wanted) {
-    const capture = captures.get(monthKey);
-    let good = unbroken && !!capture;
-    if (capture) {
-      const needed = [monthEnd(monthKey), to, today].sort()[0];
-      const covered = capture.throughDate >= needed;
-      if (!covered) issues.push(`${monthName(monthKey)} is synced only up to ${dmy(capture.throughDate)}.`);
-      for (const { guid } of accounts) {
-        const before = balanceBefore(guid, monthKey);
-        const closing = capture.balances.get(guid)?.closing;
-        if (before === null || closing === undefined) good = false; // reported as missing, above or below
-        else if (before + moved(guid, monthKey) !== closing) {
-          good = false;
-          issues.push(
-            `${names.get(guid)}: ${monthName(monthKey)} transactions do not add up to Tally's closing balance. That month, or one before it, needs a fresh sync.`,
-          );
-        }
+  // Tally's closing balance against its opening plus the transactions, ledger by ledger.
+  let verified = accounts.length > 0 && !problems.length;
+  const checked: string[] = [];
+  for (const { guid, name } of accounts) {
+    const balance = balances.get(guid);
+    if (!balance) verified = false;
+    else if (balance.closing === null) {
+      verified = false;
+      issues.push(`${name}: Tally's closing balance has not been read, so the statement is not checked against it.`);
+    } else if (unbrokenTo(balance.asOf) !== balance.asOf) {
+      verified = false;
+      // Within the period shown the gap is already listed above.
+      if (balance.asOf > upto) issues.push(`${name}: the balance can be checked against Tally once every month up to ${dmy(balance.asOf)} is read.`);
+    } else {
+      const total = sorted.reduce((sum, l) => (l.guid === guid && l.date <= balance.asOf ? sum + l.amount : sum), balance.opening);
+      if (total === balance.closing) checked.push(balance.asOf);
+      else {
+        verified = false;
+        issues.push(
+          `${name}: opening balance and transactions give ${formatBalance(total)} on ${dmy(balance.asOf)}, but Tally's closing balance is ${formatBalance(balance.closing)}. An entry changed in Tally since that month was read; it is read again automatically.`,
+        );
       }
-      if (good) {
-        sound.add(monthKey);
-        through = capture.throughDate < to ? capture.throughDate : to;
-      }
-      if (!covered) good = false; // its own rows are right up to that day, nothing after it is
     }
-    unbroken = good;
   }
-  if (to > today) through = through && through < today ? through : through && today;
 
   let opening: bigint | null = null;
-  if (accounts.length && !problems.length) {
-    const before = accounts.map(({ guid }) => balanceBefore(guid, first));
-    // Starting inside a month also needs that month's own earlier days.
-    const own = from.slice(8) === "01" || (sound.has(first) && captures.get(first)!.throughDate >= from);
-    if (own && before.every((b) => b !== null))
-      opening = accounts.reduce((sum, { guid }, i) => sum + before[i]! + moved(guid, first, from), 0n);
-    else if (!captures.has(evidence)) issues.push(`The opening balance needs ${monthName(evidence)} to be synced from Tally.`);
-    else if (!opensBooks && captures.get(evidence)!.throughDate < monthEnd(evidence))
-      issues.push(`The opening balance needs all of ${monthName(evidence)}, which is synced only up to ${dmy(captures.get(evidence)!.throughDate)}.`);
+  const dayBefore = new Date(Date.parse(from) - 86_400_000).toISOString().slice(0, 10);
+  if (accounts.length && !problems.length && accounts.every((a) => balances.has(a.guid)) && (from === yearFirst || (known !== null && known >= dayBefore))) {
+    opening = accounts.reduce((sum, a) => sum + balances.get(a.guid)!.opening, 0n);
+    for (const line of sorted) if (line.date < from) opening += line.amount;
   }
 
   let running = opening;
@@ -219,6 +213,8 @@ export function buildStatement(input: {
   const rows: StatementRow[] = [];
   for (const line of sorted) {
     if (line.date < from || line.date > to) continue;
+    // From the first gap in the transactions a running figure would be a guess.
+    if (known === null || line.date > known) running = null;
     if (running !== null) running += line.amount;
     if (line.amount > 0n) totalDebit += line.amount;
     else totalCredit -= line.amount;
@@ -233,20 +229,21 @@ export function buildStatement(input: {
       ledgerName: names.get(line.guid) ?? "",
       debit: line.amount > 0n ? line.amount : null,
       credit: line.amount < 0n ? -line.amount : null,
-      // From the first month that is missing or does not add up, a running figure would be a guess.
-      balance: sound.has(line.date.slice(0, 7)) ? running : null,
+      balance: running,
     });
   }
+  const closing = known !== null && known >= upto ? running : null;
 
   return {
     opening,
-    closing: unbroken ? running : null,
+    closing,
     totalDebit,
     totalCredit,
     rows,
     issues: [...new Set(issues)],
-    reconciled: !issues.length && unbroken && opening !== null,
-    through,
+    reconciled: !issues.length && verified && opening !== null && closing !== null,
+    through: known !== null && known >= from ? known : null,
+    checkedThrough: verified && checked.length ? checked.sort()[0] : null,
   };
 }
 

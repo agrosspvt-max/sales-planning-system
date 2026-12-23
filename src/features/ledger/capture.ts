@@ -1,12 +1,11 @@
 /**
- * What the office connector sends for one calendar month of Dealers & Ledgers (pure).
+ * What the office connector sends for Dealers & Ledgers (pure): the full entries of the vouchers its
+ * Daybook read already holds, and the balances of the dealer ledgers.
  * Amounts keep Tally's own sign (a debit is negative); `toStored` is the one place they are turned
  * into the app's sign (debit positive).
  */
 import { z } from "zod";
 import { paise, rupees } from "./statement";
-
-export const LEDGER_CAPTURE_VERSION = "ledger.capture.v1";
 
 const text = (max: number) =>
   z
@@ -75,82 +74,57 @@ export const ledgerVoucher = z
   .strict();
 export type LedgerVoucher = z.infer<typeof ledgerVoucher>;
 
-export const ledgerCapture = z
+/** Travels inside a Daybook capture. Unavailable means the Daybook itself was read but these entries were not usable. */
+export const daybookLedger = z.discriminatedUnion("status", [
+  z.object({ version: z.literal("daybook.ledger.v1"), status: z.literal("complete"), vouchers: z.array(ledgerVoucher).max(10_000) }).strict(),
+  z.object({ version: z.literal("daybook.ledger.v1"), status: z.literal("unavailable"), error: z.string().regex(/^[A-Z_]{1,80}$/) }).strict(),
+]);
+
+/** The month's vouchers, or an error naming what is wrong with them. */
+export function validateLedgerVouchers(raw: unknown, scope: { anchorGuid: string; fromDate: string; throughDate: string }): LedgerVoucher[] {
+  const data = daybookLedger.parse(raw);
+  if (data.status !== "complete") throw new Error(data.error);
+  const prefix = scope.anchorGuid.slice(0, 36).toLowerCase();
+  const seen = new Set<string>();
+  for (const voucher of data.vouchers) {
+    if (!voucher.guid.startsWith(prefix) || seen.has(voucher.guid)) throw new Error("LEDGER_VOUCHER_IDENTITY");
+    seen.add(voucher.guid);
+    if (voucher.date < scope.fromDate || voucher.date > scope.throughDate) throw new Error("LEDGER_DATE_OUTSIDE_MONTH");
+  }
+  return data.vouchers;
+}
+
+const account = z.object({ name, guid }).strict();
+export const ledgerBalances = z
   .object({
-    version: z.literal(LEDGER_CAPTURE_VERSION),
+    version: z.literal("ledger.balances.v1"),
     companyName: name,
-    month: z.string().regex(/^\d{4}-\d{2}$/),
     fromDate: day,
-    throughDate: day,
+    asOf: day,
     observedAt: z.string().datetime({ offset: true }),
-    company: z
-      .object({
-        name,
-        address: z.array(text(256)).max(20),
-        phone: text(128),
-        email: text(128),
-      })
-      .strict(),
-    ledgers: z
-      .array(
-        z
-          .object({
-            name,
-            guid,
-            opening: amount,
-            closing: amount,
-            address: z.array(text(256)).max(20),
-            phone: text(128),
-          })
-          .strict(),
-      )
-      .min(1)
-      .max(10_000),
-    vouchers: z.array(ledgerVoucher).max(40_000),
+    company: z.object({ name, address: z.array(text(256)).max(20), phone: text(128), email: text(128) }).strict().nullable(),
+    /** Every ledger name seen, dealer or not in use, so a renamed ledger is still found. */
+    names: z.array(account).max(20_000),
+    /** closing is null when Tally could only give the opening balance. */
+    balances: z.array(account.extend({ opening: amount, closing: amount.nullable() }).strict()).max(20_000),
   })
   .strict();
-export type LedgerCapture = z.infer<typeof ledgerCapture>;
+export type LedgerBalances = z.infer<typeof ledgerBalances>;
 
-export function validateLedgerCapture(
+export function validateLedgerBalances(
   raw: unknown,
-  job: {
-    companyName: string;
-    anchorGuid: string;
-    monthKey: string;
-    fromDate: string;
-    throughDate: string;
-    startedAt: Date;
-  },
+  job: { companyName: string; anchorGuid: string; fromDate: string; throughDate: string; startedAt: Date },
   now = new Date(),
-): LedgerCapture {
-  const data = ledgerCapture.parse(raw);
-  if (
-    data.companyName !== job.companyName ||
-    data.month !== job.monthKey ||
-    data.fromDate !== job.fromDate ||
-    data.throughDate !== job.throughDate
-  )
+): LedgerBalances {
+  const data = ledgerBalances.parse(raw);
+  if (data.companyName !== job.companyName || data.fromDate !== job.fromDate || data.asOf !== job.throughDate)
     throw new Error("LEDGER_CONTEXT_MISMATCH");
   const observed = Date.parse(data.observedAt);
-  if (observed < +job.startedAt - 120_000 || observed > +now + 120_000)
-    throw new Error("LEDGER_OBSERVATION_STALE");
+  if (observed < +job.startedAt - 120_000 || observed > +now + 120_000) throw new Error("LEDGER_OBSERVATION_STALE");
   const prefix = job.anchorGuid.slice(0, 36).toLowerCase();
-  const names = new Set<string>();
-  const ids = new Set<string>();
-  for (const ledger of data.ledgers) {
-    const key = ledger.name.toLowerCase();
-    if (!ledger.guid.startsWith(prefix) || ids.has(ledger.guid) || names.has(key))
+  for (const list of [data.names, data.balances]) {
+    if (list.some((row) => !row.guid.startsWith(prefix)) || new Set(list.map((row) => row.guid)).size !== list.length)
       throw new Error("LEDGER_IDENTITY");
-    ids.add(ledger.guid);
-    names.add(key);
-  }
-  const vouchers = new Set<string>();
-  for (const voucher of data.vouchers) {
-    if (!voucher.guid.startsWith(prefix) || vouchers.has(voucher.guid))
-      throw new Error("LEDGER_VOUCHER_IDENTITY");
-    vouchers.add(voucher.guid);
-    if (voucher.date < data.fromDate || voucher.date > data.throughDate)
-      throw new Error("LEDGER_DATE_OUTSIDE_MONTH");
   }
   return data;
 }
@@ -158,42 +132,39 @@ export function validateLedgerCapture(
 export { paise, rupees };
 /** Tally's sign to the app's: debit positive, credit negative. */
 export const toStored = (tallyAmount: string): bigint => -paise(tallyAmount);
+/** How a ledger is named inside vouchers: Tally ignores case. */
+export const ledgerKey = (ledgerName: string) => ledgerName.trim().toLowerCase();
 
-export interface StoredLine {
+export interface StoredEntry {
   voucherGuid: string;
-  guid: string;
+  ledgerKey: string;
   date: string;
   amount: string;
   particulars: string;
 }
 
 /**
- * The dealer-ledger lines of a capture: one per voucher and captured ledger, so a voucher that names a
- * ledger twice counts its net amount once. Cancelled and optional vouchers post nothing in Tally.
+ * One entry per voucher and ledger, so a voucher that names a ledger twice counts its net amount once.
+ * Cancelled and optional vouchers post nothing in Tally.
  */
-export function ledgerLines(data: LedgerCapture): StoredLine[] {
-  const byName = new Map(data.ledgers.map((l) => [l.name.toLowerCase(), l.guid]));
-  const nameOf = new Map(data.ledgers.map((l) => [l.guid, l.name.toLowerCase()]));
-  const lines: StoredLine[] = [];
-  for (const voucher of data.vouchers) {
+export function ledgerEntries(vouchers: readonly LedgerVoucher[]): StoredEntry[] {
+  const out: StoredEntry[] = [];
+  for (const voucher of vouchers) {
     if (voucher.cancelled || voucher.optional) continue;
     const sums = new Map<string, bigint>();
-    for (const e of voucher.entries) {
-      const id = byName.get(e.ledger.toLowerCase());
-      if (id) sums.set(id, (sums.get(id) ?? 0n) + toStored(e.amount));
-    }
-    for (const [id, sum] of sums) {
+    for (const e of voucher.entries) sums.set(ledgerKey(e.ledger), (sums.get(ledgerKey(e.ledger)) ?? 0n) + toStored(e.amount));
+    const names = new Map(voucher.entries.map((e) => [ledgerKey(e.ledger), e.ledger]));
+    for (const [key, sum] of sums) {
       if (sum === 0n) continue;
-      const own = nameOf.get(id);
-      const others = [...new Set(voucher.entries.map((e) => e.ledger).filter((n) => n.toLowerCase() !== own))];
-      lines.push({
+      const others = [...names].filter(([other]) => other !== key).map(([, shown]) => shown);
+      out.push({
         voucherGuid: voucher.guid,
-        guid: id,
+        ledgerKey: key,
         date: voucher.date,
         amount: rupees(sum),
         particulars: others.length === 1 ? others[0] : "(as per details)",
       });
     }
   }
-  return lines;
+  return out;
 }

@@ -1,11 +1,10 @@
 /**
- * The office connector's ledger channel.
+ * The office connector's ledger-balance channel: Tally's own opening and closing balance of each dealer
+ * ledger, once a day and when someone presses Refresh. Transactions come with the Daybook instead.
  *
  * Aging, Sales, Daybook and dealer reconciliation all serialise on one connector lock and update the
- * shared `TallyConnection` row. Ledger months are far larger, so this channel uses neither: it has its
- * own lock (held only for short bookkeeping steps), its own request budget, and only ever reads
- * `TallyConnection`. A month is parsed and checked outside any transaction, written beside the published
- * one, and swapped in at the end of the same transaction, so readers see the old month or the new one.
+ * shared `TallyConnection` row. This channel uses neither: it has its own lock (held only for short
+ * bookkeeping steps), its own request budget, and only ever reads `TallyConnection`.
  */
 import "server-only";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -14,7 +13,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/lib/api-error";
 import { indiaDay, tight } from "@/features/tally/billwise";
-import { hashSales, salesPeriod } from "@/features/tally/sales";
+import { hashSales } from "@/features/tally/sales";
 import { presentedConnector, verifyConnector } from "@/features/tally/service.server";
 import {
   DAYBOOK_CHUNK_BYTES,
@@ -22,11 +21,22 @@ import {
   daybookUploadHash,
   daybookUploadManifest,
 } from "@/features/tally/daybook-upload";
-import { LEDGER_DISABLED_MESSAGE, ledgerSyncEnabled } from "@/features/tally/rollout";
-import { ledgerLines, rupees, toStored, validateLedgerCapture, type LedgerCapture } from "./capture";
-import { nextLedgerMonth } from "./schedule";
+import { DAYBOOK_DISABLED_MESSAGE, daybookSyncEnabled } from "@/features/tally/rollout";
+import { rupees, toStored, validateLedgerBalances, type LedgerBalances } from "./capture";
+import { flagMismatches } from "./daybook.server";
+import { balanceDay, COMPANY_YEAR } from "./schedule";
 
-/** Long enough for a slow month read in short steps between the other channels; each contact renews it. */
+/** Every balance; the others name one dealer. */
+export const ALL_BALANCES = "balances:all";
+export const dealerBalances = (dealerId: string) => `balances:${dealerId}`;
+/** Pause after a failed read, and between checks of balances that do not agree with the transactions. */
+const RETRY = 15 * 60_000;
+const RECHECK = 30 * 60_000;
+/** Between two balance checks nobody asked for, so they never crowd Tally. */
+const REST = 60_000;
+/** The connector accepts replies up to 2 MB. */
+const NAMES_BYTES = 1_500_000;
+/** Long enough for a slow read in short steps between the other channels; each contact renews it. */
 const LEASE_DURATION = 20 * 60 * 1000;
 const REQUESTS_PER_MINUTE = 300;
 const INACTIVE = "Ledger attempt is no longer active.";
@@ -76,112 +86,102 @@ const step = <T>(auth: Credentials, run: (db: Tx, connection: Connection, now: D
 const batches = <T,>(rows: T[]) =>
   Array.from({ length: Math.ceil(rows.length / 1000) }, (_, i) => rows.slice(i * 1000, (i + 1) * 1000));
 
-/** The rows of one month, worked out before any transaction starts. */
-function monthRows(connectionId: string, monthId: string, data: LedgerCapture) {
-  const lines = ledgerLines(data);
-  const posted = new Set(lines.map((l) => l.voucherGuid));
-  return {
-    names: data.ledgers.map((l) => ({ connectionId, guid: l.guid, name: l.name, nameKey: tight(l.name) })),
-    balances: data.ledgers.map((l) => ({
-      monthId,
-      guid: l.guid,
-      name: l.name,
-      nameKey: tight(l.name),
-      opening: rupees(toStored(l.opening)),
-      closing: rupees(toStored(l.closing)),
-      address: l.address,
-      phone: l.phone || null,
-    })),
-    // Only vouchers that move a captured ledger are kept; the rest can never appear in a statement.
-    vouchers: data.vouchers
-      .filter((v) => posted.has(v.guid))
-      .map((v) => ({
-        id: `${monthId}:${v.guid}`,
-        monthId,
-        guid: v.guid,
-        masterId: BigInt(v.masterId),
-        date: v.date,
-        number: v.voucherNumber,
-        typeName: v.voucherType,
-        narration: v.narration,
-        details: { partyName: v.partyName, complete: v.complete, entries: v.entries, items: v.items },
-      })),
-    lines: lines.map((l) => ({
-      voucherId: `${monthId}:${l.voucherGuid}`,
-      monthId,
-      guid: l.guid,
-      date: l.date,
-      amount: l.amount,
-      particulars: l.particulars,
-    })),
-  };
-}
-
-/**
- * Replaces the month with what was just read. `confirm` runs last, under the ledger lock, and must throw
- * if this attempt may no longer publish; anything thrown leaves the previous month exactly as it was.
- * Returns false when a newer read of the month is already published.
- */
-async function publishLedgerMonth(
-  connectionId: string,
-  jobId: string,
-  data: LedgerCapture,
-  confirm: (db: Tx, summary: Prisma.InputJsonValue) => Promise<void>,
-): Promise<boolean> {
-  const monthId = jobId;
+/** Stores what was read. `confirm` runs last and must throw if this attempt may no longer publish. */
+async function publishBalances(connectionId: string, all: boolean, data: LedgerBalances, confirm: (db: Tx, summary: Prisma.InputJsonValue) => Promise<void>) {
   const observedAt = new Date(data.observedAt);
-  const rows = monthRows(connectionId, monthId, data);
-  const published = { connectionId_monthKey: { connectionId, monthKey: data.month } };
-  return prisma.$transaction(
+  const names = [...data.names, ...data.balances].map(({ guid, name }) => ({ connectionId, guid, name, nameKey: tight(name) }));
+  const rows = data.balances.map((b) => ({
+    connectionId,
+    guid: b.guid,
+    name: b.name,
+    nameKey: tight(b.name),
+    opening: rupees(toStored(b.opening)),
+    closing: b.closing === null ? null : rupees(toStored(b.closing)),
+    asOf: data.asOf,
+    observedAt,
+  }));
+  await prisma.$transaction(
     async (db) => {
-      // A lost reply makes the office complete the same upload again; the repeat is told to come back later.
-      const [{ mine }] = await db.$queryRaw<{ mine: boolean }[]>`
-        SELECT pg_try_advisory_xact_lock(hashtext(${"tally-ledger-publish:" + jobId})) AS mine`;
-      if (!mine) throw new ApiError(503, "This ledger month is still being published.");
-      await db.$executeRaw`SET LOCAL lock_timeout = '10s'`;
-      const current = await db.tallyLedgerMonth.findUnique({ where: published, select: { observedAt: true } });
-      if (current && current.observedAt >= observedAt) return false;
-
-      await db.tallyLedgerMonth.create({
-        data: {
-          id: monthId,
-          connectionId,
-          monthKey: `incoming:${jobId}`, // not a month anyone reads until the swap below
-          fromDate: data.fromDate,
-          throughDate: data.throughDate,
-          observedAt,
-          company: data.company,
-        },
-      });
-      for (const part of batches(rows.names)) await db.tallyLedgerName.createMany({ data: part, skipDuplicates: true });
-      for (const part of batches(rows.balances)) await db.tallyLedgerBalance.createMany({ data: part });
-      for (const part of batches(rows.vouchers)) await db.tallyLedgerVoucher.createMany({ data: part });
-      for (const part of batches(rows.lines)) await db.tallyLedgerLine.createMany({ data: part });
-      await db.tallyLedgerMonth.deleteMany({
-        where: { connectionId, monthKey: data.month, observedAt: { lt: observedAt } },
-      });
-
       await lockLedger(db, connectionId);
-      await confirm(db, {
-        ledgers: rows.balances.length,
-        vouchers: rows.vouchers.length,
-        lines: rows.lines.length,
-      });
-      if (await db.tallyLedgerMonth.findUnique({ where: published, select: { id: true } }))
-        throw new ApiError(409, "A newer read of this month is already published.");
-      await db.tallyLedgerMonth.update({
-        where: { id: monthId },
-        data: { monthKey: data.month, publishedAt: new Date() },
-      });
-      return true;
+      for (const part of batches(names)) await db.tallyLedgerName.createMany({ data: part, skipDuplicates: true });
+      // The daily read names every ledger, so one it does not name is gone from Tally. One it names without a
+      // balance (Tally did not answer for it) keeps its earlier figure, which carries its own date.
+      const read = rows.map((r) => r.guid);
+      const gone = all ? { OR: [{ guid: { in: read } }, { guid: { notIn: data.names.map((n) => n.guid) } }] } : { guid: { in: read } };
+      await db.tallyLedgerAccount.deleteMany({ where: { connectionId, ...gone } });
+      for (const part of batches(rows)) await db.tallyLedgerAccount.createMany({ data: part, skipDuplicates: true });
+      if (data.company) await db.tallyLedgerGate.update({ where: { connectionId }, data: { company: data.company } });
+      await flagMismatches(db, connectionId);
+      await confirm(db, { ledgers: rows.length });
     },
     { timeout: 45_000, maxWait: 10_000 },
   );
 }
 
+/**
+ * Names the connector should look for besides the ledgers of Sundry Debtors, which the daily read covers in
+ * any case: every linked name, and the names of dealers without a link; for one dealer, that dealer's names.
+ */
+async function namesFor(db: Tx, connectionId: string, monthKey: string) {
+  const dealerId = monthKey === ALL_BALANCES ? null : monthKey.slice(dealerBalances("").length);
+  const [links, dealers] = await Promise.all([
+    db.dealerAlias.findMany({ where: dealerId ? { systemDealerId: dealerId } : {}, select: { tallyName: true } }),
+    db.dealer.findMany({
+      where: { deletedAt: null, ...(dealerId ? { id: dealerId } : {}), aliases: { none: {} } },
+      select: { name: true },
+    }),
+  ]);
+  const wanted = [...links.map((l) => l.tallyName), ...dealers.map((d) => d.name)];
+  if (dealerId) {
+    // A ledger renamed since it was linked is asked for under the name it has now.
+    const known = await db.tallyLedgerName.findMany({ where: { connectionId, nameKey: { in: wanted.map(tight) } }, select: { guid: true } });
+    const now = await db.tallyLedgerAccount.findMany({ where: { connectionId, guid: { in: known.map((k) => k.guid) } }, select: { name: true } });
+    wanted.push(...now.map((a) => a.name));
+  }
+  const names: string[] = [];
+  let bytes = 0;
+  for (const name of new Set(wanted.map((n) => n.trim()))) {
+    if (!name || name.length > 256 || /[\x00-\x1f]/.test(name)) continue;
+    bytes += Buffer.byteLength(JSON.stringify(name)) + 1;
+    if (bytes > NAMES_BYTES || names.length >= 20_000) break;
+    names.push(name);
+  }
+  return names;
+}
+
+/** The balance read that is due by itself: the daily one, or a dealer whose figures do not agree. */
+async function dueBalances(db: Tx, connectionId: string, asOf: string, now: Date) {
+  const recent = await db.tallyLedgerJob.findMany({
+    where: { connectionId, monthKey: { startsWith: "balances:" }, createdAt: { gt: new Date(+now - 2 * 24 * 60 * 60_000) } },
+    select: { monthKey: true, status: true, throughDate: true, completedAt: true },
+    orderBy: { createdAt: "desc" },
+  });
+  const last = recent.find((j) => j.monthKey === ALL_BALANCES);
+  const rested = !last?.completedAt || +now - +last.completedAt >= RETRY;
+  const done = recent.some((j) => j.monthKey === ALL_BALANCES && j.status === "SUCCEEDED" && j.throughDate === asOf);
+  if (!done) return rested ? ALL_BALANCES : null;
+  if (recent.some((j) => j.completedAt && +now - +j.completedAt < REST)) return null;
+  const differing = await db.tallyLedgerAccount.findMany({
+    where: { connectionId, recheck: true, observedAt: { lt: new Date(+now - RECHECK) } },
+    select: { nameKey: true },
+    orderBy: { observedAt: "asc" },
+    take: 1000,
+  });
+  if (!differing.length) return null;
+  // A dealer whose read failed a moment ago waits its turn again.
+  const tried = new Set(recent.filter((j) => j.completedAt && +now - +j.completedAt < RECHECK).map((j) => j.monthKey));
+  const keys = differing.map((a) => a.nameKey);
+  const linked = await db.$queryRaw<{ id: string }[]>`
+    SELECT DISTINCT "systemDealerId" AS id FROM "DealerAlias" WHERE regexp_replace(lower("tallyName"), '[^a-z0-9]+', '', 'g') IN (${Prisma.join(keys)})
+    UNION SELECT "id" FROM "Dealer" WHERE "deletedAt" IS NULL AND regexp_replace(lower("name"), '[^a-z0-9]+', '', 'g') IN (${Prisma.join(keys)})`;
+  const next = linked.find((d) => !tried.has(dealerBalances(d.id)));
+  return next ? dealerBalances(next.id) : null;
+}
+
 async function claim(db: Tx, connection: Connection, now: Date, requestId: string) {
   const connectionId = connection.id;
-  const today = indiaDay(now);
+  const asOf = balanceDay(indiaDay(now));
+  if (!asOf) return { job: null };
   await db.tallyLedgerJob.updateMany({
     where: { connectionId, status: "RUNNING", leaseExpiresAt: { lte: now } },
     data: { status: "FAILED", error: "LEASE_EXPIRED", completedAt: now },
@@ -192,53 +192,28 @@ async function claim(db: Tx, connection: Connection, now: Date, requestId: strin
   let job = await db.tallyLedgerJob.findUnique({
     where: { connectionId_claimRequestId: { connectionId, claimRequestId: requestId } },
   });
-  if (job && job.status !== "RUNNING") return { job: null };
+  if (job && (job.status !== "RUNNING" || !job.monthKey.startsWith("balances:"))) return { job: null };
   if (!job) {
     if (await db.tallyLedgerJob.findFirst({ where: { connectionId, status: "RUNNING" } })) return { job: null };
-    const current = today.slice(0, 7);
-    const queued = await db.tallyLedgerJob.findMany({
-      where: { connectionId, status: "QUEUED" },
-      orderBy: [{ createdAt: "asc" }, { monthKey: "desc" }],
+    // Someone is waiting for a dealer's balance: that goes before anything that is merely due.
+    job = await db.tallyLedgerJob.findFirst({
+      where: { connectionId, status: "QUEUED", monthKey: { startsWith: "balances:" } },
+      orderBy: { createdAt: "asc" },
     });
-    // The open month never waits behind a long list of older months.
-    job = queued.find((j) => j.monthKey === current) ?? null;
     if (!job) {
-      const [months, recent, sales, daybook] = await Promise.all([
-        db.tallyLedgerMonth.findMany({
-          where: { connectionId },
-          select: { monthKey: true, throughDate: true, observedAt: true, publishedAt: true },
-        }),
-        db.tallyLedgerJob.findMany({
-          where: { connectionId, status: "FAILED", completedAt: { gt: new Date(+now - 15 * 60_000) } },
-          select: { monthKey: true },
-        }),
-        db.tallySalesSnapshot.findMany({ where: { connectionId }, select: { monthKey: true, observedAt: true } }),
-        db.tallyDaybookJob.findMany({
-          where: { connectionId, status: "SUCCEEDED", createdAt: { gt: new Date(+now - 24 * 60 * 60_000) } },
-          select: { monthKey: true, completedAt: true },
-        }),
-      ]);
-      const othersRead = new Map<string, Date>();
-      for (const [month, at] of [...sales.map((s) => [s.monthKey, s.observedAt] as const), ...daybook.map((d) => [d.monthKey, d.completedAt] as const)])
-        if (at && at > (othersRead.get(month) ?? 0)) othersRead.set(month, at);
-      const month = nextLedgerMonth(today, now, months, new Set(recent.map((r) => r.monthKey)), othersRead);
-      if (month !== current) job = queued[0] ?? null;
-      if (!job && !month) return { job: null };
-      job ??= await db.tallyLedgerJob.create({ data: { connectionId, ...salesPeriod(month!, today) } });
+      const monthKey = await dueBalances(db, connectionId, asOf, now);
+      if (!monthKey) return { job: null };
+      job = await db.tallyLedgerJob.create({ data: { connectionId, monthKey, fromDate: COMPANY_YEAR.from, throughDate: asOf } });
     }
   }
   const leaseToken = randomBytes(32).toString("base64url");
-  // Linked ledger names can sit outside Sundry Debtors, so the connector is told which to include.
-  const aliases = (await db.dealerAlias.findMany({ select: { tallyName: true }, orderBy: { tallyName: "asc" }, take: 5000 }))
-    .map((a) => a.tallyName)
-    .filter((n) => n.length <= 256 && !/[\x00-\x1f]/.test(n));
-  // A restarted connector reads the month again under a new lease; its half-sent upload is dropped.
+  // A restarted connector reads again under a new lease; its half-sent upload is dropped.
   if (job.status === "RUNNING") await db.tallyLedgerChunk.deleteMany({ where: { jobId: job.id } });
   job = await db.tallyLedgerJob.update({
     where: { id: job.id },
     data: {
       ...(job.status === "QUEUED"
-        ? { ...salesPeriod(job.monthKey, today), status: "RUNNING", startedAt: now, claimRequestId: requestId }
+        ? { fromDate: COMPANY_YEAR.from, throughDate: asOf, status: "RUNNING", startedAt: now, claimRequestId: requestId }
         : { manifest: Prisma.DbNull }),
       leaseHash: hashSales(leaseToken),
       leaseExpiresAt: new Date(+now + LEASE_DURATION),
@@ -248,14 +223,14 @@ async function claim(db: Tx, connection: Connection, now: Date, requestId: strin
     job: {
       id: job.id,
       leaseToken,
-      operation: "ledger.sync.v1",
+      operation: "ledger.balances.v1",
       companyName: connection.companyName,
       anchorName: connection.anchorName,
       anchorGuid: connection.anchorGuid,
-      monthKey: job.monthKey,
       fromDate: job.fromDate,
-      throughDate: job.throughDate,
-      aliases,
+      asOf: job.throughDate,
+      all: job.monthKey === ALL_BALANCES,
+      names: await namesFor(db, connectionId, job.monthKey),
     },
   };
 }
@@ -364,23 +339,23 @@ async function complete(auth: Credentials, input: Extract<JobInput, { action: "c
   const text = chunks.map((c) => c.data).join("");
   if (text.length !== manifest.bytes || hashSales(text) !== manifest.sha256)
     return reject("LEDGER_UPLOAD_CHECKSUM_MISMATCH");
-  let data: LedgerCapture;
+  let data: LedgerBalances;
   try {
-    data = validateLedgerCapture(
+    data = validateLedgerBalances(
       JSON.parse(text),
       { ...job, companyName: connection.companyName, anchorGuid: connection.anchorGuid, startedAt: job.startedAt! },
       start.now,
     );
   } catch (error) {
-    console.warn("[tally-ledger] capture rejected", job.monthKey, (error as Error).message.slice(0, 500));
+    console.warn("[tally-ledger] balances rejected", (error as Error).message.slice(0, 500));
     return reject("LEDGER_CAPTURE_REJECTED");
   }
 
   let ended: { ok: boolean } | undefined;
   const alreadyEnded = new Error("ledger attempt already ended");
   try {
-    const published = await publishLedgerMonth(connection.id, job.id, data, async (db, summary) => {
-      // The month took a while to write: the credential, its owner and this lease must all still stand.
+    await publishBalances(connection.id, job.monthKey === ALL_BALANCES, data, async (db, summary) => {
+      // The credential, its owner and this lease must all still stand.
       const owner = await verifyConnector(db, auth.agentId, auth.presented);
       const state = await attempt(db, owner.id, input, new Date());
       if (!state.job) {
@@ -389,7 +364,7 @@ async function complete(auth: Credentials, input: Extract<JobInput, { action: "c
       }
       await finish(db, job.id, { hash: input.uploadHash, summary });
     });
-    return published ? { ok: true } : await reject("LEDGER_SUPERSEDED");
+    return { ok: true };
   } catch (error) {
     if (error === alreadyEnded) return ended;
     throw error;
@@ -397,7 +372,7 @@ async function complete(auth: Credentials, input: Extract<JobInput, { action: "c
 }
 
 export async function ledgerAgent(req: Request, raw: unknown) {
-  if (!ledgerSyncEnabled()) throw new ApiError(404, LEDGER_DISABLED_MESSAGE);
+  if (!daybookSyncEnabled()) throw new ApiError(404, DAYBOOK_DISABLED_MESSAGE);
   const input = agentInput.parse(raw);
   const auth = presentedConnector(req);
   await admit(auth);

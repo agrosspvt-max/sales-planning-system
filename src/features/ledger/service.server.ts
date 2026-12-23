@@ -6,23 +6,24 @@ import { isAdministrativeRole } from "@/features/accounts/permissions";
 import { getCurrentManagerId, getCurrentOwnerByDealer } from "@/lib/scope";
 import { indiaDay, tight } from "@/features/tally/billwise";
 import { salesPeriod } from "@/features/tally/sales";
-import { ledgerSyncEnabled, LEDGER_DISABLED_MESSAGE } from "@/features/tally/rollout";
+import { daybookSyncEnabled, DAYBOOK_DISABLED_MESSAGE } from "@/features/tally/rollout";
 import { assertTallyPermission } from "@/features/tally/service.server";
 import { assertDealerAccess, ledgerDealerWhere } from "./access.server";
 import { resolveAccounts } from "./accounts";
+import { ALL_BALANCES, dealerBalances } from "./agent.server";
+import { DAYBOOK_SOURCE } from "./daybook.server";
 import { COMPANY_YEAR } from "./schedule";
 import {
   buildStatement,
   financialYear,
+  monthEnd,
   monthsBetween,
-  previousMonth,
   rowKey,
   yearStart,
   type LedgerLine,
-  type MonthCapture,
   type Statement,
 } from "./statement";
-import { paise, toStored } from "./capture";
+import { ledgerKey, paise, toStored } from "./capture";
 import type { LedgerDealer, LedgerDealerOption, VoucherDetail } from "./types";
 
 export const OTHER_PARTY = "Another party account";
@@ -142,7 +143,6 @@ export interface LedgerData {
   syncedAt: string | null;
   syncPending: boolean;
   syncError: string | null;
-  connectionId: string | null;
   /** The breakdown of the rows the caller asked for, by row key. */
   details: Map<string, VoucherDetail>;
 }
@@ -165,7 +165,7 @@ export async function loadLedger(
       maxWait: 10_000,
     }),
   ]);
-  const { statement, details, accounts, aliases, connectionId, latest, latestBalance, jobs } = books;
+  const { statement, details, accounts, aliases, company, syncedAt, jobs, asking } = books;
 
   const ownerId = owners.get(dealerId) ?? null;
   const managerId = ownerId ? await getCurrentManagerId(ownerId) : null;
@@ -182,8 +182,8 @@ export async function loadLedger(
     dealer: {
       id: dealer.id,
       name: dealer.name,
-      address: address || (latestBalance?.address as string[] | undefined)?.join(", ") || "",
-      mobile: dealer.mobile || latestBalance?.phone || "",
+      address,
+      mobile: dealer.mobile ?? "",
       status: dealer.status,
       officer: officer?.name ?? "Unassigned",
       manager: people.find((p) => p.id === managerId)?.name ?? "",
@@ -194,11 +194,10 @@ export async function loadLedger(
     from,
     to,
     statement,
-    company: (latest?.company as LedgerData["company"]) ?? (latest ? { name: latest.connection.companyName, address: [], phone: "", email: "" } : null),
-    syncedAt: latest?.observedAt.toISOString() ?? null,
-    syncPending: [...newest.values()].some((j) => j.status === "QUEUED" || j.status === "RUNNING"),
+    company,
+    syncedAt,
+    syncPending: asking || [...newest.values()].some((j) => j.status === "QUEUED" || j.status === "RUNNING"),
     syncError: [...newest.values()].find((j) => j.status === "FAILED")?.error ?? null,
-    connectionId,
     details,
   };
 }
@@ -211,102 +210,129 @@ async function readBooks(
   { from, to, today }: { from: string; to: string; today: string },
   expanded: readonly string[],
 ) {
-  const wanted = monthsBetween(from, to < today ? to : today);
-  const needed = [previousMonth(from.slice(0, 7)), ...wanted];
-  const saved = await db.tallyLedgerMonth.findMany({
-    where: { monthKey: { in: needed } },
-    include: { connection: { select: { enabled: true, companyName: true } } },
-  });
   // One company per statement: never add up two companies' books.
-  const connectionId =
-    saved.sort((a, b) => Number(b.connection.enabled) - Number(a.connection.enabled))[0]?.connectionId ??
-    (await db.tallyConnection.findFirst({ where: { enabled: true }, select: { id: true } }))?.id ??
-    null;
-  const months = saved.filter((m) => m.connectionId === connectionId);
-  const monthIds = months.map((m) => m.id);
-
+  const connection =
+    (await db.tallyConnection.findFirst({
+      orderBy: [{ enabled: "desc" }, { createdAt: "desc" }],
+      select: { id: true, companyName: true, ledgerGate: { select: { company: true } } },
+    })) ?? null;
+  const connectionId = connection?.id ?? null;
   const found = await dealerAccounts(db, dealer, connectionId);
   const guids = found.accounts.map((a) => a.guid);
-  const own = { monthId: { in: monthIds }, guid: { in: guids } };
-  const [balances, lines, jobs] = await Promise.all([
-    guids.length ? db.tallyLedgerBalance.findMany({ where: own }) : [],
-    guids.length
-      ? db.tallyLedgerLine.findMany({
-          where: own,
-          include: { voucher: { select: { guid: true, masterId: true, typeName: true, number: true } } },
+  // Tally's balances belong to the books that start on 1 April 2026.
+  const thisYear = financialYear(from) === financialYear(COMPANY_YEAR.from);
+  const read = connectionId && guids.length ? await db.tallyLedgerAccount.findMany({ where: { connectionId, guid: { in: guids } } }) : [];
+  const current = new Map(read.map((a) => [a.guid, a]));
+
+  // The balance check reaches to the day Tally's closing was read, which can be after the period shown.
+  const reach = [to < today ? to : today, ...(thisYear ? read.map((a) => a.asOf) : [])].sort().at(-1)!;
+  const needed = monthsBetween(yearStart(financialYear(from)), reach);
+  const shown = monthsBetween(from, to < today ? to : today);
+  const [months, jobs, waiting, keys] = await Promise.all([
+    connectionId
+      ? db.tallyLedgerMonth.findMany({
+          where: { connectionId, source: DAYBOOK_SOURCE, monthKey: { in: needed } },
+          select: { id: true, monthKey: true, throughDate: true, observedAt: true },
         })
       : [],
     connectionId
-      ? db.tallyLedgerJob.findMany({
-          where: { connectionId, monthKey: { in: needed } },
+      ? db.tallyDaybookJob.findMany({
+          where: { connectionId, monthKey: { in: needed }, OR: [{ status: { in: ["QUEUED", "RUNNING"] } }, { completedAt: { gt: new Date(Date.now() - 24 * 60 * 60_000) } }] },
           orderBy: { createdAt: "desc" },
           select: { monthKey: true, status: true, error: true },
         })
       : [],
+    connectionId
+      ? db.tallyLedgerJob.findFirst({
+          where: { connectionId, status: { in: ["QUEUED", "RUNNING"] }, monthKey: { in: [dealerBalances(dealer.id), ...(read.length < guids.length || !guids.length ? [ALL_BALANCES] : [])] } },
+          select: { id: true },
+        })
+      : null,
+    entryKeys(db, connectionId, guids, current),
   ]);
-
-  const captures: MonthCapture[] = months.map((m) => ({
-    monthKey: m.monthKey,
-    throughDate: m.throughDate,
-    balances: new Map(
-      balances
-        .filter((b) => b.monthId === m.id)
-        .map((b) => [b.guid, { name: b.name, opening: money(b.opening), closing: money(b.closing) }]),
-    ),
+  const monthIds = months.map((m) => m.id);
+  const lines =
+    keys.size && monthIds.length
+      ? await db.tallyLedgerEntry.findMany({
+          where: { ledgerKey: { in: [...keys.keys()] }, monthId: { in: monthIds } },
+          include: { voucher: { select: { guid: true, masterId: true, typeName: true, number: true } } },
+        })
+      : [];
+  const ledgerLines: LedgerLine[] = lines.map((l) => ({
+    voucherGuid: l.voucher.guid,
+    guid: keys.get(l.ledgerKey)!,
+    date: l.date,
+    masterId: l.voucher.masterId,
+    amount: money(l.amount),
+    particulars: l.particulars,
+    voucherType: l.voucher.typeName,
+    voucherNumber: l.voucher.number,
   }));
-  const ledgerLines: LedgerLine[] = lines
-    .filter((l) => wanted.includes(l.date.slice(0, 7)))
-    .map((l) => ({
-      voucherGuid: l.voucher.guid,
-      guid: l.guid,
-      date: l.date,
-      masterId: l.voucher.masterId,
-      amount: money(l.amount),
-      particulars: l.particulars,
-      voucherType: l.voucher.typeName,
-      voucherNumber: l.voucher.number,
-    }));
+  // A ledger's current Tally name where it has been read, otherwise the name it is linked by.
+  const accounts = found.accounts.map((a) => ({ guid: a.guid, name: current.get(a.guid)?.name ?? a.name }));
   const statement = buildStatement({
     from,
     to,
     today,
-    accounts: found.accounts,
+    accounts,
     problems: found.problems,
-    months: captures,
+    balances: new Map(
+      thisYear ? read.map((a) => [a.guid, { opening: money(a.opening), closing: a.closing && money(a.closing), asOf: a.asOf }]) : [],
+    ),
+    months,
     lines: ledgerLines,
   });
-  if (!isAdministrativeRole(ctx.role)) await hideOtherParties(db, statement, monthIds, new Set(guids));
-  const details = await voucherDetails(db, ctx, statement, new Map(months.map((m) => [m.monthKey, m.id])), new Set(guids), expanded);
+  if (!isAdministrativeRole(ctx.role) && connectionId) await hideOtherParties(db, statement, connectionId, new Set(guids));
+  const details = await voucherDetails(db, ctx, statement, connectionId, new Map(months.map((m) => [m.monthKey, m.id])), new Set(guids), expanded);
 
-  const newestFirst = [...months].sort((a, b) => +b.observedAt - +a.observedAt);
-  const latest = newestFirst[0];
-  const newest = (guid: string) =>
-    newestFirst.flatMap((m) => balances.find((b) => b.monthId === m.id && b.guid === guid) ?? [])[0];
+  const observed = months.filter((m) => shown.includes(m.monthKey)).map((m) => +m.observedAt);
   return {
     statement,
     details,
-    // A ledger's current Tally name where it has been captured, otherwise the name it is linked by.
-    accounts: found.accounts.map((a) => ({ guid: a.guid, name: newest(a.guid)?.name ?? a.name })),
+    accounts,
     aliases: found.aliases,
-    connectionId,
-    latest,
-    latestBalance: guids.flatMap((guid) => newest(guid) ?? [])[0],
-    jobs,
+    company: connection
+      ? ((connection.ledgerGate?.company as LedgerData["company"]) ?? { name: connection.companyName, address: [], phone: "", email: "" })
+      : null,
+    syncedAt: observed.length ? new Date(Math.max(...observed)).toISOString() : null,
+    jobs: jobs.filter((j) => shown.includes(j.monthKey)),
+    asking: !!waiting,
   };
+}
+
+/**
+ * Vouchers name a ledger, balances identify it by GUID. This leads from every name the dealer's ledgers
+ * have had to their GUID, leaving out a former name that another ledger carries now.
+ */
+async function entryKeys(db: Db, connectionId: string | null, guids: string[], current: ReadonlyMap<string, { name: string }>) {
+  const keys = new Map<string, string>();
+  if (!connectionId || !guids.length) return keys;
+  const names = await db.tallyLedgerName.findMany({ where: { connectionId, guid: { in: guids } }, select: { guid: true, name: true, nameKey: true } });
+  const holders = await db.tallyLedgerAccount.findMany({
+    where: { connectionId, guid: { notIn: guids }, nameKey: { in: names.map((n) => n.nameKey) } },
+    select: { name: true },
+  });
+  const taken = new Set(holders.map((h) => ledgerKey(h.name)));
+  for (const { guid, name } of names) if (!taken.has(ledgerKey(name)) && !keys.has(ledgerKey(name))) keys.set(ledgerKey(name), guid);
+  for (const [guid, { name }] of current) keys.set(ledgerKey(name), guid);
+  return keys;
 }
 
 const money = (value: Prisma.Decimal) => paise(value.toFixed(2));
 
-/** A transfer between two dealers must not show one officer the other dealer's name. */
-async function hideOtherParties(db: Db, statement: Statement, monthIds: string[], own: Set<string>) {
-  const named = [...new Set(statement.rows.map((r) => r.particulars))];
-  if (!named.length) return;
-  const others = await db.tallyLedgerBalance.findMany({
-    where: { monthId: { in: monthIds }, name: { in: named }, guid: { notIn: [...own] } },
+/** Which of these ledger names are party ledgers other than the dealer's own. */
+async function otherPartyNames(db: Db, connectionId: string, names: string[], own: ReadonlySet<string>) {
+  const others = await db.tallyLedgerName.findMany({
+    where: { connectionId, nameKey: { in: [...new Set(names.map(tight))] }, guid: { notIn: [...own] } },
     select: { name: true },
-    distinct: ["name"],
   });
-  const hidden = new Set(others.map((o) => o.name));
+  const keys = new Set(others.map((o) => ledgerKey(o.name)));
+  return new Set(names.filter((n) => keys.has(ledgerKey(n))));
+}
+
+/** A transfer between two dealers must not show one officer the other dealer's name. */
+async function hideOtherParties(db: Db, statement: Statement, connectionId: string, own: ReadonlySet<string>) {
+  const hidden = await otherPartyNames(db, connectionId, statement.rows.map((r) => r.particulars), own);
   for (const row of statement.rows) if (hidden.has(row.particulars)) row.particulars = OTHER_PARTY;
 }
 
@@ -327,6 +353,7 @@ async function voucherDetails(
   db: Db,
   ctx: AuthContext,
   statement: Statement,
+  connectionId: string | null,
   monthIdOf: ReadonlyMap<string, string>,
   own: ReadonlySet<string>,
   keys: readonly string[],
@@ -338,17 +365,13 @@ async function voucherDetails(
   const vouchers = await db.tallyLedgerVoucher.findMany({
     where: { monthId: { in: monthIds }, guid: { in: [...new Set(chosen.map((r) => r.voucherGuid))] } },
   });
-  const admin = isAdministrativeRole(ctx.role);
-  const ledgers = admin
-    ? []
-    : await db.tallyLedgerBalance.findMany({
-        where: {
-          monthId: { in: monthIds },
-          name: { in: [...new Set(vouchers.flatMap((v) => (v.details as unknown as StoredDetails).entries.map((e) => e.ledger)))] },
-        },
-        select: { name: true, guid: true },
-      });
-  const otherParties = new Set(ledgers.filter((l) => !own.has(l.guid)).map((l) => l.name));
+  const otherParties =
+    isAdministrativeRole(ctx.role) || !connectionId
+      ? new Set<string>()
+      : await otherPartyNames(db, connectionId, vouchers.flatMap((v) => {
+          const details = v.details as unknown as StoredDetails;
+          return [details.partyName, ...details.entries.map((e) => e.ledger)];
+        }), own);
   const out = new Map<string, VoucherDetail>();
   for (const row of chosen) {
     const voucher = vouchers.find((v) => v.guid === row.voucherGuid);
@@ -380,45 +403,53 @@ async function voucherDetails(
   return out;
 }
 
-/** Officers and managers share one office computer, so a month read this recently is not read again for them. */
+/** Officers and managers share one office computer, so what was read this recently is not read again for them. */
 const FRESH = 5 * 60_000;
 
 /**
- * The Refresh button. Officers and managers ask for the latest month of a statement they may see;
- * administrators with Tally refresh rights ask for every month it needs.
+ * The Refresh button: the dealer's balances, and the Daybook months the statement shows. Officers and
+ * managers ask for the latest of those months; administrators with Tally refresh rights for all of them.
+ * A closed month is read for the ledger alone, so nobody changes a past month's Recovery from here.
  */
 export async function requestLedgerSync(ctx: AuthContext, dealerId: string, range: { from: string; to: string }) {
   const admin = isAdministrativeRole(ctx.role);
   if (admin) assertTallyPermission(ctx, "refresh");
   await assertDealerAccess(ctx, dealerId);
-  if (!ledgerSyncEnabled()) throw new ApiError(409, LEDGER_DISABLED_MESSAGE);
+  if (!daybookSyncEnabled()) throw new ApiError(409, DAYBOOK_DISABLED_MESSAGE);
   const { from, to, today } = checkedRange(range.from, range.to);
   const connection = await prisma.tallyConnection.findFirst({ where: { enabled: true }, select: { id: true } });
   if (!connection) throw new ApiError(409, "Set up the Tally connection first.");
   const connectionId = connection.id;
-  const first = [previousMonth(from.slice(0, 7)), COMPANY_YEAR.from.slice(0, 7)].sort()[1];
   const last = [to, today, COMPANY_YEAR.to].sort()[0];
   if (from > COMPANY_YEAR.to || last < COMPANY_YEAR.from)
     throw new ApiError(422, "The connected Tally company only holds April 2026 to March 2027.");
-  const months = admin ? monthsBetween(first + "-01", last) : [last.slice(0, 7)];
-  return prisma.$transaction(async (db) => {
-    // Two people pressing Refresh together queue one read. Same lock as the connector's ledger channel.
-    await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"tally-ledger:" + connectionId}))`;
-    const [waiting, fresh] = await Promise.all([
-      db.tallyLedgerJob.findMany({
-        where: { connectionId, monthKey: { in: months }, status: { in: ["QUEUED", "RUNNING"] } },
-        select: { monthKey: true },
-      }),
-      admin
-        ? []
-        : db.tallyLedgerMonth.findMany({
-            where: { connectionId, monthKey: { in: months }, observedAt: { gt: new Date(Date.now() - FRESH) } },
-            select: { monthKey: true },
-          }),
+  const wanted = admin ? monthsBetween(from, last) : [last.slice(0, 7)];
+  const fresh = new Date(Date.now() - FRESH);
+  const active = { status: { in: ["QUEUED", "RUNNING"] } };
+
+  // Two people pressing Refresh together queue one read: each part takes the lock its connector channel uses.
+  const months = await prisma.$transaction(async (db) => {
+    await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${connectionId}))`;
+    const [waiting, saved] = await Promise.all([
+      db.tallyDaybookJob.findMany({ where: { connectionId, monthKey: { in: wanted }, ...active }, select: { monthKey: true } }),
+      db.tallyLedgerMonth.findMany({ where: { connectionId, source: DAYBOOK_SOURCE, monthKey: { in: wanted }, observedAt: { gt: fresh } }, select: { monthKey: true } }),
     ]);
-    const skip = new Set([...waiting, ...fresh].map((j) => j.monthKey));
-    const data = months.filter((m) => !skip.has(m)).map((m) => ({ connectionId, ...salesPeriod(m, today) }));
-    if (data.length) await db.tallyLedgerJob.createMany({ data });
+    const skip = new Set([...waiting, ...(admin ? [] : saved)].map((j) => j.monthKey));
+    // The office reads in the order of asking: newest month first.
+    const data = wanted
+      .filter((m) => !skip.has(m))
+      .reverse()
+      .map((m, i) => ({ connectionId, createdAt: new Date(Date.now() + i), ledgerOnly: monthEnd(m) < today, ...salesPeriod(m, today) }));
+    if (data.length) await db.tallyDaybookJob.createMany({ data });
     return { queued: data.length, waiting: waiting.length };
   }, { timeout: 15_000, maxWait: 10_000 });
+  const balance = await prisma.$transaction(async (db) => {
+    await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"tally-ledger:" + connectionId}))`;
+    const job = { connectionId, monthKey: dealerBalances(dealerId) };
+    if (await db.tallyLedgerJob.findFirst({ where: { ...job, ...active }, select: { id: true } })) return { queued: 0, waiting: 1 };
+    if (await db.tallyLedgerJob.findFirst({ where: { ...job, status: "SUCCEEDED", completedAt: { gt: fresh } }, select: { id: true } })) return { queued: 0, waiting: 0 };
+    await db.tallyLedgerJob.create({ data: { ...job, fromDate: COMPANY_YEAR.from, throughDate: today } });
+    return { queued: 1, waiting: 0 };
+  }, { timeout: 15_000, maxWait: 10_000 });
+  return { queued: months.queued + balance.queued, waiting: months.waiting + balance.waiting };
 }

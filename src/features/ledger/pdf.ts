@@ -14,6 +14,7 @@ export interface PdfInput {
   generatedAt: Date;
   syncedAt: string | null;
   through: string | null;
+  checkedThrough: string | null;
   opening: string | null;
   closing: string | null;
   totalDebit: string;
@@ -154,6 +155,7 @@ export function statementPdf(input: PdfInput): Buffer {
       `Generated ${dmyTime(input.generatedAt.toISOString())}`,
       input.syncedAt ? `Last synced from Tally ${dmyTime(input.syncedAt)}` : "Not yet synced from Tally",
       input.through && `Statement through ${dmy(input.through)}`,
+      input.checkedThrough && `Balance checked with Tally up to ${dmy(input.checkedThrough)}`,
     ].filter(Boolean).join("  ·  "),
     7.5,
   );

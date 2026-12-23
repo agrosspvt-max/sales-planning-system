@@ -13,6 +13,7 @@ import { daybookDiagnosticsSchema } from "./daybook-diagnostics";
 import { DAYBOOK_DISABLED_MESSAGE, daybookSyncEnabled } from "./rollout";
 import { savedDaybookProducts } from "./daybook-products";
 import { daybookBillHeaders } from "./daybook-bill-amounts";
+import { nextLedgerDaybookJob, publishDaybookLedger, type DaybookLedgerRead } from "@/features/ledger/daybook.server";
 import { assertTallyPermission, authenticateConnector, lockConnector } from "./service.server";
 import {
   DAYBOOK_CHUNK_BYTES,
@@ -23,6 +24,8 @@ import {
 
 const REFRESH_INTERVAL = 15 * 60 * 1000;
 const LEASE_DURATION = 10 * 60 * 1000;
+/** How a month read for Dealers & Ledgers alone succeeds: everything that reads the Daybook looks for SUCCEEDED. */
+const LEDGER_READ = "LEDGER_READ";
 type Tx = Prisma.TransactionClient;
 type Capture = ReturnType<typeof validateDaybookCapture>;
 
@@ -66,7 +69,7 @@ async function expireUploads(db: Tx, connectionId: string, now: Date) {
     data: { status: "FAILED", error: "LEASE_EXPIRED", completedAt: now },
   });
   await db.tallyDaybookChunk.deleteMany({
-    where: { job: { connectionId, status: { in: ["FAILED", "SUCCEEDED"] } } },
+    where: { job: { connectionId, status: { in: ["FAILED", "SUCCEEDED", LEDGER_READ] } } },
   });
 }
 
@@ -99,7 +102,7 @@ export async function daybookStatus(ctx: AuthContext, month: string) {
 }
 
 async function readDaybookMonth(connection: { id: string } | null, monthKey: string) {
-  const where = { connectionId: connection?.id, monthKey };
+  const where = { connectionId: connection?.id, monthKey, ledgerOnly: false };
   const [job, published] = connection
     ? await Promise.all([
         prisma.tallyDaybookJob.findFirst({
@@ -183,6 +186,7 @@ export async function requestDaybookRangeRefresh(
         where: {
           connectionId: connection.id,
           monthKey: { in: months },
+          ledgerOnly: false,
           status: { in: ["QUEUED", "RUNNING"] },
         },
         select: { monthKey: true },
@@ -216,6 +220,7 @@ export async function requestDaybookRefresh(ctx: AuthContext, month: string) {
         where: {
           connectionId: connection.id,
           monthKey: period.monthKey,
+          ledgerOnly: false,
           status: { in: ["QUEUED", "RUNNING"] },
         },
       });
@@ -398,7 +403,10 @@ export async function daybookAgent(req: Request, raw: unknown) {
   assertDaybookEnabled();
   const input = agentInput.parse(raw);
   const auth = await authenticateConnector(req);
-  return prisma.$transaction(
+  // Set once a capture is accepted. Written after the Daybook itself is safely stored, so a problem with
+  // the ledger's copy can never hold back or undo Recovery's figures.
+  let ledger: DaybookLedgerRead | undefined;
+  const reply = await prisma.$transaction(
     async (db) => {
       const connection = await lockConnector(db, auth.agentId, auth.presented);
       const connectionId = connection.id;
@@ -415,7 +423,7 @@ export async function daybookAgent(req: Request, raw: unknown) {
             return { job: null };
           const month = today.slice(0, 7);
           const current = await db.tallyDaybookJob.findFirst({
-            where: { connectionId, monthKey: month },
+            where: { connectionId, monthKey: month, ledgerOnly: false },
             orderBy: { createdAt: "desc" },
           });
           if (
@@ -432,6 +440,7 @@ export async function daybookAgent(req: Request, raw: unknown) {
               where: { connectionId, status: "QUEUED" },
               orderBy: [{ createdAt: "asc" }, { id: "asc" }],
             });
+            job ??= await nextLedgerDaybookJob(db, connectionId, today, now);
           }
           if (!job) return { job: null };
         }
@@ -486,14 +495,14 @@ export async function daybookAgent(req: Request, raw: unknown) {
       // may replay begin/complete even after publication and batch cleanup.
       if (input.action === "begin" || input.action === "chunk") {
         const manifest = daybookUploadManifest.safeParse(job.manifest);
-        if (job.status === "SUCCEEDED" || job.status === "FAILED") {
+        if (job.status === "SUCCEEDED" || job.status === LEDGER_READ || job.status === "FAILED") {
           if (
             manifest.success &&
             input.action === "begin" &&
             JSON.stringify(manifest.data) === JSON.stringify(input.manifest) &&
             job.resultHash === manifest.data.sha256
           )
-            return job.status === "SUCCEEDED"
+            return job.status !== "FAILED"
               ? { ok: true, duplicate: true }
               : { ok: true, rejected: true };
           throw new ApiError(409, "Daybook attempt is no longer active.");
@@ -546,7 +555,7 @@ export async function daybookAgent(req: Request, raw: unknown) {
           ? (input.uploadHash ?? hashSales(JSON.stringify(input.capture ?? null)))
           : hashSales(JSON.stringify({ code: input.code, details: input.details ?? null }));
       if (job.resultHash === resultHash) {
-        if (job.status === "SUCCEEDED") return { ok: true, duplicate: true };
+        if (job.status === "SUCCEEDED" || job.status === LEDGER_READ) return { ok: true, duplicate: true };
         if (job.status === "FAILED") return { ok: true, rejected: true };
       }
       if (job.status !== "RUNNING" || !job.leaseExpiresAt || job.leaseExpiresAt <= now)
@@ -620,6 +629,21 @@ export async function daybookAgent(req: Request, raw: unknown) {
       } catch {
         return fail("DAYBOOK_CAPTURE_REJECTED");
       }
+      const entries = (rawCapture as { ledgerCapture?: unknown }).ledgerCapture;
+      if (entries !== undefined)
+        ledger = {
+          jobId: job.id, connectionId, anchorGuid: connection.anchorGuid, monthKey: job.monthKey,
+          fromDate: job.fromDate, throughDate: job.throughDate, observedAt: capture.observedAt, ledger: entries,
+        };
+      if (job.ledgerOnly) {
+        if (!ledger) return fail("LEDGER_ENTRIES_MISSING");
+        await db.tallyDaybookJob.update({
+          where: { id: job.id },
+          data: { status: LEDGER_READ, resultHash, completedAt: new Date() },
+        });
+        await db.tallyDaybookChunk.deleteMany({ where: { jobId: job.id } });
+        return { ok: true };
+      }
       if (capture.review.length)
         return fail("DAYBOOK_VOUCHERS_NEED_REVIEW", { review: capture.review });
       const summary = await publishDaybook(db, capture);
@@ -632,4 +656,18 @@ export async function daybookAgent(req: Request, raw: unknown) {
     },
     { timeout: 45000, maxWait: 10000 },
   );
+  if (ledger) {
+    try {
+      await publishDaybookLedger(ledger);
+    } catch (error) {
+      const message = (error as Error).message.slice(0, 500);
+      console.warn("[tally-ledger] month not stored", ledger.monthKey, message);
+      const failed = await prisma.tallyDaybookJob.updateMany({
+        where: { id: ledger.jobId, ledgerOnly: true },
+        data: { status: "FAILED", error: /^[A-Z_]{1,80}$/.test(message) ? message : "LEDGER_ENTRIES_REJECTED" },
+      });
+      if (failed.count) return { ok: true, rejected: true };
+    }
+  }
+  return reply;
 }

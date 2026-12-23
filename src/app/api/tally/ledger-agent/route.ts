@@ -1,11 +1,7 @@
-import { handle, ok } from "@/lib/http";
-import { ledgerAgent } from "@/features/ledger/agent.server";
-import { DAYBOOK_PREVIEW_BYTES } from "@/features/tally/daybook-preview";
-import { readBody } from "@/features/tally/service.server";
+import { NextResponse } from "next/server";
+import { LEDGER_RETIRED_MESSAGE } from "@/features/tally/rollout";
 
-export const runtime = "nodejs";
-export const maxDuration = 60;
-
-export async function POST(req: Request) {
-  return handle(async () => ok(await ledgerAgent(req, await readBody(req, DAYBOOK_PREVIEW_BYTES))));
+/** Connector 1.7 asks here for whole ledger months. Transactions now come with the Daybook (connector 1.8), so it is told to stand down. */
+export function POST() {
+  return NextResponse.json({ error: LEDGER_RETIRED_MESSAGE }, { status: 404 });
 }

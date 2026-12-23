@@ -57,11 +57,13 @@ export interface LedgerResponse {
   issues: string[];
   reconciled: boolean;
   through: string | null;
+  /** The last date up to which the balance agrees with Tally's own closing balance. */
+  checkedThrough: string | null;
   syncedAt: string | null;
   syncPending: boolean;
   syncError: string | null;
   canShare: boolean;
-  /** Whether this website accepts ledger months from Tally at all. */
+  /** Whether this website accepts the Daybook, and with it the ledger, from Tally at all. */
   syncEnabled: boolean;
   /** Whether Refresh may ask the office computer for a new read; otherwise it only reloads the page's data. */
   canSync: boolean;

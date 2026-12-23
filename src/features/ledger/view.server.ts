@@ -2,7 +2,7 @@
 import "server-only";
 import { type AuthContext } from "@/lib/http";
 import { assertAdminPermission, hasAdminPermission, isAdministrativeRole } from "@/features/accounts/permissions";
-import { ledgerSyncEnabled } from "@/features/tally/rollout";
+import { daybookSyncEnabled } from "@/features/tally/rollout";
 import { loadLedger, type LedgerData } from "./service.server";
 import { rupees } from "./capture";
 import { statementPdf } from "./pdf";
@@ -51,12 +51,13 @@ export async function ledgerPage(
     issues: s.issues,
     reconciled: s.reconciled,
     through: s.through,
+    checkedThrough: s.checkedThrough,
     syncedAt: data.syncedAt,
     syncPending: data.syncPending,
     syncError: data.syncError,
     canShare: ctx.role !== "CUSTOM_ADMIN" || hasAdminPermission(ctx, "dealerLedger", "export"),
-    syncEnabled: ledgerSyncEnabled(),
-    canSync: ledgerSyncEnabled() && (!isAdministrativeRole(ctx.role) || hasAdminPermission(ctx, "tallyConnection", "refresh")),
+    syncEnabled: daybookSyncEnabled(),
+    canSync: daybookSyncEnabled() && (!isAdministrativeRole(ctx.role) || hasAdminPermission(ctx, "tallyConnection", "refresh")),
   };
 }
 
@@ -79,6 +80,7 @@ export async function ledgerPdf(
       generatedAt: new Date(),
       syncedAt: data.syncedAt,
       through: data.statement.through,
+      checkedThrough: data.statement.checkedThrough,
       opening: text(data.statement.opening),
       closing: text(data.statement.closing),
       totalDebit: rupees(data.statement.totalDebit),

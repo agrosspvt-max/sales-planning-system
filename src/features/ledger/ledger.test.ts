@@ -2,19 +2,21 @@
 import assert from "node:assert/strict";
 import { inflateSync } from "node:zlib";
 import { Role } from "@prisma/client";
-import { buildStatement as build, formatAmount, formatBalance, monthsBetween, previousMonth, type LedgerLine, type MonthCapture } from "./statement";
-import { ledgerLines, paise, validateLedgerCapture, type LedgerCapture } from "./capture";
+import { buildStatement as build, formatAmount, formatBalance, monthsBetween, previousMonth, type LedgerLine, type TallyBalance } from "./statement";
+import { ledgerEntries, paise, validateLedgerBalances, validateLedgerVouchers } from "./capture";
 import { resolveAccounts, type LinkedNames } from "./accounts";
-import { nextLedgerMonth } from "./schedule";
+import { balanceDay, nextClosedMonth } from "./schedule";
 import { inFilter, NONE, officerOptions, searchDealers, stateOptions, validFilter, withOfficer, withState } from "./dealer-filter";
 import { statementPdf, type PdfInput } from "./pdf";
 import { mayEnterPage, moduleForPage } from "@/features/accounts/permissions";
 import { apiPermission } from "@/features/accounts/route-permissions";
 import { navForRole } from "@/features/navigation/nav";
 
-const balances = (entries: Record<string, [string, string]>) =>
-  new Map(Object.entries(entries).map(([guid, [opening, closing]]) => [guid, { name: `Ledger ${guid}`, opening: paise(opening), closing: paise(closing) }]));
-const month = (monthKey: string, throughDate: string, values: Record<string, [string, string]>): MonthCapture => ({ monthKey, throughDate, balances: balances(values) });
+/** Tally's own figures: opening on 1 April, closing at the end of asOf. */
+const figures = (entries: Record<string, [string, string, string]>): Map<string, TallyBalance> =>
+  new Map(Object.entries(entries).map(([guid, [opening, closing, asOf]]) => [guid, { opening: paise(opening), closing: paise(closing), asOf }]));
+const month = (monthKey: string, throughDate = `${monthKey}-${new Date(Date.UTC(+monthKey.slice(0, 4), +monthKey.slice(5), 0)).getUTCDate()}`) => ({ monthKey, throughDate });
+const read = (...keys: string[]) => keys.map((k) => month(k));
 let master = 0;
 const line = (date: string, amount: string, guid = "a", extra: Partial<LedgerLine> = {}): LedgerLine => {
   master += 1;
@@ -24,164 +26,106 @@ const line = (date: string, amount: string, guid = "a", extra: Partial<LedgerLin
 const account = (guid: string) => ({ guid, name: `Ledger ${guid}` });
 const buildStatement = (input: Omit<Parameters<typeof build>[0], "accounts">, ...guids: string[]) =>
   build({ accounts: (guids.length ? guids : ["a"]).map(account), ...input });
-const april = month("2026-04", "2026-04-30", { a: ["100.00", "600.00"] });
-const may = month("2026-05", "2026-05-31", { a: ["100.00", "-50.00"] });
 const lines = [line("2026-04-10", "900.00"), line("2026-04-20", "-400.00"), line("2026-05-05", "-650.00")];
+const balances = figures({ a: ["100.00", "-50.00", "2026-05-31"] });
 const today = "2026-12-23";
+const shownBalances = (s: ReturnType<typeof build>) => s.rows.map((r) => formatBalance(r.balance));
 
-// Full period: opening, running balance with Dr/Cr, totals without the opening balance, closing.
+// Full period: Tally's opening, running balance with Dr/Cr, totals without the opening, and a closing that agrees with Tally's.
 {
-  const s = buildStatement({ from: "2026-04-01", to: "2026-05-31", today, months: [april, may], lines });
+  const s = buildStatement({ from: "2026-04-01", to: "2026-05-31", today, balances, months: read("2026-04", "2026-05"), lines });
   assert.deepEqual(s.issues, []);
   assert.equal(s.opening, paise("100.00"));
-  assert.deepEqual(s.rows.map((r) => formatBalance(r.balance)), ["1,000.00 Dr", "600.00 Dr", "50.00 Cr"]);
-  assert.equal(s.totalDebit, paise("900.00"));
-  assert.equal(s.totalCredit, paise("1050.00"));
-  assert.equal(s.closing, paise("-50.00"));
-  assert.equal(s.through, "2026-05-31");
-  assert.ok(s.reconciled);
+  assert.deepEqual(shownBalances(s), ["1,000.00 Dr", "600.00 Dr", "50.00 Cr"]);
+  assert.deepEqual([s.totalDebit, s.totalCredit, s.closing], [paise("900.00"), paise("1050.00"), paise("-50.00")]);
+  assert.deepEqual([s.through, s.checkedThrough, s.reconciled], ["2026-05-31", "2026-05-31", true]);
 }
-// A range starting mid-month carries the earlier movements into its opening balance.
-{
-  const s = buildStatement({ from: "2026-04-15", to: "2026-04-30", today, months: [april], lines });
-  assert.equal(s.opening, paise("1000.00"));
-  assert.equal(s.rows.length, 1);
-  assert.equal(s.closing, paise("600.00"));
+// A later From date brings Tally's 1 April figure forward through the transactions, at a month's start or inside one.
+for (const [from, opening, rows] of [["2026-04-15", "1000.00", 2], ["2026-05-01", "600.00", 1], ["2026-05-05", "600.00", 1], ["2026-05-06", "-50.00", 0]] as const) {
+  const s = buildStatement({ from, to: "2026-05-31", today, balances, months: read("2026-04", "2026-05"), lines });
+  assert.deepEqual([s.opening, s.rows.length, s.closing, s.reconciled], [paise(opening), rows, paise("-50.00"), true], from);
 }
-// A later month takes its opening from the previous month's closing.
+// The period shown may end before the day Tally's closing was read: later months still take part in the check.
 {
-  const s = buildStatement({ from: "2026-05-01", to: "2026-05-31", today, months: [april, may], lines: lines.slice(2) });
-  assert.equal(s.opening, paise("600.00"));
-  assert.equal(s.closing, paise("-50.00"));
-  assert.ok(s.reconciled);
+  const s = buildStatement({ from: "2026-04-01", to: "2026-04-30", today, balances, months: read("2026-04", "2026-05"), lines });
+  assert.deepEqual([s.closing, s.reconciled, s.checkedThrough, s.rows.length], [paise("600.00"), true, "2026-05-31", 2]);
+  const early = buildStatement({ from: "2026-04-01", to: "2026-04-30", today, balances, months: read("2026-04"), lines: lines.slice(0, 2) });
+  assert.deepEqual([early.closing, early.reconciled, early.checkedThrough], [paise("600.00"), false, null]);
+  assert.match(early.issues.join(" "), /can be checked against Tally once every month up to 31\/05\/2026 is read/);
+}
+// Entries made after the day of Tally's closing are shown and carried, and do not disturb the check.
+{
+  const s = buildStatement({ from: "2026-04-01", to: "2026-12-23", today, balances: figures({ a: ["0.00", "10.00", "2026-12-22"] }),
+    months: [...read("2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"), month("2026-12", "2026-12-23")],
+    lines: [line("2026-12-22", "10.00"), line("2026-12-23", "5.00")] });
+  assert.deepEqual([s.issues, s.closing, s.checkedThrough, s.through], [[], paise("15.00"), "2026-12-22", "2026-12-23"]);
 }
 // A credit opening balance.
 {
-  const s = buildStatement({ from: "2026-04-01", to: "2026-04-30", today, months: [month("2026-04", "2026-04-30", { a: ["-250.50", "-50.50"] })], lines: [line("2026-04-02", "200.00")] });
-  assert.equal(formatBalance(s.opening), "250.50 Cr");
-  assert.equal(formatBalance(s.closing), "50.50 Cr");
-  assert.ok(s.reconciled);
+  const s = buildStatement({ from: "2026-04-01", to: "2026-04-30", today, balances: figures({ a: ["-250.50", "-50.50", "2026-04-30"] }), months: read("2026-04"), lines: [line("2026-04-02", "200.00")] });
+  assert.deepEqual([formatBalance(s.opening), formatBalance(s.closing), s.reconciled], ["250.50 Cr", "50.50 Cr", true]);
 }
-// An unsynced month is reported; nothing is invented and balances stay unknown rather than zero.
+// The opening is never worked out: without Tally's own figure every balance is unknown, not zero.
 {
-  const s = buildStatement({ from: "2026-05-01", to: "2026-05-31", today, months: [may], lines: lines.slice(2) });
-  assert.equal(s.opening, null);
-  assert.equal(s.closing, null);
+  const s = buildStatement({ from: "2026-04-01", to: "2026-05-31", today, balances: new Map(), months: read("2026-04", "2026-05"), lines });
+  assert.deepEqual([s.opening, s.closing, s.reconciled, s.totalDebit], [null, null, false, paise("900.00")]);
   assert.equal(formatBalance(s.opening), "Not available");
-  assert.equal(s.rows[0].balance, null);
-  assert.ok(!s.reconciled);
-  const gap = buildStatement({ from: "2026-04-01", to: "2026-06-30", today, months: [april, may], lines });
-  assert.match(gap.issues.join(" "), /June 2026 has not been synced/);
-  assert.equal(gap.closing, null);
-  assert.equal(gap.through, "2026-05-31");
-  // Balances stand up to the gap and are unknown from there on.
-  assert.deepEqual(gap.rows.map((r) => formatBalance(r.balance)), ["1,000.00 Dr", "600.00 Dr", "50.00 Cr"]);
-  const hole = buildStatement({ from: "2026-04-01", to: "2026-06-30", today, months: [april, month("2026-06", "2026-06-30", { a: ["100.00", "-50.00"] })], lines: [...lines.slice(0, 2), line("2026-06-02", "10.00")] });
-  assert.deepEqual(hole.rows.map((r) => formatBalance(r.balance)), ["1,000.00 Dr", "600.00 Dr", "Not available"]);
+  assert.deepEqual(s.issues, ["Ledger a: the opening balance has not been read from Tally."]);
 }
-// Transactions that do not add up to Tally's closing balance are never called reconciled.
+// An unread month is reported; balances stand up to the gap and are unknown from there on.
 {
-  const s = buildStatement({ from: "2026-04-01", to: "2026-04-30", today, months: [april], lines: lines.slice(0, 1) });
-  assert.match(s.issues.join(" "), /do not add up/);
-  assert.ok(!s.reconciled);
+  const s = buildStatement({ from: "2026-05-01", to: "2026-05-31", today, balances, months: read("2026-05"), lines: lines.slice(2) });
+  assert.deepEqual([s.opening, s.closing, s.rows[0].balance, s.reconciled], [null, null, null, false]);
+  assert.match(s.issues.join(" "), /April 2026 has not been read from Tally's Daybook/);
+  const gap = buildStatement({ from: "2026-04-01", to: "2026-06-30", today, balances, months: read("2026-04", "2026-05"), lines });
+  assert.deepEqual(gap.issues, ["June 2026 has not been read from Tally's Daybook."]);
+  assert.deepEqual([gap.closing, gap.through, gap.reconciled], [null, "2026-05-31", false]);
+  assert.deepEqual(shownBalances(gap), ["1,000.00 Dr", "600.00 Dr", "50.00 Cr"]);
+  const hole = buildStatement({ from: "2026-04-01", to: "2026-06-30", today, balances, months: read("2026-04", "2026-06"), lines: [...lines.slice(0, 2), line("2026-06-02", "10.00")] });
+  assert.deepEqual(shownBalances(hole), ["1,000.00 Dr", "600.00 Dr", "Not available"]);
+  const many = buildStatement({ from: "2026-04-01", to: "2026-12-23", today, balances, months: read("2026-04"), lines: [] });
+  assert.match(many.issues.join(" "), /May 2026 to December 2026 have not been read/);
+}
+// Transactions that do not lead to Tally's closing balance are never called reconciled, and both figures are named.
+{
+  const s = buildStatement({ from: "2026-04-01", to: "2026-05-31", today, balances, months: read("2026-04", "2026-05"), lines: lines.slice(0, 2) });
+  assert.match(s.issues.join(" "), /give 600\.00 Dr on 31\/05\/2026, but Tally's closing balance is 50\.00 Cr/);
+  assert.deepEqual([s.reconciled, s.checkedThrough, s.closing], [false, null, paise("600.00")]);
 }
 // A month read before it ended is flagged once later days are asked for.
 {
-  const early = month("2026-04", "2026-04-15", { a: ["100.00", "1000.00"] });
-  const s = buildStatement({ from: "2026-04-01", to: "2026-04-30", today, months: [early], lines: lines.slice(0, 1) });
-  assert.match(s.issues.join(" "), /synced only up to 15\/04\/2026/);
-  assert.equal(formatBalance(s.rows[0].balance), "1,000.00 Dr");
-  assert.equal(s.closing, null, "nothing after the 15th is known, so neither is the closing balance");
-  assert.equal(s.through, "2026-04-15");
+  const s = buildStatement({ from: "2026-04-01", to: "2026-04-30", today, balances: figures({ a: ["100.00", "600.00", "2026-04-30"] }), months: [month("2026-04", "2026-04-15")], lines: lines.slice(0, 1) });
+  assert.match(s.issues.join(" "), /April 2026 is read from Tally's Daybook only up to 15\/04\/2026/);
+  assert.deepEqual([shownBalances(s)[0], s.closing, s.through, s.reconciled], ["1,000.00 Dr", null, "2026-04-15", false]);
 }
 // Two ledgers of one dealer: each opening and movement counted once; same-date rows keep Tally's order.
 {
-  const two = month("2026-04", "2026-04-30", { a: ["100.00", "150.00"], b: ["-30.00", "-10.00"] });
+  const two = figures({ a: ["100.00", "150.00", "2026-04-30"], b: ["-30.00", "-10.00", "2026-04-30"] });
+  const range = { from: "2026-04-01", to: "2026-04-30", today, months: read("2026-04") };
   const first = line("2026-04-10", "50.00", "a");
   const second = line("2026-04-10", "20.00", "b");
-  const s = buildStatement({ from: "2026-04-01", to: "2026-04-30", today, months: [two], lines: [second, first] }, "a", "b");
-  assert.equal(s.opening, paise("70.00"));
-  assert.equal(s.closing, paise("140.00"));
+  const s = buildStatement({ ...range, balances: two, lines: [second, first] }, "a", "b");
+  assert.deepEqual([s.opening, s.closing, s.reconciled], [paise("70.00"), paise("140.00"), true]);
   assert.deepEqual(s.rows.map((r) => r.guid), ["a", "b"]);
-  assert.ok(s.reconciled);
+  // Ledger b's figures are missing: a statement of a alone would be wrong, so no balance is shown.
+  const partly = buildStatement({ ...range, balances: new Map([...two].slice(0, 1)), lines: [first] }, "a", "b");
+  assert.deepEqual([partly.opening, partly.closing, partly.rows[0].balance, partly.totalDebit, partly.reconciled], [null, null, null, paise("50.00"), false]);
+  assert.deepEqual(partly.issues, ["Ledger b: the opening balance has not been read from Tally."]);
+  // Differences that cancel out between two ledgers are still differences.
+  const crossed = figures({ a: ["100.00", "170.00", "2026-04-30"], b: ["-30.00", "-30.00", "2026-04-30"] });
+  const c = buildStatement({ ...range, balances: crossed, lines: [first, second] }, "a", "b");
+  assert.deepEqual([c.closing, c.reconciled, c.issues.length], [paise("140.00"), false, 2]);
+  // An unresolved link keeps every balance unknown even when the resolved ledger adds up.
+  const linked = build({ ...range, accounts: [account("a")], problems: ["No Tally ledger named \"B\""], balances: two, lines: [first] });
+  assert.deepEqual([linked.opening, linked.closing, linked.reconciled], [null, null, false]);
 }
-// A previous financial year with nothing captured shows as unavailable.
+// A year nothing was read for, and a dealer whose ledger is not known yet.
 {
-  const s = build({ from: "2025-04-01", to: "2026-03-31", today, accounts: [], months: [], lines: [] });
+  const s = build({ from: "2025-04-01", to: "2026-03-31", today, accounts: [account("a")], balances: new Map(), months: [], lines: [] });
   assert.equal(s.opening, null);
-  assert.deepEqual(s.issues, ["April 2025 to March 2026 have not been synced from Tally."], "one plain message when nothing has been read");
-  const partly = buildStatement({ from: "2026-04-01", to: "2026-04-30", today, months: [april], lines: [], accounts: [] } as unknown as Parameters<typeof buildStatement>[0]);
-  assert.match(partly.issues[0], /No Tally ledger is captured/);
-}
-
-// ---- Every linked account must be present in every month the statement needs ----
-const both = month("2026-04", "2026-04-30", { a: ["100.00", "150.00"], b: ["-30.00", "-10.00"] });
-const onlyA = month("2026-04", "2026-04-30", { a: ["100.00", "150.00"] });
-const moves = [line("2026-04-10", "50.00", "a"), line("2026-04-11", "20.00", "b")];
-const aprilRange = { from: "2026-04-01", to: "2026-04-30", today };
-{ // 1. Both captured.
-  const s = buildStatement({ ...aprilRange, months: [both], lines: moves }, "a", "b");
-  assert.ok(s.reconciled);
-  assert.equal(s.closing, paise("140.00"));
-}
-{ // 2. The audited failure: account B is linked but was never captured.
-  const s = buildStatement({ ...aprilRange, months: [onlyA], lines: moves.slice(0, 1) }, "a", "b");
-  assert.ok(!s.reconciled);
-  assert.match(s.issues.join(" "), /Ledger b was not in the April 2026 data/);
-  assert.equal(s.opening, null);
-  assert.equal(s.closing, null);
-  assert.equal(s.rows[0].balance, null);
-  assert.equal(s.totalDebit, paise("50.00"), "the known transactions stay visible");
-}
-{ // 3. Neither captured.
-  const s = buildStatement({ ...aprilRange, months: [month("2026-04", "2026-04-30", {})], lines: [] }, "a", "b");
-  assert.ok(!s.reconciled);
-  assert.equal(s.issues.length, 2);
-  assert.equal(s.opening, null);
-}
-{ // 4. A zero balance counts when Tally itself reported the zero.
-  const s = buildStatement({ ...aprilRange, months: [month("2026-04", "2026-04-30", { a: ["100.00", "150.00"], b: ["0.00", "0.00"] })], lines: moves.slice(0, 1) }, "a", "b");
-  assert.ok(s.reconciled);
-  assert.equal(s.closing, paise("150.00"));
-}
-{ // 8 and 9. A missing previous month, in full and for a range starting inside a month.
-  for (const from of ["2026-05-01", "2026-05-04"]) {
-    const s = buildStatement({ from, to: "2026-05-31", today, months: [may], lines: lines.slice(2) });
-    assert.ok(!s.reconciled);
-    assert.equal(s.opening, null);
-    assert.match(s.issues.join(" "), /opening balance needs April 2026/);
-  }
-  const cut = buildStatement({ from: "2026-05-01", to: "2026-05-31", today, months: [month("2026-04", "2026-04-20", { a: ["100.00", "600.00"] }), may], lines: lines.slice(2) });
-  assert.equal(cut.opening, null, "a previous month read before it ended does not prove its closing balance");
-  assert.match(cut.issues.join(" "), /all of April 2026, which is synced only up to 20\/04\/2026/);
-  const part = buildStatement({ from: "2026-05-04", to: "2026-05-31", today, months: [april, may], lines: lines.slice(2) });
-  assert.ok(part.reconciled);
-  const short = buildStatement({ from: "2026-05-25", to: "2026-05-31", today, months: [april, month("2026-05", "2026-05-20", { a: ["100.00", "-50.00"] })], lines: lines.slice(2) });
-  assert.equal(short.opening, null, "the days before the range were not all read");
-}
-{ // 10. A ledger created in May: Tally lists it in April with explicit zeros once April is read again.
-  const mayBoth = month("2026-05", "2026-05-31", { a: ["100.00", "150.00"], b: ["0.00", "70.00"] });
-  const all = [moves[0], line("2026-05-09", "70.00", "b")];
-  const range = { from: "2026-04-01", to: "2026-05-31", today, lines: all };
-  const reread = buildStatement({ ...range, months: [month("2026-04", "2026-04-30", { a: ["100.00", "150.00"], b: ["0.00", "0.00"] }), mayBoth] }, "a", "b");
-  assert.ok(reread.reconciled);
-  assert.equal(reread.closing, paise("220.00"));
-  const older = buildStatement({ ...range, months: [onlyA, mayBoth] }, "a", "b");
-  assert.ok(!older.reconciled);
-  assert.match(older.issues.join(" "), /Ledger b was not in the April 2026 data/);
-}
-{ // 11. Missing from one required month only.
-  const at = (key: string, end: string, b?: [string, string]) => month(key, end, { a: ["100.00", "150.00"], ...(b ? { b } : {}) });
-  const s = buildStatement({ from: "2026-04-01", to: "2026-06-30", today, lines: moves, months: [both, at("2026-05", "2026-05-31"), at("2026-06", "2026-06-30", ["-30.00", "-10.00"])] }, "a", "b");
-  assert.deepEqual(s.issues, ["Ledger b was not in the May 2026 data read from Tally, so its balance for that period is not known."]);
-  assert.equal(formatBalance(s.rows[1].balance), "140.00 Dr", "April is still established");
-  assert.equal(s.closing, null);
-}
-{ // An unresolved link keeps every balance unknown even when the resolved account adds up.
-  const s = build({ ...aprilRange, accounts: [account("a")], problems: ["No Tally ledger named \"B\""], months: [onlyA], lines: moves.slice(0, 1) });
-  assert.ok(!s.reconciled);
-  assert.equal(s.closing, null);
-  assert.equal(s.opening, null);
+  assert.match(s.issues.join(" "), /April 2025 to March 2026 have not been read/);
+  const none = build({ from: "2026-04-01", to: "2026-04-30", today, accounts: [], balances: new Map(), months: read("2026-04"), lines: [] });
+  assert.match(none.issues[0], /ledger has not been read yet/);
 }
 
 // ---- Which ledgers belong to the dealer ----
@@ -226,10 +170,8 @@ const voucher = (n: number, entries: ReturnType<typeof entry>[], extra = {}) => 
   guid: guid(n), masterId: String(n), date: "2026-04-10", voucherType: "Sales", voucherNumber: `S${n}`, partyName: "Sample Agro", narration: "",
   cancelled: false, optional: false, complete: true, entries, items: [], ...extra,
 });
-const capture: LedgerCapture = {
-  version: "ledger.capture.v1", companyName: "Test Co", month: "2026-04", fromDate: "2026-04-01", throughDate: "2026-04-30",
-  observedAt: "2026-05-01T05:00:00+00:00", company: { name: "Test Co", address: [], phone: "", email: "" },
-  ledgers: [{ name: "Sample Agro", guid: guid(900), opening: "0.00", closing: "-150.00", address: [], phone: "" }],
+const capture = {
+  version: "daybook.ledger.v1", status: "complete",
   vouchers: [
     voucher(1, [entry("Sample Agro", "-100.00"), entry("Sales", "100.00")]),
     voucher(2, [entry("sample agro", "-30.00"), entry("Sample Agro", "-20.00"), entry("CGST", "25.00"), entry("SGST", "25.00")]),
@@ -237,41 +179,49 @@ const capture: LedgerCapture = {
     voucher(4, [entry("Sample Agro", "-99.00"), entry("Sales", "99.00")], { optional: true }),
   ],
 };
-assert.deepEqual(ledgerLines(capture).map((l) => [l.voucherGuid, l.amount, l.particulars]), [
-  [guid(1), "100.00", "Sales"],
-  [guid(2), "50.00", "(as per details)"],
+const scope = { anchorGuid: guid(900), fromDate: "2026-04-01", throughDate: "2026-04-30" };
+assert.deepEqual(ledgerEntries(validateLedgerVouchers(capture, scope)).map((l) => [l.voucherGuid, l.ledgerKey, l.amount, l.particulars]), [
+  [guid(1), "sample agro", "100.00", "Sales"], [guid(1), "sales", "-100.00", "Sample Agro"],
+  [guid(2), "sample agro", "50.00", "(as per details)"], [guid(2), "cgst", "-25.00", "(as per details)"], [guid(2), "sgst", "-25.00", "(as per details)"],
 ]);
-const jobContext = { companyName: "Test Co", anchorGuid: guid(900), monthKey: "2026-04", fromDate: "2026-04-01", throughDate: "2026-04-30", startedAt: new Date("2026-05-01T04:59:00Z") };
-const now = new Date("2026-05-01T05:01:00Z");
-assert.equal(validateLedgerCapture(capture, jobContext, now).vouchers.length, 4);
-assert.throws(() => validateLedgerCapture(capture, { ...jobContext, companyName: "Other" }, now), /CONTEXT/);
-assert.throws(() => validateLedgerCapture({ ...capture, vouchers: [voucher(1, [], { date: "2026-05-01" })] }, jobContext, now), /OUTSIDE_MONTH/);
-assert.throws(() => validateLedgerCapture({ ...capture, vouchers: [voucher(1, []), voucher(1, [])] }, jobContext, now), /VOUCHER_IDENTITY/);
-assert.throws(() => validateLedgerCapture(capture, { ...jobContext, anchorGuid: "99999999-2222-3333-4444-555555555555-00000001" }, now), /IDENTITY/);
+assert.throws(() => validateLedgerVouchers({ ...capture, vouchers: [voucher(1, [], { date: "2026-05-01" })] }, scope), /OUTSIDE_MONTH/);
+assert.throws(() => validateLedgerVouchers({ ...capture, vouchers: [voucher(1, []), voucher(1, [])] }, scope), /VOUCHER_IDENTITY/);
+assert.throws(() => validateLedgerVouchers(capture, { ...scope, anchorGuid: "99999999-2222-3333-4444-555555555555-00000001" }), /IDENTITY/);
+assert.throws(() => validateLedgerVouchers({ version: "daybook.ledger.v1", status: "unavailable", error: "LEDGER_DATE_INVALID" }, scope), /LEDGER_DATE_INVALID/);
 
-// Scheduling: the open month, then months never read, then stale closed months.
+// Balances: this company, this period, read after the job began, and every ledger once.
 {
-  const at = new Date("2026-06-10T06:00:00Z");
-  const saved = (monthKey: string, throughDate: string, minutesAgo: number) => ({ monthKey, throughDate, observedAt: new Date(+at - minutesAgo * 60_000), publishedAt: new Date(+at - minutesAgo * 60_000) });
-  assert.equal(nextLedgerMonth("2026-06-10", at, [], new Set()), "2026-06");
-  assert.equal(nextLedgerMonth("2026-06-10", at, [saved("2026-06", "2026-06-10", 5)], new Set()), "2026-05");
-  const all = [saved("2026-06", "2026-06-10", 5), saved("2026-05", "2026-05-31", 60), saved("2026-04", "2026-04-30", 60)];
-  assert.equal(nextLedgerMonth("2026-06-10", at, all, new Set()), null);
-  assert.equal(nextLedgerMonth("2026-06-10", at, [all[0], saved("2026-05", "2026-05-20", 60), all[2]], new Set()), "2026-05");
-  assert.equal(nextLedgerMonth("2026-06-10", at, [all[0], all[1], saved("2026-04", "2026-04-30", 1500)], new Set()), "2026-04");
-  assert.equal(nextLedgerMonth("2026-06-10", at, [], new Set(["2026-06"])), "2026-05");
-  assert.equal(nextLedgerMonth("2026-03-10", at, [], new Set()), null);
+  const row = { name: "Sample Agro", guid: guid(900) };
+  const sent = { version: "ledger.balances.v1", companyName: "Test Co", fromDate: "2026-04-01", asOf: "2026-04-30", observedAt: "2026-05-01T05:00:00+00:00", company: null, names: [row], balances: [{ ...row, opening: "-5.00", closing: "0.00" }] };
+  const job = { ...scope, companyName: "Test Co", startedAt: new Date("2026-05-01T04:59:00Z") };
+  const at = new Date("2026-05-01T05:01:00Z");
+  assert.equal(validateLedgerBalances(sent, job, at).balances.length, 1);
+  assert.throws(() => validateLedgerBalances(sent, { ...job, companyName: "Other" }, at), /CONTEXT/);
+  assert.throws(() => validateLedgerBalances({ ...sent, asOf: "2026-04-29" }, job, at), /CONTEXT/);
+  assert.throws(() => validateLedgerBalances(sent, job, new Date("2026-05-01T04:50:00Z")), /STALE/);
+  assert.throws(() => validateLedgerBalances({ ...sent, names: [row, row] }, job, at), /IDENTITY/);
+  assert.throws(() => validateLedgerBalances({ ...sent, balances: [{ ...row, closing: "0.00" }] }, job, at));
+}
 
-  // The open month keeps pace with Aging, Sales and Daybook: every 15 minutes, or as soon as one of them is ahead.
-  const next = (minutesAgo: number, others: [string, number][] = [], rest = all.slice(1)) =>
-    nextLedgerMonth("2026-06-10", at, [saved("2026-06", "2026-06-10", minutesAgo), ...rest], new Set(), new Map(others.map(([m, ago]) => [m, new Date(+at - ago * 60_000)])));
-  assert.equal(next(14), null);
-  assert.equal(next(15), "2026-06");
-  assert.equal(next(8, [["2026-06", 1]]), "2026-06", "Sales or Daybook read after the ledger");
-  assert.equal(next(8, [["2026-06", 9]]), null, "the ledger is already newer");
-  assert.equal(next(4, [["2026-06", 1]]), null, "rests five minutes after a read");
-  assert.equal(next(4, [["2026-06", 1]], [saved("2026-05", "2026-05-31", 60)]), "2026-04", "the rest lets a missing month in");
-  assert.equal(next(4, [["2026-04", 1]]), "2026-04", "a closed month refreshed elsewhere follows");
+// Closed months read for the ledger alone: only from a connector known to send entries, missing ones first.
+{
+  const at = new Date("2026-08-10T06:00:00Z");
+  const saved = (monthKey: string, throughDate: string, hoursAgo: number) => ({ monthKey, throughDate, observedAt: new Date(+at - hoursAgo * 3_600_000) });
+  const next = (rows: ReturnType<typeof saved>[], tried: string[] = [], mismatch = false) => nextClosedMonth("2026-08-10", at, rows, new Set(tried), mismatch);
+  const open = saved("2026-08", "2026-08-10", 0.2);
+  assert.equal(next([]), null, "an older connector is never asked");
+  assert.equal(next([saved("2026-08", "2026-08-08", 30)]), null, "nor one that stopped sending");
+  assert.equal(next([open]), "2026-07", "newest first");
+  assert.equal(next([open], ["2026-07"]), "2026-06");
+  const july = saved("2026-07", "2026-07-31", 2);
+  const rest = [saved("2026-06", "2026-06-30", 30), saved("2026-05", "2026-05-31", 40), saved("2026-04", "2026-04-30", 50)];
+  assert.equal(next([open, july, ...rest]), null);
+  assert.equal(next([open, saved("2026-07", "2026-07-30", 2), ...rest]), "2026-07", "read before its last day");
+  assert.equal(next([open, saved("2026-07", "2026-07-31", 25), ...rest]), "2026-07", "last month daily");
+  assert.equal(next([open, july, ...rest.slice(0, 2), saved("2026-04", "2026-04-30", 24 * 7)]), "2026-04", "older months weekly");
+  assert.equal(next([open, july, ...rest], [], true), "2026-04", "or daily while a balance does not agree, oldest read first");
+  assert.equal(nextClosedMonth("2026-04-10", at, [saved("2026-04", "2026-04-10", 1)], new Set(), false), null);
+  assert.deepEqual(["2026-03-31", "2026-04-01", "2026-04-02", "2026-12-23", "2027-06-01"].map(balanceDay), [null, "2026-04-01", "2026-04-01", "2026-12-22", "2027-03-31"]);
 }
 
 // Access to the page and its API.
@@ -316,7 +266,7 @@ const detail = {
 const input: PdfInput = {
   company: { name: "Sample Company", address: ["1 Road"], phone: "000", email: "" },
   dealer: { id: "d", name: "Sample Agro", address: "Main Road", mobile: "", status: "ACTIVE", officer: "o", manager: "", team: "", ledgerNames: ["Sample Agro"], combined: false },
-  from: "2026-04-01", to: "2026-04-30", generatedAt: new Date("2026-05-01T05:00:00Z"), syncedAt: "2026-05-01T04:00:00Z", through: "2026-04-30",
+  from: "2026-04-01", to: "2026-04-30", generatedAt: new Date("2026-05-01T05:00:00Z"), syncedAt: "2026-05-01T04:00:00Z", through: "2026-04-30", checkedThrough: "2026-04-29",
   opening: "0.00", closing: "1500.00", totalDebit: "1500.00", totalCredit: "0.00", issues: [], rows, details: new Map([["k3", detail]]),
 };
 {
@@ -331,9 +281,10 @@ const input: PdfInput = {
   assert.ok(all.includes("SAMPLE PRODUCT 10X1LTR") && all.includes("7,940.00") && all.includes("198.50 Cr"));
   assert.ok(all.includes("Delivered by road Rs. ??????"), "characters outside the font are marked, not dropped");
   assert.ok(all.includes("Opening Balance") && all.includes("Closing Balance") && all.includes("1,500.00 Dr"));
+  assert.ok(all.includes("Balance checked with Tally up to 29/04/2026"));
   assert.ok(!all.includes("INCOMPLETE"));
   assert.ok(!pdfText({ ...input, details: new Map() }).join("\n").includes("SAMPLE PRODUCT"), "collapsed rows stay compact");
-  const partial = pdfText({ ...input, issues: ["May 2026 has not been synced from Tally."], closing: null }).join("\n");
+  const partial = pdfText({ ...input, issues: ["May 2026 has not been read from Tally's Daybook."], closing: null }).join("\n");
   assert.ok(partial.includes("INCOMPLETE STATEMENT") && partial.includes("May 2026") && partial.includes("Not available"));
 }
 

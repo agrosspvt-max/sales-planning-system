@@ -233,6 +233,7 @@ function Profile({ data }: { data: LedgerResponse }) {
     ["Statement period", `${dmy(data.from)} to ${dmy(data.to)}`],
     ["Last synced", data.syncedAt ? dmyTime(data.syncedAt) : "Never"],
     ["Data covers up to", data.through ? dmy(data.through) : "Not available"],
+    ["Balance checked with Tally", data.checkedThrough ? `Up to ${dmy(data.checkedThrough)}` : "Not yet"],
   ];
   return (
     <>
@@ -266,7 +267,7 @@ function Profile({ data }: { data: LedgerResponse }) {
       </Card>
       {(data.issues.length > 0 || data.syncPending || data.syncError || !data.syncEnabled) && (
         <div role="status" className="space-y-1 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-          {!data.syncEnabled && <p className="font-medium">Ledger reading from Tally is switched off on this website, so statements are not being updated.</p>}
+          {!data.syncEnabled && <p className="font-medium">The Tally Daybook sync is switched off on this website, so statements are not being updated.</p>}
           {data.issues.map((issue) => <p key={issue}>{issue}</p>)}
           {data.syncPending && <p>A Tally read is waiting or running on the office computer. This page updates when it finishes.</p>}
           {data.syncError && !data.syncPending && <p>The last Tally read failed ({data.syncError}).</p>}

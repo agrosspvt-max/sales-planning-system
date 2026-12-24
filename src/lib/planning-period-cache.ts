@@ -10,6 +10,7 @@ const PERIOD_QUERIES = new Set([
   "plans",
   "plan",
   "plan-history",
+  "additional-plan",
   "monthly",
   "monthly-plan",
   "monthly-plans",

@@ -8,7 +8,7 @@ import {
 
 const dealer = z.object({ planId: z.string().min(1), dealerId: z.string().min(1) });
 const create = z.object({
-  seasonId: z.string().min(1), dealerType: z.enum(["NEW", "EXISTING"]), planType: z.enum(["SEASONAL", "MONTHLY"]), seasonMonthId: z.string().min(1).nullish(),
+  seasonId: z.string().min(1), dealerType: z.enum(["NEW", "EXISTING"]), planType: z.enum(["SEASONAL", "MONTHLY", "BOTH"]), seasonMonthId: z.string().min(1).nullish(),
 });
 
 /** GET: every request · ?view=options: what can be created · ?view=unverified: appointments to verify · ?planId=: dealers this request may use. */

@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { lockMonthlyPlan, type LockedMonthlyPlan } from "@/lib/plan-row-lock.server";
 import { prisma } from "@/lib/prisma";
 import { ApiError, type AuthContext } from "@/lib/http";
+import { labeledError } from "@/features/labels/labeled-error";
 import { assertOfficerInScope, getCurrentManagerId, getOfficerScope, isDealerOwnerRole, isPlanOwner } from "@/lib/scope";
 import { createNotification, notifyMany, getSuperAdminIds } from "@/features/notifications/service.server";
 import { saveMonthlySchema } from "@/lib/validations/planning";
@@ -23,6 +24,7 @@ import { writeAudit } from "@/lib/audit";
 import { applyDealerAssignment } from "@/features/assignments/service.server";
 import { configuredSeasonMonths } from "./group-report-period";
 import { buildMonthlyDealers } from "./monthly.server";
+import { lockAdditionalScope } from "./additional-plan.server";
 import { loadEffectiveProduct } from "@/features/products/merge.server";
 import { loadDealerAliasNameMap } from "@/lib/dealer-display-name.server";
 import { assertLifecycleEditable, officerVisibilityWhere, isHiddenFromOfficer, isHiddenByArchivedParent } from "./lifecycle.server";
@@ -104,6 +106,34 @@ async function recordMonthlyAction(
   });
 }
 
+/* ------------------------- One plan per month ----------------------------- */
+
+const TAKEN: PlanStatus[] = [PlanStatus.APPROVED, PlanStatus.PENDING_RM, PlanStatus.PENDING_ADMIN];
+export interface OtherVersionMonth { id: string; version: number; status: PlanStatus }
+/**
+ * Months already submitted or approved on ANOTHER version of the officer's seasonal plan. A revision leaves approved months on the version they
+ * were made for, and Territory Plan adds up every approved month, so the same month approved on two versions is counted twice. The month's own
+ * lifecycle does not matter here because the report does not look at it either.
+ */
+async function monthsOnOtherVersions(db: Tx, plan: { id: string; seasonId: string; officerId: string }, seasonMonthId?: string): Promise<Map<string, OtherVersionMonth>> {
+  const rows = (await db.monthlyPlan.findMany({
+    where: { seasonMonthId, status: { in: TAKEN }, seasonPlan: { id: { not: plan.id }, seasonId: plan.seasonId, officerId: plan.officerId, planningType: "SEASONAL", lifecycleState: "ACTIVE" } },
+    select: { id: true, seasonMonthId: true, status: true, seasonPlan: { select: { version: true } } },
+  })) as { id: string; seasonMonthId: string; status: PlanStatus; seasonPlan: { version: number } }[];
+  // An approved month is named before one still waiting, then the newest version.
+  rows.sort((a, b) => Number(b.status === PlanStatus.APPROVED) - Number(a.status === PlanStatus.APPROVED) || b.seasonPlan.version - a.seasonPlan.version);
+  const out = new Map<string, OtherVersionMonth>();
+  for (const row of rows) if (!out.has(row.seasonMonthId)) out.set(row.seasonMonthId, { id: row.id, version: row.seasonPlan.version, status: row.status });
+  return out;
+}
+const monthTaken = (month: string, other: OtherVersionMonth) =>
+  labeledError(409, other.status === PlanStatus.APPROVED ? "sales_planning.monthly.month_approved" : "sales_planning.monthly.month_waiting", { month, version: other.version });
+/** Submitting or approving a month that is already approved on another version would count it twice. */
+async function assertMonthNotApprovedElsewhere(db: Tx, mp: { seasonPlanId: string; seasonMonthId: string; officerId: string }, seasonId: string, month: string) {
+  const other = (await monthsOnOtherVersions(db, { id: mp.seasonPlanId, seasonId, officerId: mp.officerId }, mp.seasonMonthId)).get(mp.seasonMonthId);
+  if (other?.status === PlanStatus.APPROVED) throw monthTaken(month, other);
+}
+
 /* ------------------------------- Creation --------------------------------- */
 
 export async function createMonthlyPlan(
@@ -122,10 +152,12 @@ export async function createMonthlyPlan(
     throw new ApiError(403, "Only the owning Sales Officer or a Super Admin can create a monthly plan");
   }
   // The month must belong to this plan's season.
-  const month = await prisma.seasonMonth.findUnique({ where: inOpenPlanningPeriod("seasonMonth", { id: seasonMonthId }), select: { seasonId: true } });
+  const month = await prisma.seasonMonth.findUnique({ where: inOpenPlanningPeriod("seasonMonth", { id: seasonMonthId }), select: { seasonId: true, name: true } });
   if (!month || month.seasonId !== seasonPlan.seasonId) {
     throw new ApiError(422, "That month does not belong to this plan's season");
   }
+  const taken = (await monthsOnOtherVersions(prisma, seasonPlan, seasonMonthId)).get(seasonMonthId);
+  if (taken) throw monthTaken(month.name, taken);
 
   const existing = await prisma.monthlyPlan.findUnique({
     where: {
@@ -223,9 +255,10 @@ export async function getSeasonalPlanMonths(ctx: AuthContext, seasonPlanId: stri
   if (!seasonPlan) throw new ApiError(404, "Seasonal plan not found");
   await assertOfficerInScope(ctx, seasonPlan.officerId);
 
-  const [months, monthlyPlans] = await Promise.all([
+  const [months, monthlyPlans, otherVersions] = await Promise.all([
     prisma.seasonMonth.findMany({ where: inOpenPlanningPeriod("seasonMonth", { seasonId: seasonPlan.seasonId }), orderBy: SEASON_MONTH_ORDER }),
     prisma.monthlyPlan.findMany({ where: inOpenPlanningPeriod("monthlyPlan", { seasonPlanId }), select: { id: true, seasonMonthId: true, status: true } }),
+    monthsOnOtherVersions(prisma, { id: seasonPlanId, seasonId: seasonPlan.seasonId, officerId: seasonPlan.officerId }),
   ]);
   const byMonth = new Map<string, { id: string; status: PlanStatus }>(
     (monthlyPlans as { id: string; seasonMonthId: string; status: PlanStatus }[]).map((mp) => [mp.seasonMonthId, mp]),
@@ -246,6 +279,8 @@ export async function getSeasonalPlanMonths(ctx: AuthContext, seasonPlanId: stri
         order: m.order,
         status: (m as { status?: string }).status ?? "OPEN",
         monthlyPlan: mp ? { id: mp.id, status: mp.status as PlanStatus } : null,
+        /** Submitted or approved on another version: it cannot be planned again here. */
+        otherVersion: otherVersions.get(m.id) ?? null,
       };
     }),
   };
@@ -912,6 +947,8 @@ export async function submitMonthlyPlan(ctx: AuthContext, monthlyPlanId: string)
   const { mp, nextStatus, managerId } = await prisma.$transaction(async (tx) => {
     const mp = await lockMonthlyPlan(tx, monthlyPlanId);
     assertMonthlyWritable(mp, ctx, "This monthly plan cannot be submitted in its current state", true);
+    const month = await tx.seasonMonth.findUniqueOrThrow({ where: { id: mp.seasonMonthId }, select: { name: true, seasonId: true } });
+    await assertMonthNotApprovedElsewhere(tx, mp, month.seasonId, month.name);
 
     // Dealer completion gate — mirrors the Seasonal submit gate: every dealer in the monthly view must be Completed (≥1 monthly plan value entered)
     // or explicitly marked "No Plan". Use the SAME eligibility rule as the monthly view/draft (getMonthlyPlan): only dealers that are currently
@@ -998,6 +1035,7 @@ export async function approveMonthlyPlan(ctx: AuthContext, monthlyPlanId: string
   const mp = await loadMonthlyPlanOr404(monthlyPlanId);
   await assertMonthlyApprover(ctx, mp);
   assertMonthlyLive(mp);
+  await assertMonthNotApprovedElsewhere(prisma, mp, mp.seasonPlan.seasonId, mp.seasonMonth.name);
 
   // RM approving a Pending-RM monthly plan advances it to Pending Super Admin (RM workflow UNCHANGED).
   if (mp.status === PlanStatus.PENDING_RM && !isAdministrativeRole(ctx.role)) {
@@ -1017,7 +1055,12 @@ export async function approveMonthlyPlan(ctx: AuthContext, monthlyPlanId: string
   // RM step skipped). fromStatus reflects the true prior state for a truthful audit trail.
   const overrodeRm = mp.status === PlanStatus.PENDING_RM;
   const fromStatus = mp.status;
-  await prisma.monthlyPlan.update({ where: { id: mp.id }, data: { status: PlanStatus.APPROVED, approvedAt: new Date() } });
+  await prisma.$transaction(async (tx) => {
+    // Checked again under the officer/season lock: two versions of the same month approved at the same moment must not both go through.
+    await lockAdditionalScope(tx, mp.seasonPlan.seasonId, mp.officerId);
+    await assertMonthNotApprovedElsewhere(tx, mp, mp.seasonPlan.seasonId, mp.seasonMonth.name);
+    await tx.monthlyPlan.update({ where: { id: mp.id }, data: { status: PlanStatus.APPROVED, approvedAt: new Date() } });
+  }, MONTHLY_WRITE_TRANSACTION);
   await recordMonthlyAction(mp, ctx, ApprovalActionType.APPROVE, fromStatus, PlanStatus.APPROVED, overrodeRm ? "Super Admin override approval (approved directly from Pending RM; RM approval skipped)" : undefined);
 
   // NOTE: Dealer approval is fully DECOUPLED from plan approval. Approving a monthly plan must never

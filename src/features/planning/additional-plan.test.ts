@@ -1,6 +1,6 @@
 /** Additional Plan rules (pure). The database behaviour is covered by additional-plan.integration.ts. */
 import assert from "node:assert/strict";
-import { changeFigures, monthState, readAddition, requestMode, round4, seasonalChange, storedValue, valueInMode } from "@/lib/additional-plan";
+import { additionWarnings, changeFigures, monthState, readAddition, requestMode, round4, sameUnit, seasonalChange, storedValue, valueInMode } from "@/lib/additional-plan";
 import type { StoredSeasonalLine } from "@/lib/seasonal-line";
 
 const line = (over: Partial<StoredSeasonalLine>): StoredSeasonalLine => ({ inputMode: null, inputValue: null, packs: {}, rate: 100, nbvPercent: 0.5, ...over } as StoredSeasonalLine);
@@ -35,4 +35,21 @@ assert.deepEqual(["", "0", "20", "2.7"].map(t => readAddition(t, false, true)), 
 assert.equal(readAddition("2.75", false, false), 2.75);
 assert.deepEqual(["-1", "-0.5"].map(t => readAddition(t, false, true)), ["negative", "negative"]);
 assert.equal(readAddition("", true, true), "ignore", "a lone minus sign is not a blank");
+const asks = (addition: number, month?: { seasonTarget: number; plannedAllMonths: number }, pending?: number) => additionWarnings([{ dealer: "D", product: "P", addition, month, pending }]);
+assert.deepEqual(asks(50, { seasonTarget: 100, plannedAllMonths: 50 }), [], "reaching the season target exactly is fine");
+assert.deepEqual(asks(51, { seasonTarget: 100, plannedAllMonths: 50 }), [{ kind: "over_season", dealer: "D", product: "P", total: 101, target: 100 }]);
+assert.deepEqual(asks(500, { seasonTarget: 0, plannedAllMonths: 0 }), [], "no season target, nothing to compare with");
+assert.deepEqual(asks(0, { seasonTarget: 100, plannedAllMonths: 150 }, 10), [], "only what this request asks for is checked");
+assert.deepEqual(asks(5, undefined, 10), [{ kind: "waiting", dealer: "D", product: "P", quantity: 10 }]);
+assert.equal(asks(60, { seasonTarget: 100, plannedAllMonths: 50 }, 10).length, 2);
+// A monthly request for products without a season target says so, once per dealer; a request that also raises the season does not need to.
+const ask = (planType: "SEASONAL" | "MONTHLY" | "BOTH" | undefined, product: string, addition: number, month?: { seasonTarget: number; plannedAllMonths: number }) => ({ dealer: "D", product, addition, month, planType });
+assert.deepEqual(additionWarnings([ask("MONTHLY", "P", 5), ask("MONTHLY", "Q", 5, { seasonTarget: 0, plannedAllMonths: 3 }), ask("MONTHLY", "R", 0), ask("MONTHLY", "S", 5, { seasonTarget: 10, plannedAllMonths: 0 })]),
+  [{ kind: "no_season", dealer: "D", products: ["P", "Q"] }]);
+for (const type of ["SEASONAL", "BOTH", undefined] as const) assert.deepEqual(additionWarnings([ask(type, "P", 5)]), []);
+// Added to both, the season target grows too, so only what was already above it is above it.
+assert.deepEqual(additionWarnings([ask("BOTH", "P", 50, { seasonTarget: 100, plannedAllMonths: 100 })]), []);
+assert.deepEqual(additionWarnings([ask("BOTH", "P", 50, { seasonTarget: 100, plannedAllMonths: 110 })]), [{ kind: "over_season", dealer: "D", product: "P", total: 160, target: 150 }]);
+assert.equal(requestMode("BOTH", "PACK_SIZE", "PACK_SIZE"), "PACK_SIZE", "entered like the season");
+assert.deepEqual([sameUnit("PACK_SIZE", "TOTAL_QUANTITY"), sameUnit("AMOUNT", "AMOUNT"), sameUnit("PACK_SIZE", "AMOUNT"), sameUnit("AMOUNT", "NBV"), sameUnit("NBV", "PACK_SIZE")], [true, true, false, false, false]);
 console.log("Additional Plan rules: PASS");

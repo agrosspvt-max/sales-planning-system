@@ -33,6 +33,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { PlanStateBadge } from "./status-badge";
+import { OtherVersionMonths } from "./other-version-months";
 import { PlanDetailsMenu } from "./plan-details-menu";
 import { PlanColumnHeader } from "./plan-column-filter-header";
 import { applyPlanFilters, planFilterOptions, type PlanFilterKey, type PlanFilters } from "./plan-column-filters";
@@ -64,6 +65,7 @@ interface MonthInfo extends MonthIdentity {
   order: number;
   status: string;
   monthlyPlan: { id: string; status: PlanStatus } | null;
+  otherVersion: { id: string; version: number; status: PlanStatus } | null;
 }
 interface SeasonMonthsResp {
   seasonPlanId: string;
@@ -319,7 +321,7 @@ export function MonthlyPlansPanel({
                 ) : (
                   <div className="flex flex-wrap gap-2">
                     {(monthsData?.months ?? []).map((m) => {
-                      const occupied = m.monthlyPlan && OCCUPYING.includes(m.monthlyPlan.status);
+                      const occupied = m.otherVersion || (m.monthlyPlan && OCCUPYING.includes(m.monthlyPlan.status));
                       return (
                         <Button
                           key={m.id}
@@ -330,13 +332,14 @@ export function MonthlyPlansPanel({
                           onClick={() => createMut.mutate(m.id)}
                         >
                           {monthLabel(m)}
-                          {m.monthlyPlan ? ` · ${m.monthlyPlan.status}` : ""}
+                          {m.otherVersion ? ` · ${m.otherVersion.status} (v${m.otherVersion.version})` : m.monthlyPlan ? ` · ${m.monthlyPlan.status}` : ""}
                         </Button>
                       );
                     })}
 
                   </div>
                 )}
+                <OtherVersionMonths months={monthsData?.months ?? []} />
                 <p className="text-xs text-muted-foreground">
                   Each Monthly Plan covers exactly one month. Choosing a month opens it directly.
                 </p>

@@ -54,7 +54,7 @@ async function serverMetadata() {
   let scoped = false, markerReads = 0;
   const server = testLoader({
     "@/lib/prisma": { prisma: {
-      seasonPlan: { findUnique: async () => ({ ...detail, season: { name: "Rabi", year: 2026, status: "OPEN", seasonalMode: "PACK_SIZE" }, officer: { name: "SO", groupId: "g" }, dealers: dealers.map((d) => ({ ...d, id: d.planDealerId, dealer: { name: d.dealerName, isActive: true }, lines: [] })) }) },
+      seasonPlan: { findMany: async () => [], findUnique: async () => ({ ...detail, season: { name: "Rabi", year: 2026, status: "OPEN", seasonalMode: "PACK_SIZE" }, officer: { name: "SO", groupId: "g" }, dealers: dealers.map((d) => ({ ...d, id: d.planDealerId, dealer: { name: d.dealerName, isActive: true }, lines: [] })) }) },
       packSize: { findMany: async () => [] },
       dealerTagAssignment: { findMany: async ({ where }: { where: { isActive: boolean; tag: { isActive: boolean }; dealerId: { in: string[] } } }) => {
         assert.ok(scoped, "plan access must be checked before tag metadata is loaded");

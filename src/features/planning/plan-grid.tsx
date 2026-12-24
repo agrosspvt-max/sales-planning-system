@@ -43,6 +43,7 @@ import { DealerPlanningStatus } from "./dealer-status";
 import { AdminEditBar, EditPlanButton, ChangeReviewDialog } from "./admin-edit-ui";
 import { hasPlanningFigures } from "@/lib/product-row-order";
 import { ProductRows } from "./product-rows";
+import { SeasonalAddProduct } from "./seasonal-add-product";
 
 const fmtNum = (n: number | null) => (n === null ? "—" : String(Math.round(n)));
 
@@ -67,6 +68,8 @@ export function PlanGrid() {
   // Month View filter: "" = Seasonal (default, unchanged). A month id → read-only monthly VIEW.
   const [monthId, setMonthId] = useState("");
   const [noPlanOpen, setNoPlanOpen] = useState(false);
+  // Just added here: kept in view until a target is entered, instead of being folded away with the other zero rows.
+  const [addedProducts, setAddedProducts] = useState<ReadonlySet<string>>(new Set());
   const dealer = detail.dealers.find((d) => d.dealerId === dealerId);
 
   // Season months for the Month View selector (all months, so months without an approved monthly
@@ -184,7 +187,7 @@ export function PlanGrid() {
       <DealerProgressBar counts={counts} />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-medium">Dealer:</span>
           {/* Native select so each option can carry its status colour. */}
           <select
@@ -204,6 +207,9 @@ export function PlanGrid() {
             <Button variant="outline" size="sm" onClick={() => setNoPlanOpen(true)} className="text-noplan">
               <Ban className="h-4 w-4" /> No Plan
             </Button>
+          )}
+          {!monthId && editable && dealer && selectedStatus !== DealerPlanningStatus.NO_PLAN && (
+            <SeasonalAddProduct dealerId={dealerId} onAdded={(id) => setAddedProducts((prev) => new Set(prev).add(id))} />
           )}
           {!monthId && editable && dealer && selectedStatus === DealerPlanningStatus.NO_PLAN && (
             <Button variant="outline" size="sm" onClick={() => noPlanMut.mutate({ noPlan: false })} disabled={noPlanMut.isPending}>
@@ -311,7 +317,7 @@ export function PlanGrid() {
             <TableBody>
               <ProductRows rows={dealer.lines} nameOf={(l) => l.effectiveProductName ?? l.productName} idOf={(l) => l.productId}
                 columns={1 + seasonalSections.reduce((sum, section) => sum + section.span, 0)} scope={`${detail.id}|${dealerId}`}
-                hasValues={(l) => { const c = cellFor(l.productId); const f = lineFig(dealerId, l); return hasPlanningFigures(c.value, ...Object.values(c.packs), f.totalQty, f.amount, f.nbv, l.actualQty, l.actualAmount, l.liveMonthlyQty); }}>
+                hasValues={(l) => { if (addedProducts.has(l.productId)) return true; const c = cellFor(l.productId); const f = lineFig(dealerId, l); return hasPlanningFigures(c.value, ...Object.values(c.packs), f.totalQty, f.amount, f.nbv, l.actualQty, l.actualAmount, l.liveMonthlyQty); }}>
               {(l) => {
                 const cell = cellFor(l.productId);
                 const fig = lineFig(dealerId, l);

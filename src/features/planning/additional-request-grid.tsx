@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { cn, formatCurrency } from "@/lib/utils";
 import { fillLabel } from "@/lib/label-fill";
 import { isQuantityMode, sumFlex, type FlexFigures } from "@/lib/calc";
-import { changeFigures } from "@/lib/additional-plan";
+import { changeFigures, changesMonth } from "@/lib/additional-plan";
 import { useCategories } from "@/lib/use-categories";
 import { ProductName } from "@/components/ui/product-name";
 import { Badge } from "@/components/ui/badge";
@@ -42,7 +42,7 @@ export function AdditionalRequestGrid({ dealerId }: { dealerId: string }) {
   const categories = useCategories();
   const dealer = detail.dealers.find(d => d.dealerId === dealerId);
   const quantityMode = isQuantityMode(mode);
-  const monthly = detail.additional?.planType === "MONTHLY";
+  const monthly = !!detail.additional && changesMonth(detail.additional.planType);
   const newDealer = detail.additional?.dealerType === "NEW";
   const figureColumns = (quantityMode ? 1 : 0) + 2;
 
@@ -116,7 +116,8 @@ export function AdditionalRequestGrid({ dealerId }: { dealerId: string }) {
         <ProductRows rows={dealer.lines} columns={columns} scope={`${detail.id}|${dealerId}`} nameOf={l => l.effectiveProductName ?? l.productName} idOf={l => l.productId}
           // While editing, planned products stay in view; a reviewer first sees only what is being asked for.
           hasValues={l => cellInput(dealerId, l.productId) > 0 || (editable && oldTotal(l) !== 0)}
-          startExpanded={editable && newDealer} moreLabel={count => fillLabel(editable ? L.more : L.unchanged, { count })} lessLabel={L.fewer}>
+          // A dealer with nothing planned yet (new, or moved from another officer) starts with the whole catalogue.
+          startExpanded={editable && (newDealer || !dealer.lines.some(l => oldTotal(l) !== 0))} moreLabel={count => fillLabel(editable ? L.more : L.unchanged, { count })} lessLabel={L.fewer}>
           {l => {
             const f = figures(l);
             const added = cellInput(dealerId, l.productId) > 0;

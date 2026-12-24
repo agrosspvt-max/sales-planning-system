@@ -132,6 +132,9 @@ export function PlanActions({ detail, role, userId, beforeSubmit }: Props) {
     buttons.push(<Button key="reject" variant="outline" onClick={() => { setError(null); setReviewAction("reject"); setReturnOpen(true); }}>Reject</Button>);
   }
 
+  // A request of a closed season is only kept for its history.
+  if (additional && !detail.seasonOpen) return null;
+
   return (
     <div className="flex flex-wrap items-center gap-2">
       {buttons}

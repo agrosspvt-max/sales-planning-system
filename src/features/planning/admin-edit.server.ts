@@ -158,8 +158,9 @@ export async function adminEditMonthly(ctx: AuthContext, monthlyPlanId: string, 
   })) as { id: string; status: string; lifecycleState: string; seasonPlanId: string; seasonMonthId: string; seasonPlan: { status: string; isActiveVersion: boolean; lifecycleState: string; version: number; seasonId: string } } | null;
   if (!mp) throw new ApiError(404, "Monthly plan not found");
   const sp = mp.seasonPlan;
-  if (!(mp.status === PlanStatus.APPROVED && mp.lifecycleState === "ACTIVE" && sp.status === PlanStatus.APPROVED && sp.isActiveVersion && sp.lifecycleState === "ACTIVE")) {
-    throw new ApiError(409, "Admin Edit is only available on an approved, active monthly plan of the active seasonal version");
+  // A seasonal revision leaves an approved month on the version it was made for. That month is still the official one, so it can be corrected.
+  if (!(mp.status === PlanStatus.APPROVED && mp.lifecycleState === "ACTIVE" && sp.status === PlanStatus.APPROVED && sp.lifecycleState === "ACTIVE")) {
+    throw new ApiError(409, "Admin Edit is only available on an approved, active monthly plan");
   }
 
   const planLines = (await prisma.planLine.findMany({

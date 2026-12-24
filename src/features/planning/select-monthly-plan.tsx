@@ -15,6 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { OtherVersionMonths } from "./other-version-months";
 import type { PlanStatus } from "./types";
 
 interface MonthInfo extends MonthIdentity {
@@ -22,6 +23,7 @@ interface MonthInfo extends MonthIdentity {
   name: string;
   order: number;
   monthlyPlan: { id: string; status: PlanStatus } | null;
+  otherVersion: { id: string; version: number; status: PlanStatus } | null;
 }
 interface SeasonMonthsResp {
   seasonName: string;
@@ -62,13 +64,16 @@ export function SelectMonthlyPlanDialog({
   });
 
   const months = data?.months ?? [];
-  const draftMonths = months.filter((m) => !m.monthlyPlan || EDITABLE.includes(m.monthlyPlan.status));
-  const approvedMonths = months.filter((m) => m.monthlyPlan?.status === "APPROVED");
+  // A month submitted or approved on another version of this seasonal plan is not planned again here; once approved it opens from there.
+  const draftMonths = months.filter((m) => !m.otherVersion && (!m.monthlyPlan || EDITABLE.includes(m.monthlyPlan.status)));
+  const approvedOf = (m: MonthInfo) => (m.monthlyPlan?.status === "APPROVED" ? m.monthlyPlan : m.otherVersion?.status === "APPROVED" ? m.otherVersion : null);
+  const approvedMonths = months.filter((m) => approvedOf(m));
   const shown = mode === "draft" ? draftMonths : approvedMonths;
 
   function openMonth(m: MonthInfo) {
     setError(null);
-    if (m.monthlyPlan) router.push(`/planning/monthly/${m.monthlyPlan.id}`);
+    const plan = mode === "approved" ? approvedOf(m) : m.monthlyPlan;
+    if (plan) router.push(`/planning/monthly/${plan.id}`);
     else createMut.mutate(m.id);
   }
 
@@ -113,11 +118,12 @@ export function SelectMonthlyPlanDialog({
                   onClick={() => openMonth(m)}
                 >
                   {monthLabel(m)}
-                  {m.monthlyPlan ? ` · ${m.monthlyPlan.status}` : " · New"}
+                  {mode === "approved" ? ` · APPROVED${approvedOf(m) === m.otherVersion && m.otherVersion ? ` (v${m.otherVersion.version})` : ""}` : m.monthlyPlan ? ` · ${m.monthlyPlan.status}` : " · New"}
                 </Button>
               ))}
             </div>
           )}
+          {mode === "draft" && <OtherVersionMonths months={months} />}
           {error && <p className="text-sm text-destructive">{error}</p>}
         </div>
       </DialogContent>

@@ -8,6 +8,7 @@ import { Plus } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { formatDate } from "@/lib/utils";
 import { fillLabel } from "@/lib/label-fill";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -16,6 +17,7 @@ import { useLabels } from "@/features/party-planning/party-labels";
 import { AutosaveStatus } from "./autosave-status";
 import { AdditionalRequestGrid } from "./additional-request-grid";
 import { AdditionalRequestSummary } from "./additional-request-summary";
+import { RequestWarnings } from "./additional-plan-warnings";
 import { AdditionalRequestName, useRequestTypeLabels } from "./additional-request-name";
 import { detailDealerHasQty } from "./dealer-completion";
 import { PlanActions } from "./plan-actions";
@@ -39,15 +41,15 @@ const LABELS = {
   season: "sales_planning.additional.col.season", officer: "sales_planning.additional.col.officer", dealerType: "sales_planning.additional.col.dealer_type",
   planType: "sales_planning.additional.col.plan_type", month: "sales_planning.additional.col.month",
   viewEntry: "sales_planning.additional.view.entry", viewDealers: "sales_planning.additional.view.dealer_summary", viewProducts: "sales_planning.additional.view.product_plan",
-  viewGroup: "sales_planning.additional.view.group",
+  viewGroup: "sales_planning.additional.view.group", seasonClosed: "sales_planning.additional.field.season_closed", both: "sales_planning.additional.msg.both",
 } as const;
 type RequestView = "entry" | "dealers" | "products";
 /** The wording of every reason a request can be stopped for (the server sends the code and its values). */
 const ISSUES = {
   seasonal_required: "sales_planning.additional.error.seasonal_required", month_closed: "sales_planning.additional.error.month_closed", month_not_approved: "sales_planning.additional.error.month_not_approved",
   dealer_unverified: "sales_planning.additional.error.dealer_unverified", dealer_unavailable: "sales_planning.additional.error.dealer_unavailable", dealer_empty: "sales_planning.additional.error.dealer_empty",
-  nothing_requested: "sales_planning.additional.error.nothing_requested", product_unavailable: "sales_planning.additional.error.product_unavailable",
-  mode_mismatch: "sales_planning.additional.error.mode_mismatch", month_mode_changed: "sales_planning.additional.error.month_mode_changed",
+  season_closed: "sales_planning.additional.error.season_closed", nothing_requested: "sales_planning.additional.error.nothing_requested", product_unavailable: "sales_planning.additional.error.product_unavailable",
+  mode_mismatch: "sales_planning.additional.error.mode_mismatch", month_mode_changed: "sales_planning.additional.error.month_mode_changed", units_differ: "sales_planning.additional.error.units_differ",
 } as const;
 
 export const additionalTabOf = (status: PlanDetail["status"]) => status === "APPROVED" ? "approved" : status === "PENDING_RM" || status === "PENDING_ADMIN" ? "submitted" : "draft";
@@ -129,7 +131,7 @@ function RequestEditor({ detail, role, userId, dealerId, setDealerId, onRemoved 
   return <div data-planning-scroll className="h-[calc(100dvh-5.5rem)] space-y-4 overflow-auto md:h-[calc(100dvh-6.5rem)]">
     <div className="sticky left-0 z-10 space-y-3 bg-background">
       <WorkspaceHeader backTo={listHref} kind={L.crumb} title={<><AdditionalRequestName request={request} withKind={false} /> · {detail.seasonName} · {detail.officerName}</>}
-        status={<><StatusBadge status={detail.status} />{request.approvedAt && <span className="text-xs text-muted-foreground">{fillLabel(L.approvedOn, { date: formatDate(request.approvedAt) })}</span>}</>}
+        status={<><StatusBadge status={detail.status} />{!detail.seasonOpen && <Badge variant="secondary">{L.seasonClosed}</Badge>}{request.approvedAt && <span className="text-xs text-muted-foreground">{fillLabel(L.approvedOn, { date: formatDate(request.approvedAt) })}</span>}</>}
         details={[
           { label: L.officer, value: detail.officerName }, { label: L.season, value: detail.seasonName }, { label: L.dealerType, value: T[request.dealerType] },
           { label: L.planType, value: T[request.planType] }, ...(request.monthName ? [{ label: L.month, value: request.monthName }] : []),
@@ -156,7 +158,8 @@ function RequestEditor({ detail, role, userId, dealerId, setDealerId, onRemoved 
       {request.issues.length > 0 && <ul role="alert" className="space-y-1 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">
         {request.issues.map(issue => <li key={issue.code}>{fillLabel(issues[issue.code], issue.vars)}</li>)}
       </ul>}
-      <p className="text-xs text-muted-foreground">{detail.status === "APPROVED" ? L.approved : L.review}</p>
+      <RequestWarnings />
+      <p className="text-xs text-muted-foreground">{detail.status === "APPROVED" ? L.approved : L.review}{request.planType === "BOTH" && ` ${fillLabel(L.both, { month: request.monthName ?? "" })}`}</p>
     </div>
     {/* The entry grid, plus the request grouped by dealer (Dealer Summary) or by product (Product Plan), like the normal Sales Plan views. */}
     <div role="group" aria-label={L.viewGroup} className="sticky left-0 inline-flex rounded-md border bg-background p-0.5 text-sm" data-request-view>

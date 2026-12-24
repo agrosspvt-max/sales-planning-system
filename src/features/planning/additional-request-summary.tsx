@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { isQuantityMode } from "@/lib/calc";
 import { fillLabel } from "@/lib/label-fill";
+import { changesMonth } from "@/lib/additional-plan";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useLabels } from "@/features/party-planning/party-labels";
 import { usePlanEdit } from "./plan-edit-context";
@@ -26,7 +27,7 @@ const qty = (n: number | null) => (n === null ? "—" : String(Math.round(n)));
 export function AdditionalRequestSummary({ by }: { by: "dealer" | "product" }) {
   const { detail, mode, cellInput } = usePlanEdit();
   const L = useLabels(LABELS);
-  const monthly = detail.additional?.planType === "MONTHLY";
+  const monthly = !!detail.additional && changesMonth(detail.additional.planType);
   const rows = useMemo(() => {
     const lines = detail.dealers.flatMap((d) => d.lines.map((l) => ({ dealerId: d.dealerId, dealerName: d.dealerName, productId: l.productId, productName: l.effectiveProductName ?? l.productName, q: requestQuantities(mode, l.approved, cellInput(d.dealerId, l.productId)) })));
     const groups = new Map<string, { key: string; name: string; parts: RequestQuantities[] }>();

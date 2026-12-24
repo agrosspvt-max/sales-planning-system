@@ -17,6 +17,7 @@ import { PLANNING_TYPE_LABELS } from "./types";
 import { StatusBadge } from "./status-badge";
 import { PlanActions } from "./plan-actions";
 import { AdditionalRequestView } from "./additional-request-view";
+import { CarriedAdditionsNotice } from "./additional-plan-warnings";
 import { PlanGrid } from "./plan-grid";
 import { ProductPlan } from "./product-plan";
 import { DealerSummaryView } from "./dealer-summary-view";
@@ -126,6 +127,7 @@ export function PlanWorkspace({
           tab for remarks, make changes, and submit again.
         </div>
       )}
+      <CarriedAdditionsNotice carried={detail.carriedAdditions} />
       {detail.revisionRequested && (
         <div className="rounded-md border border-info/40 bg-info/10 p-3 text-sm">
           A revision has been requested{detail.revisionReason ? `: “${detail.revisionReason}”` : "."}

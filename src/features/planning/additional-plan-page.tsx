@@ -24,7 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { VerifyAppointmentDialog } from "@/features/party-planning/monthly-planning-page";
 import { useLabels } from "@/features/party-planning/party-labels";
-import type { DealerType, RequestPlanType } from "@/lib/additional-plan";
+import type { DealerType } from "@/lib/additional-plan";
 import { useRequestTypeLabels } from "./additional-request-name";
 import { PlanColumnHeader } from "./plan-column-filter-header";
 import { applyPlanFilters, planFilterKeys, planFilterOptions, type PlanFilterKey, type PlanFilters } from "./plan-column-filters";
@@ -43,6 +43,7 @@ const LABELS = {
   season: "sales_planning.additional.col.season", officer: "sales_planning.additional.col.officer", state: "sales_planning.additional.col.state", dealers: "sales_planning.additional.col.dealers",
   dealerType: "sales_planning.additional.col.dealer_type", planType: "sales_planning.additional.col.plan_type", month: "sales_planning.additional.col.month", status: "sales_planning.additional.col.status",
   lastSaved: "sales_planning.additional.col.last_saved", submittedOn: "sales_planning.additional.col.submitted_on", approvedOn: "sales_planning.additional.col.approved_on", open: "sales_planning.additional.col.open",
+  seasonFilter: "sales_planning.additional.field.season_filter", openSeasons: "sales_planning.additional.field.open_seasons", closedSeason: "sales_planning.additional.field.closed_season",
   allOfficers: "sales_planning.additional.field.all_officers", noDealer: "sales_planning.additional.field.no_dealer", none: "sales_planning.additional.msg.none",
   loadFailed: "sales_planning.additional.msg.load_failed", retry: "sales_planning.additional.action.retry", openAction: "sales_planning.additional.action.open", create: "sales_planning.additional.action.create",
   unverified: "sales_planning.additional.msg.unverified", verify: "sales_planning.additional.action.verify",
@@ -58,6 +59,7 @@ export function AdditionalPlanPage({ role, userId, initialTab = "draft" }: { rol
   const canCreate = role === Role.SALES_OFFICER || role === Role.REGIONAL_MANAGER;
   const [tab, setTab] = useViewState<AdditionalTab>("additional-plan-page.tab", initialTab);
   const [officerFilter, setOfficerFilter] = useViewState("additional-plan-page.officerFilter", "");
+  const [season, setSeason] = useViewState("additional-plan-page.season", "");
   const [filters, setFilters] = useViewState<PlanFilters>("additional-plan-page.filters", {});
   const [creating, setCreating] = useState(false);
   const filterKeys = useMemo(() => planFilterKeys(role), [role]);
@@ -65,7 +67,10 @@ export function AdditionalPlanPage({ role, userId, initialTab = "draft" }: { rol
     queryKey: ["additional-plan", "list"],
     queryFn: async () => (await api.get<Awaited<ReturnType<typeof listAdditionalRequests>>>(root)).map((row): RequestRow => ({ ...row, groupName: row.state })),
   });
-  const all = useMemo(() => data ?? [], [data]);
+  // Open seasons are listed by themselves; the requests of a closed season stay readable by choosing that season.
+  const closedSeasons = useMemo(() => [...new Map((data ?? []).filter(row => !row.seasonOpen).map(row => [row.seasonId, row.seasonName] as const))], [data]);
+  const closedSeason = closedSeasons.some(([id]) => id === season) ? season : "";
+  const all = useMemo(() => (data ?? []).filter(row => (closedSeason ? row.seasonId === closedSeason : row.seasonOpen)), [data, closedSeason]);
   const rows = useMemo(() => applyPlanFilters(all.filter(row => inTab(tab, row.status) && (!officerFilter || row.officerId === officerFilter)), filters, filterKeys), [all, tab, officerFilter, filters, filterKeys]);
   const options = useMemo<Record<PlanFilterKey, { value: string; label: string }[]>>(() => ({ month: planFilterOptions(all, "month"), officer: planFilterOptions(all, "officer"), state: planFilterOptions(all, "state") }), [all]);
   const sections = roleSections(rows, role as "SALES_OFFICER" | "REGIONAL_MANAGER" | "SUPER_ADMIN" | "CUSTOM_ADMIN", userId, { mine: L.mine, team: L.team, admin: L.all });
@@ -88,6 +93,7 @@ export function AdditionalPlanPage({ role, userId, initialTab = "draft" }: { rol
         </button>)}
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        {closedSeasons.length > 0 && <NativeSelect aria-label={L.seasonFilter} className="w-48" options={[{ value: "", label: L.openSeasons }, ...closedSeasons.map(([value, name]) => ({ value, label: fillLabel(L.closedSeason, { season: name }) }))]} value={closedSeason} onChange={event => { setSeason(event.target.value); setOfficerFilter(""); setFilters({}); }} />}
         {isAdmin && <NativeSelect aria-label={L.officer} className="w-56" options={[{ value: "", label: L.allOfficers }, ...options.officer]} value={officerFilter} onChange={event => setOfficerFilter(event.target.value)} />}
         {canCreate && <Button onClick={() => setCreating(true)}><Plus className="h-4 w-4" /> {L.create}</Button>}
       </div>
@@ -150,6 +156,7 @@ const CREATE_LABELS = {
   season: "sales_planning.additional.create.season", selectSeason: "sales_planning.additional.create.select_season", noSeason: "sales_planning.additional.create.no_season", planType: "sales_planning.additional.create.plan_type",
   month: "sales_planning.additional.create.month", selectMonth: "sales_planning.additional.create.select_month", noMonth: "sales_planning.additional.create.no_month",
   CLOSED: "sales_planning.additional.create.month_closed", NO_PLAN: "sales_planning.additional.create.month_no_plan", NOT_APPROVED: "sales_planning.additional.create.month_not_approved",
+  both: "sales_planning.additional.create.both", bothHint: "sales_planning.additional.create.both_hint", bothUnits: "sales_planning.additional.create.both_units",
   cancel: "sales_planning.additional.action.cancel", next: "sales_planning.additional.action.continue", loadFailed: "sales_planning.additional.msg.load_failed",
 } as const;
 
@@ -161,14 +168,15 @@ export function CreateRequestDialog({ onClose }: { onClose: () => void }) {
   const T = useRequestTypeLabels();
   const [dealerType, setDealerType] = useState<DealerType | "">("");
   const [seasonId, setSeasonId] = useState("");
-  const [planType, setPlanType] = useState<RequestPlanType | "">("");
+  const [planType, setPlanType] = useState<"SEASONAL" | "MONTHLY" | "">("");
   const [monthId, setMonthId] = useState("");
+  const [alsoSeason, setAlsoSeason] = useState(false);
   const { data, isLoading, isError } = useQuery({ queryKey: ["additional-plan", "options"], staleTime: 0, queryFn: () => api.get<Awaited<ReturnType<typeof additionalRequestOptions>>>(`${root}?view=options`) });
   const season = data?.seasons.find(s => s.id === seasonId);
   const available = season?.months.filter(month => month.state === "AVAILABLE") ?? [];
   const ready = !!dealerType && !!season && !!planType && (planType === "SEASONAL" || available.some(month => month.id === monthId));
   const create = useMutation({
-    mutationFn: () => api.post<{ planId: string }>(root, { dealerType, seasonId, planType, ...(planType === "MONTHLY" ? { seasonMonthId: monthId } : {}) }),
+    mutationFn: () => api.post<{ planId: string }>(root, { dealerType, seasonId, ...(planType === "MONTHLY" ? { planType: alsoSeason && season?.both ? "BOTH" : planType, seasonMonthId: monthId } : { planType }) }),
     onSuccess: result => { void qc.invalidateQueries({ queryKey: ["additional-plan"] }); router.push(`/planning/${result.planId}`); },
   });
   const choice = <V extends string>(value: V, current: string, onPick: (value: V) => void, label: string, hint?: string) => <button type="button" role="radio" aria-checked={value === current} onClick={() => { create.reset(); onPick(value); }}
@@ -196,8 +204,8 @@ export function CreateRequestDialog({ onClose }: { onClose: () => void }) {
         {dealerType && season && <div className="space-y-1.5">
           <Label>{L.planType}</Label>
           <div role="radiogroup" aria-label={L.planType} className="flex gap-2">
-            {choice<RequestPlanType>("SEASONAL", planType, setPlanType, T.SEASONAL)}
-            {choice<RequestPlanType>("MONTHLY", planType, setPlanType, T.MONTHLY)}
+            {choice<"SEASONAL" | "MONTHLY">("SEASONAL", planType, setPlanType, T.SEASONAL)}
+            {choice<"SEASONAL" | "MONTHLY">("MONTHLY", planType, setPlanType, T.MONTHLY)}
           </div>
         </div>}
         {dealerType && season && planType === "MONTHLY" && <div className="space-y-1.5">
@@ -207,6 +215,10 @@ export function CreateRequestDialog({ onClose }: { onClose: () => void }) {
               <p>{fillLabel(L.noMonth, { season: season.name })}</p>
               <ul className="list-disc pl-5 text-xs text-muted-foreground">{season.months.map(month => month.state !== "AVAILABLE" && <li key={month.id}>{fillLabel(L[month.state], { month: month.name })}</li>)}</ul>
             </div>}
+          {available.length > 0 && <label className={`flex items-start gap-2 pt-1 text-sm ${season.both ? "cursor-pointer" : "text-muted-foreground"}`}>
+            <input type="checkbox" className="mt-0.5 h-4 w-4" disabled={!season.both} checked={alsoSeason && season.both} onChange={event => { create.reset(); setAlsoSeason(event.target.checked); }} />
+            <span>{L.both}<span className="block text-xs text-muted-foreground">{season.both ? L.bothHint : L.bothUnits}</span></span>
+          </label>}
         </div>}
         {create.error && <p role="alert" className="text-sm text-destructive">{(create.error as Error).message}</p>}
       </div>

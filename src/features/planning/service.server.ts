@@ -1,4 +1,4 @@
-import { inOpenPlanningPeriod } from "@/lib/open-planning-period";
+import { inOpenPlanningPeriod, OPEN_PLANNING_PERIOD } from "@/lib/open-planning-period";
 import { actorDisplayName } from "@/features/accounts/identity";
 import { assertAdminPermission, hasAdminPermission } from "@/features/accounts/permissions";
 import "server-only";
@@ -32,7 +32,7 @@ import {
 } from "@/features/notifications/service.server";
 import { assembleWorkbookLine, type PlanningMode, type WorkbookLine } from "@/lib/calc";
 import { labeledError } from "@/features/labels/labeled-error";
-import { ADDITIONAL_TYPE, additionalRequestView, applyAdditionalApproval, assertAdditionalApprovable, carryAdditionalTargets, lockAdditionalScope, prepareAdditionalSubmission } from "./additional-plan.server";
+import { ADDITIONAL_TYPE, additionalRequestView, applyAdditionalApproval, assertAdditionalApprovable, carryAdditionalTargets, lockAdditionalScope, pendingCarriedAdditions, prepareAdditionalSubmission } from "./additional-plan.server";
 import { assertLifecycleEditable, officerVisibilityWhere, isHiddenFromOfficer } from "./lifecycle.server";
 
 const EDITABLE: PlanStatus[] = [PlanStatus.DRAFT, PlanStatus.RETURNED, PlanStatus.REJECTED];
@@ -58,6 +58,9 @@ async function loadPlanOr404(planId: string) {
   if (!plan) throw new ApiError(404, "Plan not found");
   return plan;
 }
+
+/** Reading one plan: open seasons only, except that an Additional Plan request keeps its history readable after its season closes. */
+const readablePlan = (id: string) => ({ id, OR: [OPEN_PLANNING_PERIOD.seasonPlan, { planningType: ADDITIONAL_TYPE }] });
 
 async function assertSeasonOpen(seasonId: string) {
   const season = await prisma.season.findUnique({ where: inOpenPlanningPeriod("season", { id: seasonId }) });
@@ -356,7 +359,7 @@ export async function createSeasonalPlans(
 export async function getPlanDetail(ctx: AuthContext, planId: string) {
   const [plan, planningPacks] = await Promise.all([
     prisma.seasonPlan.findUnique({
-      where: inOpenPlanningPeriod("seasonPlan", { id: planId }),
+      where: readablePlan(planId),
       include: {
         season: { select: { name: true, year: true, status: true, seasonalMode: true } },
         officer: { select: { name: true, groupId: true } },
@@ -436,6 +439,9 @@ export async function getPlanDetail(ctx: AuthContext, planId: string) {
     columnPacks.sort((a, b) => a.displayOrder - b.displayOrder);
   }
 
+  // Additions approved after this version was opened are added when it is approved; say so while it is still being edited or reviewed.
+  const carriedAdditions = plan.planningType === "SEASONAL" && plan.status !== PlanStatus.APPROVED ? await pendingCarriedAdditions(plan) : [];
+
   const isOwner = isPlanOwner(ctx, plan.officerId);
   const canEdit = isOwner && EDITABLE.includes(plan.status) && plan.season.status === SeasonStatus.OPEN && (plan.lifecycleState ?? "ACTIVE") === "ACTIVE";
   // Admin Override: a Super Admin may correct the APPROVED, active version (read-only flag only).
@@ -467,6 +473,7 @@ export async function getPlanDetail(ctx: AuthContext, planId: string) {
     // Planning mode saved on THIS season (never the current global default) — Section 38.
     seasonalMode: additional?.mode ?? plan.season.seasonalMode as PlanningMode,
     additional: additional?.request,
+    carriedAdditions,
     // Columns: canonical planning packs + any pack with stored data in this plan (workbook order).
     packSizes: columnPacks.map((ps) => ({ id: ps.id, name: ps.name })),
     // Approved markers travel with the authorized plan, not a separate client metadata request.
@@ -503,7 +510,7 @@ export async function getPlanDetail(ctx: AuthContext, planId: string) {
               // An addition to an approved line is valued at that line's own price.
               rate: official?.rate ?? num((l as { rateSnapshot?: unknown }).rateSnapshot ?? l.product.rate),
               nbvPercent: official?.nbvPercent ?? num((l as { nbvPercentSnapshot?: unknown }).nbvPercentSnapshot ?? l.product.nbvPercent),
-              approved: additional ? { current: official ? official.current : 0, packs: official?.packs ?? {}, month: official && "month" in official ? official.month : undefined } : undefined,
+              approved: additional ? { current: official ? official.current : 0, packs: official?.packs ?? {}, month: official?.month, pending: official?.pending } : undefined,
               // Planning Configuration: how this line was stored (null => PACK_SIZE).
               inputMode: (l.inputMode as PlanningMode | null) ?? null,
               inputValue: l.inputValue !== null ? num(l.inputValue) : null,
@@ -724,6 +731,40 @@ export async function saveLines(ctx: AuthContext, planId: string, raw: unknown) 
   }
   // `lines`: the acknowledged values (pack quantities are merged into the line's stored packs; a non-pack line keeps its packs). Existing callers only read lastSavedAt.
   return { lastSavedAt, lines: acknowledged };
+}
+
+/* --------------------------- Products of a draft --------------------------- */
+
+/** Catalogue products one dealer does not have in this seasonal plan: they joined the catalogue after the draft (or the version it was copied from) was made. */
+export async function seasonalProductCandidates(ctx: AuthContext, planId: string, dealerId: string) {
+  const plan = await loadPlanOr404(planId);
+  await assertOfficerInScope(ctx, plan.officerId);
+  if (plan.planningType === ADDITIONAL_TYPE) throw new ApiError(404, "Plan not found");
+  const [catalogue, present] = await Promise.all([
+    planningProductsForOfficer(plan.officerId),
+    prisma.planLine.findMany({ where: { isAdditional: false, planDealer: { seasonPlanId: planId, dealerId } }, select: { productId: true } }),
+  ]);
+  const listed = new Set(present.map((line) => line.productId));
+  const missing = catalogue.filter((product) => !listed.has(product.productId)).map((product) => product.productId);
+  const names = await prisma.product.findMany({ where: { id: { in: missing } }, orderBy: { name: "asc" }, select: { id: true, name: true } });
+  return names.map((product) => ({ productId: product.id, productName: product.name }));
+}
+
+/** Put a catalogue product into the plan at zero, for every dealer without it — the same rows, and the same price, a new plan would have started with. */
+export async function addSeasonalProduct(ctx: AuthContext, planId: string, productId: string) {
+  return prisma.$transaction(async (tx) => {
+    const plan = await lockSeasonPlan(tx, planId);
+    assertSeasonPlanWritable(plan, ctx, "This plan is submitted or approved and cannot be edited");
+    if (plan.planningType === ADDITIONAL_TYPE) throw new ApiError(404, "Plan not found");
+    const product = (await planningProductsForOfficer(plan.officerId, tx)).find((entry) => entry.productId === productId);
+    if (!product) throw labeledError(422, "sales_planning.seasonal.add_product.unavailable");
+    // A row that only a month used so far becomes a seasonal one; its figures stay.
+    await tx.planLine.updateMany({ where: { productId, isAdditional: true, planDealer: { seasonPlanId: planId } }, data: { isAdditional: false } });
+    const dealers = await tx.planDealer.findMany({ where: { seasonPlanId: planId, lines: { none: { productId } } }, select: { id: true } });
+    await tx.planLine.createMany({ skipDuplicates: true, data: dealers.map((dealer) => ({ planDealerId: dealer.id, productId, rateSnapshot: product.rate, nbvPercentSnapshot: product.nbvPercent })) });
+    await tx.seasonPlan.update({ where: { id: planId }, data: { lastSavedAt: new Date() } });
+    return { added: dealers.length };
+  }, PLAN_WRITE_TRANSACTION);
 }
 
 /* ------------------------------ Submit / recall --------------------------- */
@@ -1094,7 +1135,8 @@ export async function authorizeRevision(ctx: AuthContext, planId: string): Promi
 /* ------------------------------- History / lists -------------------------- */
 
 export async function getPlanHistory(ctx: AuthContext, planId: string) {
-  const plan = await loadPlanOr404(planId);
+  const plan = await prisma.seasonPlan.findUnique({ where: readablePlan(planId) });
+  if (!plan) throw new ApiError(404, "Plan not found");
   await assertOfficerInScope(ctx, plan.officerId);
 
   const [actions, versions] = await Promise.all([

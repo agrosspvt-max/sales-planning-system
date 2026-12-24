@@ -40,7 +40,7 @@ const render = (el: React.ReactElement, states: unknown[] = []) => { cursor = 0;
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 /* ---- 1. the list ---- */
-const row = (id: string, status: string, over = {}) => ({ id, version: 1, status, seasonId: "rabi", seasonName: "Rabi 2026", officerId: "so", officerName: "Asha", state: "UP", dealerType: "EXISTING", planType: "MONTHLY", monthName: "December", dealers: [{ id: "d", name: `Dealer ${id}` }], lastSavedAt: null, submittedAt: null, approvedAt: null, updatedAt: null, ...over });
+const row = (id: string, status: string, over = {}) => ({ id, version: 1, status, seasonId: "rabi", seasonOpen: true, seasonName: "Rabi 2026", officerId: "so", officerName: "Asha", state: "UP", dealerType: "EXISTING", planType: "MONTHLY", monthName: "December", dealers: [{ id: "d", name: `Dealer ${id}` }], lastSavedAt: null, submittedAt: null, approvedAt: null, updatedAt: null, ...over });
 data = { list: [row("a", "DRAFT"), row("b", "RETURNED"), row("c", "REJECTED"), row("d", "PENDING_RM"), row("e", "PENDING_ADMIN"), row("f", "APPROVED", { dealerType: "NEW", planType: "SEASONAL", monthName: null, approvedAt: "2026-12-20T00:00:00Z" })] };
 const page = (tab: string, role: Role = Role.SALES_OFFICER, userId = "so") => render(<AdditionalPlanPage role={role} userId={userId} initialTab={tab} />);
 const draft = text(page("draft")), sent = text(page("submitted")), done = text(page("approved"));
@@ -54,9 +54,15 @@ assert.ok(draft.includes("Create New Plan") && !text(page("draft", Role.SUPER_AD
 const rmView = text(page("draft", Role.REGIONAL_MANAGER, "rm"));
 assert.ok(rmView.includes("My Requests") && rmView.includes("Team Requests") && rmView.includes("Create New Plan"));
 
+// A closed season's requests are kept, behind a season choice that only appears when there are any.
+assert.ok(!page("approved").includes('aria-label="Season"'));
+data = { list: [...(data.list as object[]), row("old", "APPROVED", { seasonId: "kharif", seasonName: "Kharif 2026", seasonOpen: false })] };
+const withClosed = page("approved");
+assert.ok(withClosed.includes("<option>Open seasons</option><option>Kharif 2026 (closed)</option>") && !withClosed.includes("Dealer old") && /Approved \( ?1 ?\)/.test(text(withClosed)));
+
 /* ---- 2. creating: one question after another ---- */
 const months = [{ id: "o", name: "October", state: "CLOSED" }, { id: "n", name: "November", state: "NOT_APPROVED" }, { id: "d", name: "December", state: "AVAILABLE" }, { id: "f", name: "February", state: "NO_PLAN" }];
-data = { options: { seasons: [{ id: "rabi", name: "Rabi 2026", months }] } };
+data = { options: { seasons: [{ id: "rabi", name: "Rabi 2026", months, both: true }] } };
 const dialog = (states: unknown[] = []) => render(<CreateRequestDialog onClose={() => undefined} />, states);
 assert.ok(text(dialog()).includes("Dealer type") && !dialog().includes('aria-label="Season"'));
 assert.ok(dialog(["NEW"]).includes('aria-label="Season"') && !dialog(["NEW"]).includes("Plan type"));
@@ -64,9 +70,17 @@ assert.ok(dialog(["NEW", "rabi"]).includes("Plan type") && !dialog(["NEW", "rabi
 const monthly = dialog(["NEW", "rabi", "MONTHLY"]);
 assert.ok(monthly.includes("<option>December</option>") && !/<option>(October|November|February)/.test(monthly), "only months that are open and approved are offered");
 const canContinue = (html: string) => /<button>Continue/.test(html);
+const box = (html: string) => html.match(/<input type="checkbox"[^>]*>/)?.[0] ?? "";
+assert.ok(text(monthly).includes("Also add to the season target") && box(monthly) && !/checked|disabled/.test(box(monthly)), "offered with a month, and off unless chosen");
+assert.ok(box(dialog(["NEW", "rabi", "MONTHLY", "d", true])).includes("checked") && !box(dialog(["NEW", "rabi", "SEASONAL"])));
+data = { options: { seasons: [{ id: "rabi", name: "Rabi 2026", months, both: false }] } };
+const units = dialog(["NEW", "rabi", "MONTHLY", "d", true]);
+assert.ok(box(units).includes("disabled") && !box(units).includes("checked") && text(units).includes("different units"), "a season with two units explains why not");
+data = { options: { seasons: [{ id: "rabi", name: "Rabi 2026", months, both: true }] } };
 assert.ok(!canContinue(monthly) && canContinue(dialog(["NEW", "rabi", "MONTHLY", "d"])) && canContinue(dialog(["EXISTING", "rabi", "SEASONAL"])));
 data = { options: { seasons: [{ id: "rabi", name: "Rabi 2026", months: months.filter(m => m.id !== "d") }] } };
 const none = dialog(["EXISTING", "rabi", "MONTHLY"]);
+assert.ok(!none.includes('type="checkbox"'), "no month, nothing to add the season target to");
 for (const s of ["October: closed", "November: Monthly Plan not approved", "February: no Monthly Plan created"]) assert.ok(text(none).includes(s), s);
 assert.ok(!canContinue(none), "no month, no monthly request");
 data = { options: { seasons: [] } };
@@ -75,7 +89,7 @@ assert.ok(text(dialog(["NEW"])).includes("active, approved Seasonal Plan"));
 /* ---- 3. a request: 30 + 10 = 40 for the officer and the approver ---- */
 const month = { seasonTarget: 100, plannedAllMonths: 50, seasonSales: 7, monthSales: 6 };
 const lineOf = (productId: string, productName: string, current: number, inputValue: number) => ({ productId, productName, technicalName: "", rate: 90, nbvPercent: 0.5, inputMode: "TOTAL_QUANTITY", inputValue, packs: {}, approved: { current, packs: {}, month } });
-const detail = (over: Record<string, unknown> = {}, additional: Record<string, unknown> = {}) => ({ id: "r", status: "DRAFT", canEdit: true, planningType: "ADDITIONAL", seasonName: "Rabi 2026", officerName: "Asha", seasonalMode: "TOTAL_QUANTITY",
+const detail = (over: Record<string, unknown> = {}, additional: Record<string, unknown> = {}) => ({ id: "r", status: "DRAFT", canEdit: true, planningType: "ADDITIONAL", seasonOpen: true, seasonName: "Rabi 2026", officerName: "Asha", seasonalMode: "TOTAL_QUANTITY",
   dealers: [{ dealerId: "d1", dealerName: "Old Dealer", lines: [lineOf("p1", "Alpha", 30, 10), lineOf("p2", "Beta", 0, 4), lineOf("p3", "Gamma", 20, 0), lineOf("p4", "Delta", 0, 0)] }],
   additional: { dealerType: "EXISTING", planType: "MONTHLY", monthName: "December", issues: [], approvedAt: null, decision: null, ...additional }, ...over });
 type D = ReturnType<typeof detail>;
@@ -141,6 +155,19 @@ const returned = text(view(detail({ status: "RETURNED" }, { decision: { by: "Adm
 assert.ok(returned.includes("Returned by Admin: Halve it") && returned.includes("December is closed, so this request cannot be applied") && !returned.includes("Delete Draft"));
 const approved = view(detail({ status: "APPROVED", canEdit: false }, { approvedAt: "2026-12-20T00:00:00Z" }));
 assert.ok(/Approved [^<]*2026/.test(approved) && approved.includes("tab=approved") && !approved.includes("Remove"), "approved: read-only, with the date, and Back returns to its tab");
+
+const over = detail(); over.dealers[0]!.lines[0]!.inputValue = 60; (over.dealers[0]!.lines[1]!.approved as { pending?: number }).pending = 9;
+const warned = text(view(over));
+assert.ok(warned.includes("Old Dealer · Alpha: the planned months would total 110, above the season target of 100.") && warned.includes("Old Dealer · Beta: another request waiting for approval also adds 9."), warned);
+assert.ok(!view(detail()).includes("data-plan-warning"), "nothing to check, no notice");
+const noTarget = (over: Record<string, unknown> = {}, additional: Record<string, unknown> = {}) => { const d = detail(over, additional); for (const i of [0, 1]) d.dealers[0]!.lines[i]!.approved.month = { ...month, seasonTarget: 0 }; return view(d); };
+assert.ok(text(noTarget()).includes("Old Dealer: no season target for Alpha, Beta. This request adds them to December only."), text(noTarget()));
+const together = noTarget({}, { planType: "BOTH" });
+assert.ok(!together.includes("no season target") && text(together).includes("Monthly Plan + Season Target · December") && text(together).includes("go to December and to the season target"));
+assert.ok(!noTarget({ status: "APPROVED", canEdit: false }, { approvedAt: "2026-12-20T00:00:00Z" }).includes("no season target"), "an approved request is history, not a question");
+assert.ok(!noTarget({}, { issues: [{ code: "season_closed", vars: {} }] }).includes("no season target"), "unknown is not the same as none");
+const closed = text(view(detail({ seasonOpen: false, canEdit: false, status: "PENDING_ADMIN" }, { issues: [{ code: "season_closed", vars: {} }] })));
+assert.ok(closed.includes("Season closed") && closed.includes("can no longer be changed or approved"));
 
 /* ---- 5. wording is editable in Labels ---- */
 Object.assign(overrides, { "sales_planning.additional.action.add_dealer": "Bring In Dealer", "sales_planning.additional.type.new": "Fresh Dealer" });

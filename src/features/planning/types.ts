@@ -60,7 +60,7 @@ export interface PlanLineDetail {
   /** Σ actual SALES VALUE from the uploaded Tally sheet (saleValue); not qty × rate. */
   actualAmount: number;
   /** Additional Plan request only: the approved figure this line's addition goes onto (in the request's unit; null when its stored unit cannot give it), and the month's context. */
-  approved?: { current: number | null; packs: Record<string, number>; month?: { seasonTarget: number; plannedAllMonths: number; seasonSales: number; monthSales: number } };
+  approved?: { current: number | null; packs: Record<string, number>; month?: { seasonTarget: number; plannedAllMonths: number; seasonSales: number; monthSales: number }; /** what other requests waiting for approval add to the same target */ pending?: number };
 }
 
 /** Additional Plan request: what it asks for, why it was sent back, and anything that stops it now. */
@@ -105,6 +105,8 @@ export interface PlanDetail {
   seasonalMode: PlanningMode;
   planningType: PlanningType;
   additional?: AdditionalRequestInfo;
+  /** Seasonal version not approved yet: Additional Plan targets that will be added on top when it is approved. */
+  carriedAdditions?: { dealerName: string; productName: string; mode: PlanningMode; quantity: number }[];
   versionName: string | null;
   description: string | null;
   source: string;

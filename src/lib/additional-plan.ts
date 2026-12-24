@@ -1,4 +1,4 @@
-import { figuresForMode, type FlexFigures, type PlanningMode } from "@/lib/calc";
+import { figuresForMode, isQuantityMode, type FlexFigures, type PlanningMode } from "@/lib/calc";
 import { storedLineFigures, type StoredSeasonalLine } from "@/lib/seasonal-line";
 
 /**
@@ -8,11 +8,21 @@ import { storedLineFigures, type StoredSeasonalLine } from "@/lib/seasonal-line"
  * exactly that addition.
  */
 export type DealerType = "NEW" | "EXISTING";
-export type RequestPlanType = "SEASONAL" | "MONTHLY";
+/** BOTH: a monthly request whose additions also go onto the season target, with one approval. */
+export type RequestPlanType = "SEASONAL" | "MONTHLY" | "BOTH";
+/** Requests that change a month (alone, or together with the season target). */
+export const changesMonth = (planType: RequestPlanType) => planType !== "SEASONAL";
+/** Requests that change the season target (alone, or together with a month). */
+export const changesSeason = (planType: RequestPlanType) => planType !== "MONTHLY";
+/** One entry can serve both plans only when they count the same thing: quantities, or the same kind of value. */
+export const sameUnit = (seasonalMode: PlanningMode, monthlyMode: PlanningMode) => (isQuantityMode(seasonalMode) ? isQuantityMode(monthlyMode) : seasonalMode === monthlyMode);
 
-/** The unit a request is entered in: the season's own mode. Monthly plans hold one quantity per month, so pack sizes become a total quantity. */
+/**
+ * The unit a request is entered in: the season's own mode. Monthly plans hold one quantity per month, so pack sizes become a total quantity; a
+ * request for both is entered like the season (the season target needs the pack sizes) and the month receives their total.
+ */
 export function requestMode(planType: RequestPlanType, seasonalMode: PlanningMode, monthlyMode: PlanningMode): PlanningMode {
-  if (planType === "SEASONAL") return seasonalMode;
+  if (changesSeason(planType)) return seasonalMode;
   return monthlyMode === "PACK_SIZE" ? "TOTAL_QUANTITY" : monthlyMode;
 }
 
@@ -89,7 +99,30 @@ export function monthState(open: boolean, monthlyStatus: string | null): MonthSt
   return monthlyStatus === "APPROVED" ? "AVAILABLE" : "NOT_APPROVED";
 }
 
+/** One requested product with what is already planned around it (figures in the request's unit). */
+export interface AdditionLine { dealer: string; product: string; addition: number; pending?: number; month?: { seasonTarget: number; plannedAllMonths: number };
+  /** what the request changes; left out when there is no live plan to compare with (approved, closed season) */
+  planType?: RequestPlanType }
+export type AdditionWarning = { kind: "no_season"; dealer: string; products: string[] } | { kind: "over_season"; dealer: string; product: string; total: number; target: number } | { kind: "waiting"; dealer: string; product: string; quantity: number };
+/**
+ * Things to check before a request goes ahead. None of them stops it: planning above the season target, or asking twice, can be intended.
+ * A product without a season target has nothing to compare with; a monthly request says so instead, once per dealer.
+ */
+export function additionWarnings(lines: AdditionLine[]): AdditionWarning[] {
+  const monthOnly = new Map<string, string[]>();
+  for (const line of lines) if (line.addition > 0 && line.planType === "MONTHLY" && !((line.month?.seasonTarget ?? 0) > 0)) monthOnly.set(line.dealer, [...monthOnly.get(line.dealer) ?? [], line.product]);
+  const noSeason = [...monthOnly].map(([dealer, products]) => ({ kind: "no_season" as const, dealer, products }));
+  return [...noSeason, ...lines.filter(line => line.addition > 0).flatMap(({ dealer, product, addition, pending, month, planType }): AdditionWarning[] => {
+    const target = month ? round4(month.seasonTarget + (planType === "BOTH" ? addition : 0)) : 0;
+    const total = month ? round4(month.plannedAllMonths + addition) : 0;
+    return [
+      ...(month && target > 0 && total > target ? [{ kind: "over_season" as const, dealer, product, total, target }] : []),
+      ...(pending ? [{ kind: "waiting" as const, dealer, product, quantity: pending }] : []),
+    ];
+  })];
+}
+
 /** Reasons a request cannot go ahead. Each is a Labels key under sales_planning.additional.error. */
 export type IssueCode = "seasonal_required" | "month_closed" | "month_not_approved" | "dealer_unverified" | "dealer_unavailable" | "dealer_empty"
-  | "nothing_requested" | "product_unavailable" | "mode_mismatch" | "month_mode_changed";
+  | "nothing_requested" | "season_closed" | "product_unavailable" | "mode_mismatch" | "month_mode_changed" | "units_differ";
 export interface RequestIssue { code: IssueCode; vars: Record<string, string> }

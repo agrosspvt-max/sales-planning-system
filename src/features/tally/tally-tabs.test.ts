@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   TALLY_TABS, readTallyView, tallyViewQuery, openTally, connectorState, agingIssues, salesIssues, daybookIssues,
-  missingIssues, issuesEmptyState, type IssueSource, type IssueSourceStatus,
+  missingIssues, noPlanMonths, issuesEmptyState, type IssueSource, type IssueSourceStatus,
 } from "./tally-tabs";
 
 const P = (q: string) => new URLSearchParams(q);
@@ -82,6 +82,17 @@ assert.deepEqual(daybook.map((i) => i.kind), ["failed", "review", "ambiguous", "
 const link = daybook[4].actions[0];
 assert.deepEqual(link, { kind: "open", target: { tab: "missing", missing: "dealers", dealer: "RAM TRADER" } }, "an unclear dealer links to its record in Missing Records");
 assert.ok(!daybook.some((i) => i.dealer === "Cash"), "an accounting ledger stays in its source report");
+
+// Dealers without a Recovery plan are information, one entry per month, never an issue; two possible plans still are one.
+const planMonths = [
+  { month: "2026-04", job: null, published: { summary: { recoveryIssues: [
+    { dealerName: "Shyam Agro", issue: "No eligible Recovery plan" }, { dealerName: "Gita Seeds", issue: "No eligible Recovery plan" }, { dealerName: "Ram Traders", issue: "Multiple eligible Recovery plans" },
+  ] } } },
+  { month: "2026-05", job: null, published: { summary: { recoveryIssues: [] } } },
+  { month: "2026-06", job: null, published: null },
+];
+assert.deepEqual(daybookIssues(planMonths, () => []).map((i) => [i.dealer, i.reason]), [["Ram Traders", "Multiple eligible Recovery plans"]]);
+assert.deepEqual(noPlanMonths(planMonths), [{ month: "2026-04", dealers: ["Gita Seeds", "Shyam Agro"] }]);
 
 // Missing records are one linked summary each, not the full list.
 assert.deepEqual(missingIssues({ unmatched: 12 }, 3).map((i) => [i.source, i.kind]), [["dealers", "missing"], ["products", "missing"]]);

@@ -1,5 +1,6 @@
 import "server-only";
 import type { Prisma } from "@prisma/client";
+import { NO_RECOVERY_PLAN } from "./daybook-status";
 import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/lib/http";
 import { loadDealerResolver } from "@/lib/dealer-resolver";
@@ -137,7 +138,7 @@ export async function resolveDaybookCapture(
     return {
       plan,
       saved: plan ? rows[0]?.row : undefined,
-      issue: options.length > 1 ? "Multiple eligible Recovery plans" : "No eligible Recovery plan",
+      issue: options.length > 1 ? "Multiple eligible Recovery plans" : NO_RECOVERY_PLAN,
     };
   }
   const dealerRows = new Map<string, DaybookDealerRow>();

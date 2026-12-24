@@ -2,7 +2,7 @@
  * Data & Integrations → Tally Connection: the six tabs, the address-bar state that remembers them, and the
  * pure rules that turn the existing sync statuses into Overview rows and Issues. No data is read here.
  */
-import type { DaybookSummary } from "./daybook-status";
+import { NO_RECOVERY_PLAN, type DaybookSummary } from "./daybook-status";
 
 export const TALLY_TABS = ["overview", "sales", "daybook", "aging", "missing", "issues"] as const;
 export type TallyTab = (typeof TALLY_TABS)[number];
@@ -128,7 +128,9 @@ export type TallyIssue = {
   actions: IssueAction[];
 };
 export type IssueSourceStatus = { state: SourceState; message?: string };
-export type TallyIssues = { sources: Record<IssueSource, IssueSourceStatus>; items: TallyIssue[] };
+/** One month's dealers who have receipts or credit notes in Tally but no Recovery plan: for information, not an issue. */
+export type NoPlanMonth = { month: string; dealers: string[] };
+export type TallyIssues = { sources: Record<IssueSource, IssueSourceStatus>; items: TallyIssue[]; noPlan?: NoPlanMonth[] };
 
 export const AGING_REASONS: Record<string, string> = {
   LEDGER_UNAVAILABLE: "Ledger could not be read",
@@ -201,7 +203,8 @@ export function daybookIssues(months: DaybookMonthInput[], dealerRows: (s: Daybo
     const summary = m.published?.summary;
     if (!summary) continue;
     for (const r of summary.recoveryIssues ?? [])
-      out.push({ id: `daybook:plan:${m.month}:${r.dealerName}`, source: "daybook", kind: "ambiguous", dealer: r.dealerName, month: m.month, reason: r.issue, actions: [open] });
+      if (r.issue !== NO_RECOVERY_PLAN)
+        out.push({ id: `daybook:plan:${m.month}:${r.dealerName}`, source: "daybook", kind: "ambiguous", dealer: r.dealerName, month: m.month, reason: r.issue, actions: [open] });
     for (const name of summary.heldPrevious ?? [])
       out.push({ id: `daybook:held:${m.month}:${name}`, source: "daybook", kind: "held", dealer: name, month: m.month, reason: "Prior figures kept pending alias review.", actions: [open] });
     for (const row of dealerRows(summary))
@@ -213,6 +216,14 @@ export function daybookIssues(months: DaybookMonthInput[], dealerRows: (s: Daybo
         });
   }
   return out;
+}
+
+/** The months whose Daybook has dealers without a Recovery plan. Kept apart from the issues, so they are never counted as one. */
+export function noPlanMonths(months: Pick<DaybookMonthInput, "month" | "published">[]): NoPlanMonth[] {
+  return months.flatMap((m) => {
+    const dealers = (m.published?.summary.recoveryIssues ?? []).filter((r) => r.issue === NO_RECOVERY_PLAN).map((r) => r.dealerName);
+    return dealers.length ? [{ month: m.month, dealers: dealers.sort((a, b) => a.localeCompare(b)) }] : [];
+  });
 }
 
 export function missingIssues(dealers: { failed?: boolean; unmatched?: number } | null, products: number | null): TallyIssue[] {

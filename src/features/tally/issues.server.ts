@@ -9,8 +9,8 @@ import { missingProductsStatus } from "./missing-products.server";
 import { daybookSyncEnabled, dealerAuditEnabled, salesSyncEnabled } from "./rollout";
 import { summaryDealerRows } from "./daybook-status";
 import {
-  agingIssues, daybookIssues, missingIssues, salesIssues,
-  type IssueSource, type IssueSourceStatus, type TallyIssue, type TallyIssues,
+  agingIssues, daybookIssues, missingIssues, noPlanMonths, salesIssues,
+  type IssueSource, type IssueSourceStatus, type NoPlanMonth, type TallyIssue, type TallyIssues,
 } from "./tally-tabs";
 
 const FIRST_MONTH = "2026-04";
@@ -32,6 +32,7 @@ export async function tallyIssues(ctx: AuthContext): Promise<TallyIssues> {
   assertTallyPermission(ctx);
   const sources = {} as Record<IssueSource, IssueSourceStatus>;
   const items: TallyIssue[] = [];
+  let noPlan: NoPlanMonth[] = [];
   const to = lastMonth();
 
   try {
@@ -69,6 +70,7 @@ export async function tallyIssues(ctx: AuthContext): Promise<TallyIssues> {
       if (!range.configured) sources.daybook = { state: "not_configured" };
       else {
         items.push(...daybookIssues(range.months as Parameters<typeof daybookIssues>[0], summaryDealerRows));
+        noPlan = noPlanMonths(range.months as Parameters<typeof noPlanMonths>[0]);
         sources.daybook = { state: range.months.some((m) => m.published) ? "ok" : "empty" };
       }
     } catch (error) {
@@ -104,5 +106,5 @@ export async function tallyIssues(ctx: AuthContext): Promise<TallyIssues> {
     }
 
   items.push(...missingIssues(dealers, products));
-  return { sources, items };
+  return { sources, items, noPlan };
 }

@@ -2,6 +2,9 @@ import type { DaybookDiagnostics } from "./daybook-diagnostics";
 import type { DaybookBillHeaders } from "./daybook-bill-amounts";
 import type { DaybookDealerRow, DaybookExcludedVoucher } from "./daybook-result-types";
 
+/** Saved with a dealer whose Tally name matched, when no active Recovery plan in an open month can show the amounts. */
+export const NO_RECOVERY_PLAN = "No eligible Recovery plan";
+
 type LedgerAmounts = { ledgerName: string; liveRecovery: string; srCr: string };
 export type DaybookSummary = {
   billHeaders?: DaybookBillHeaders;

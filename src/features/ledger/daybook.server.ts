@@ -8,15 +8,15 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { salesPeriod } from "@/features/tally/sales";
 import { ledgerEntries, validateLedgerVouchers } from "./capture";
-import { COMPANY_YEAR, nextClosedMonth, WIDESPREAD } from "./schedule";
+import { COMPANY_YEAR, nextClosedMonth } from "./schedule";
 import { monthsBetween } from "./statement";
 
 type Tx = Prisma.TransactionClient;
 export const DAYBOOK_SOURCE = "DAYBOOK";
 /** A closed month is read at most this often after an attempt, successful or not. */
 const RETRY = 60 * 60_000;
-/** Between two reads made for the ledger alone, so the other syncs keep their pace. */
-const REST = 5 * 60_000;
+/** Between two closed months read for the ledger, asked for or not, so people can work in Tally meanwhile. */
+const REST = 2 * 60_000;
 
 export interface DaybookLedgerRead {
   jobId: string;
@@ -102,20 +102,24 @@ export async function flagMismatches(db: Tx, connectionId: string) {
     WHERE a."connectionId" = ${connectionId} AND a."guid" = x."guid" AND a."recheck" <> x.differs`;
 }
 
+/** Whether a closed month was read for the ledger only a moment ago. */
+export async function closedMonthResting(db: Tx, connectionId: string, now: Date) {
+  return !!(await db.tallyDaybookJob.findFirst({
+    where: { connectionId, ledgerOnly: true, completedAt: { gt: new Date(+now - REST) } },
+    select: { id: true },
+  }));
+}
+
 /** A read of a closed month for the ledger alone, when the Daybook has nothing else to do. */
 export async function nextLedgerDaybookJob(db: Tx, connectionId: string, today: string, now: Date) {
   const recent = await db.tallyDaybookJob.findMany({
     where: { connectionId, ledgerOnly: true, createdAt: { gt: new Date(+now - RETRY) } },
     select: { monthKey: true, createdAt: true, completedAt: true },
   });
-  if (recent.some((j) => +now - +(j.completedAt ?? j.createdAt) < REST)) return null;
-  const [saved, differing] = await Promise.all([
-    db.tallyLedgerMonth.findMany({
-      where: { connectionId, source: DAYBOOK_SOURCE },
-      select: { monthKey: true, throughDate: true, observedAt: true },
-    }),
-    db.tallyLedgerAccount.count({ where: { connectionId, recheck: true } }),
-  ]);
-  const month = nextClosedMonth(today, now, saved, new Set(recent.map((j) => j.monthKey)), differing > 0 && differing <= WIDESPREAD);
+  const saved = await db.tallyLedgerMonth.findMany({
+    where: { connectionId, source: DAYBOOK_SOURCE },
+    select: { monthKey: true, throughDate: true, observedAt: true },
+  });
+  const month = nextClosedMonth(today, now, saved, new Set(recent.map((j) => j.monthKey)));
   return month ? db.tallyDaybookJob.create({ data: { connectionId, ledgerOnly: true, ...salesPeriod(month, today) } }) : null;
 }

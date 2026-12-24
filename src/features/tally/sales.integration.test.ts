@@ -60,10 +60,12 @@ class ApiError extends Error {
 }
 let missingLedgerZeroPolicy = true;
 let companyActualsEnabled = false;
+let daybookEnabled = false;
 const require = createRequire(import.meta.url),
   modules: Record<string, unknown> = {
     "server-only": {},
     "./rollout": {
+      daybookSyncEnabled: () => daybookEnabled,
       salesCompanyActualsEnabled: () => companyActualsEnabled,
       salesSyncEnabled: () => process.env.TALLY_SALES_SYNC_ENABLED === "true",
       missingSalesLedgerAsZeroEnabled: () => missingLedgerZeroPolicy,
@@ -97,6 +99,7 @@ function load<T>(file: string): T {
     JSON,
     structuredClone,
     URL,
+    setImmediate,
   });
   return mod.exports as T;
 }
@@ -633,6 +636,30 @@ async function main() {
   assert.equal((await actual("line-noalias", "sales-old")).planQty, 44);
   await roundtrip();
   assert.equal(await claim(), null, "automatic refresh not due before 15 minutes");
+  {
+    // With the Daybook on, Sales follows each Daybook read of the month, or waits 20 minutes for one.
+    const [last] = await prisma.tallySalesJob.findMany({ where: { manual: false }, orderBy: { createdAt: "desc" }, take: 1 });
+    const ago = (n: number) => new Date(Date.now() - n * 60_000);
+    const finished = (n: number) => prisma.tallySalesJob.update({ where: { id: last.id }, data: { completedAt: ago(n) } });
+    const dropped = () => prisma.tallySalesJob.deleteMany({ where: { createdAt: { gt: last.createdAt } } });
+    await finished(14);
+    assert.equal(await claim(), null, "counted from the end of the last read");
+    await finished(16);
+    daybookEnabled = true;
+    assert.equal(await claim(), null, "waits for the Daybook");
+    const read = { connectionId: last.connectionId, monthKey: last.monthKey, fromDate: last.fromDate, throughDate: last.throughDate, status: "SUCCEEDED" };
+    const old = await prisma.tallyDaybookJob.create({ data: { ...read, completedAt: new Date(+last.createdAt - 1000) } });
+    assert.equal(await claim(), null, "a Daybook read Sales has already followed");
+    const next = await prisma.tallyDaybookJob.create({ data: { ...read, completedAt: new Date() } });
+    assert.ok(await claim(), "right after the Daybook");
+    await dropped();
+    await prisma.tallyDaybookJob.deleteMany({ where: { id: { in: [old.id, next.id] } } });
+    await finished(21);
+    assert.ok(await claim(), "and alone when no Daybook read comes");
+    await dropped();
+    daybookEnabled = false;
+    await prisma.tallySalesJob.update({ where: { id: last.id }, data: { completedAt: last.completedAt } });
+  }
   await refresh((j) => {
     const r = result(j);
     r.vouchers[0].family = "Credit Note";
@@ -871,7 +898,7 @@ async function main() {
   // Historical queue must not starve the automatic current-month interval.
   await prisma.tallySalesJob.updateMany({
     where: { connectionId, manual: false, monthKey: month },
-    data: { createdAt: new Date(Date.now() - 16 * 60000) },
+    data: { createdAt: new Date(Date.now() - 16 * 60000), completedAt: new Date(Date.now() - 16 * 60000) },
   });
   const priority = await claim();
   assert.equal(priority.monthKey, month);
@@ -1025,6 +1052,7 @@ async function main() {
   modules["@/lib/dealer-ownership"] = load("src/lib/dealer-ownership.ts");
   modules["@/lib/scope"] = load("src/lib/scope.ts");
   modules["./group-report-period"] = load("src/features/planning/group-report-period.ts");
+  modules["./group-plan-source.server"] = load("src/features/planning/group-plan-source.server.ts");
   const territory = load<typeof import("@/features/planning/group-plan.server")>(
     "src/features/planning/group-plan.server.ts",
   );
@@ -1119,6 +1147,7 @@ async function main() {
   modules["./group-plan.server"] = territory;
   modules["./group-report-merge"] = load("src/features/planning/group-report-merge.ts");
   modules["./product-plan-views"] = load("src/features/planning/product-plan-views.ts");
+  modules["./product-plan-detail"] = load("src/features/planning/product-plan-detail.ts");
   const durationService = load<typeof import("@/features/planning/group-report.server")>("src/features/planning/group-report.server.ts");
   modules["./group-report.server"] = durationService;
   const originalSummaryLine = await prisma.planLine.findUniqueOrThrow({where:{id:"line-a"}});

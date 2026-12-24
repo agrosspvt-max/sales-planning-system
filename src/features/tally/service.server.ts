@@ -608,7 +608,8 @@ export async function agent(req: Request, raw: unknown) {
           if (running) return { job: null };
           const due =
             !c.lastAttemptAt ||
-            +now - +c.lastAttemptAt >= 15 * 60000 ||
+            // From the end of the last sync, so people working in Tally get the whole quarter of an hour.
+            +now - Math.max(+c.lastAttemptAt, +(c.lastPublishedAt ?? 0)) >= 15 * 60000 ||
             (c.refreshRequestedAt && (!c.lastAttemptAt || c.refreshRequestedAt > c.lastAttemptAt));
           if (!due) return { job: null };
           const asOf = indiaDay(now),

@@ -11,6 +11,7 @@ export const LEDGER_LABELS = {
   "dealer_ledger.to": "To Date",
   "dealer_ledger.share": "Share",
   "dealer_ledger.sync": "Refresh",
+  "dealer_ledger.sync_all": "Re-read all months",
   "dealer_ledger.col.date": "Date",
   "dealer_ledger.col.particulars": "Particulars",
   "dealer_ledger.col.voucher_type": "Voucher Type",

@@ -93,6 +93,7 @@ async function main() {
   const minutes = (n: number) => new Date(Date.now() - n * 60_000);
 
   const claimMonth = async (monthKey: string, ledgerOnly = monthKey !== thisMonth) => {
+    await prisma.tallyDaybookJob.updateMany({ where: { ledgerOnly: true, completedAt: { gt: minutes(3) } }, data: { completedAt: minutes(3) } }); // rested
     await prisma.tallyDaybookJob.create({ data: { connectionId: connection.id, monthKey, ledgerOnly, fromDate: `${monthKey}-01`, throughDate: monthKey === thisMonth ? today : monthLast(monthKey) } });
     const job = await ask(daybook);
     assert.equal(job?.monthKey, monthKey);
@@ -125,7 +126,7 @@ async function main() {
   const accountOf = (n: number) => prisma.tallyLedgerAccount.findUnique({ where: { connectionId_guid: { connectionId: connection.id, guid: guid(n) } } });
   const failJobs = async () => {
     const where = { status: { in: ["RUNNING", "QUEUED"] } };
-    await prisma.tallyLedgerJob.updateMany({ where, data: { status: "FAILED" } });
+    await prisma.tallyLedgerJob.updateMany({ where, data: { status: "FAILED", completedAt: new Date() } });
     await prisma.tallyDaybookJob.updateMany({ where, data: { status: "FAILED" } });
   };
   /** Holds a lock from another session until the returned function is called. */
@@ -424,6 +425,9 @@ async function main() {
     assert.equal((await prisma.tallyDaybookJob.findUnique({ where: { id: first.id } }))!.ledgerOnly, true);
     await daybook(await upload(daybook, first, capture(first, { ledgerCapture: ledgerCapture({}, first.fromDate, first.throughDate) })));
     assert.equal(await next(daybook), null, "rests before the next month");
+    await prisma.tallyDaybookJob.create({ data: { connectionId: at, monthKey: closed[3], fromDate: `${closed[3]}-01`, throughDate: `${closed[3]}-28`, ledgerOnly: true } });
+    assert.equal(await next(daybook), null, "also between months somebody asked for");
+    await prisma.tallyDaybookJob.deleteMany({ where: { status: "QUEUED" } });
     await prisma.tallyDaybookJob.updateMany({ where: { ledgerOnly: true }, data: { completedAt: minutes(6) } });
     assert.equal((await next(daybook))?.monthKey, closed[1]);
 
@@ -436,11 +440,12 @@ async function main() {
     assert.equal((await next(balancesAgent))?.all, true);
     await reset();
     await publishBalances({ "Refresh Agro": { n: 0xd1 } });
-    await prisma.tallyLedgerJob.updateMany({ data: { completedAt: minutes(40) } });
+    await prisma.tallyLedgerJob.updateMany({ data: { completedAt: minutes(70) } });
     assert.equal(await next(balancesAgent), null, "read today and everything agrees");
-    await prisma.tallyLedgerAccount.updateMany({ where: { guid: guid(0xd1) }, data: { recheck: true, observedAt: minutes(40) } });
+    await prisma.tallyLedgerAccount.updateMany({ where: { guid: guid(0xd1) }, data: { recheck: true } });
     const recheck = await next(balancesAgent);
     assert.deepEqual([recheck?.all, recheck?.names], [false, ["Refresh Agro"]]);
+    assert.equal(await next(balancesAgent), null, "those that differ are read together, once an hour");
 
     // Many at once are a fault of the read, not of single dealers: all balances again after a rest, no old months, and an admin's Refresh asks for all.
     await reset();
@@ -451,7 +456,7 @@ async function main() {
     await prisma.tallyLedgerJob.updateMany({ data: { completedAt: minutes(181) } });
     assert.equal((await next(balancesAgent))?.all, true);
     await reset();
-    await requestLedgerSync(admin, mine.id, april);
+    await requestLedgerSync(admin, mine.id);
     assert.deepEqual((await prisma.tallyLedgerJob.findMany({ select: { monthKey: true } })).map((j) => j.monthKey), ["balances:all"]);
     await prisma.tallyLedgerAccount.deleteMany({ where: { name: { startsWith: "Many" } } });
 
@@ -459,28 +464,33 @@ async function main() {
     await reset();
     await prisma.tallyLedgerMonth.updateMany({ data: { observedAt: minutes(20) } });
     assert.deepEqual((await listLedgerDealers(as(so))).dealers.map((d) => d.id), [mine.id]);
-    assert.equal(await status(requestLedgerSync(as(stranger), mine.id, year)), 403, "not for someone else's dealer");
-    const presses = await Promise.all([1, 2, 3].map(() => requestLedgerSync(as(so), mine.id, year)));
+    assert.equal(await status(requestLedgerSync(as(stranger), mine.id)), 403, "not for someone else's dealer");
+    const presses = await Promise.all([1, 2, 3].map(() => requestLedgerSync(as(so), mine.id)));
     assert.equal(presses.reduce((n, p) => n + p.queued, 0), 2, "pressing together queues one month and one balance read");
     const queued = () => Promise.all([prisma.tallyDaybookJob.findMany({ where: { status: "QUEUED" }, select: { monthKey: true, ledgerOnly: true }, orderBy: { monthKey: "asc" } }), prisma.tallyLedgerJob.findMany({ where: { status: "QUEUED" }, select: { monthKey: true } })]);
     assert.deepEqual(await queued(), [[{ monthKey: thisMonth, ledgerOnly: false }], [{ monthKey: dealerBalances(mine.id) }]], "an officer asks for the latest month only");
     assert.equal((await page(mine.id, year, as(so))).syncPending, true);
     await reset();
-    await requestLedgerSync(admin, mine.id, year);
+    assert.equal(await status(requestLedgerSync(as(so), mine.id, true)), 403, "officers never ask for all months");
+    await requestLedgerSync(admin, mine.id);
+    assert.deepEqual(await queued(), [[{ monthKey: thisMonth, ledgerOnly: false }], [{ monthKey: dealerBalances(mine.id) }]], "Refresh reads the current month, for administrators too");
+    await reset();
+    await requestLedgerSync(admin, mine.id, true);
+    assert.deepEqual((await queued())[1], [{ monthKey: "balances:all" }]);
     assert.equal((await ask(daybook))?.monthKey, thisMonth, "newest first");
     await prisma.tallyDaybookJob.updateMany({ data: { status: "QUEUED" } });
     assert.deepEqual((await queued())[0], monthsOfYear.map((monthKey) => ({ monthKey, ledgerOnly: monthKey !== thisMonth })), "an administrator re-reads every month, closed ones for the ledger alone");
     await reset();
     await prisma.tallyLedgerMonth.updateMany({ data: { observedAt: minutes(1) } });
     await publishBalances({ "Refresh Agro": { n: 0xd1 } }, dealerBalances(mine.id));
-    assert.deepEqual(await requestLedgerSync(as(so), mine.id, year), { queued: 0, waiting: 0 }, "just read, so nothing to ask for");
+    assert.deepEqual(await requestLedgerSync(as(so), mine.id), { queued: 0, waiting: 0 }, "just read, so nothing to ask for");
 
     // The ledger follows the Daybook switch; TALLY_LEDGER_SYNC_ENABLED (false throughout this test) plays no part.
     const switches = async () => { const p = await page(mine.id, april, as(so)); return [p.syncEnabled, p.canSync]; };
     assert.deepEqual(await switches(), [true, true]);
     process.env.TALLY_DAYBOOK_SYNC_ENABLED = "false";
     assert.deepEqual(await switches(), [false, false]);
-    assert.equal(await status(requestLedgerSync(as(so), mine.id, year)), 409);
+    assert.equal(await status(requestLedgerSync(as(so), mine.id)), 409);
     assert.equal(await status(balancesAgent({ action: "claim", requestId: randomUUID() })), 404);
     process.env.TALLY_DAYBOOK_SYNC_ENABLED = "true";
     // Connector 1.7 is told to stand down on its own address.

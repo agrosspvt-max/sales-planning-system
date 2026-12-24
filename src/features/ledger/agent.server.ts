@@ -26,14 +26,13 @@ import { rupees, toStored, validateLedgerBalances, type LedgerBalances } from ".
 import { flagMismatches } from "./daybook.server";
 import { balanceDay, COMPANY_YEAR, WIDESPREAD } from "./schedule";
 
-/** Every balance; the others name one dealer. */
+/** Every balance, or those that do not agree with the transactions; the others name one dealer. */
 export const ALL_BALANCES = "balances:all";
+const DIFFERING = "balances:differing";
 export const dealerBalances = (dealerId: string) => `balances:${dealerId}`;
 /** Pause after a failed read, and between checks of balances that do not agree with the transactions. */
 const RETRY = 15 * 60_000;
-const RECHECK = 30 * 60_000;
-/** Between two balance checks nobody asked for, so they never crowd Tally. */
-const REST = 60_000;
+const RECHECK = 60 * 60_000;
 /** Every balance again, while they disagree with the transactions everywhere. */
 const REPEAT = 3 * 60 * 60_000;
 /** The connector accepts replies up to 2 MB. */
@@ -125,6 +124,8 @@ async function publishBalances(connectionId: string, all: boolean, data: LedgerB
  * any case: every linked name, and the names of dealers without a link; for one dealer, that dealer's names.
  */
 async function namesFor(db: Tx, connectionId: string, monthKey: string) {
+  if (monthKey === DIFFERING)
+    return (await db.tallyLedgerAccount.findMany({ where: { connectionId, recheck: true }, select: { name: true }, take: WIDESPREAD })).map((a) => a.name);
   const dealerId = monthKey === ALL_BALANCES ? null : monthKey.slice(dealerBalances("").length);
   const [links, dealers] = await Promise.all([
     db.dealerAlias.findMany({ where: dealerId ? { systemDealerId: dealerId } : {}, select: { tallyName: true } }),
@@ -151,7 +152,7 @@ async function namesFor(db: Tx, connectionId: string, monthKey: string) {
   return names;
 }
 
-/** The balance read that is due by itself: the daily one, or a dealer whose figures do not agree. */
+/** The balance read that is due by itself: the daily one, or the ledgers whose figures do not agree, together. */
 async function dueBalances(db: Tx, connectionId: string, asOf: string, now: Date) {
   const recent = await db.tallyLedgerJob.findMany({
     where: { connectionId, monthKey: { startsWith: "balances:" }, createdAt: { gt: new Date(+now - 2 * 24 * 60 * 60_000) } },
@@ -162,24 +163,10 @@ async function dueBalances(db: Tx, connectionId: string, asOf: string, now: Date
   const rested = !last?.completedAt || +now - +last.completedAt >= RETRY;
   const done = recent.some((j) => j.monthKey === ALL_BALANCES && j.status === "SUCCEEDED" && j.throughDate === asOf);
   if (!done) return rested ? ALL_BALANCES : null;
-  if (recent.some((j) => j.completedAt && +now - +j.completedAt < REST)) return null;
-  if ((await db.tallyLedgerAccount.count({ where: { connectionId, recheck: true } })) > WIDESPREAD)
-    return !last?.completedAt || +now - +last.completedAt >= REPEAT ? ALL_BALANCES : null;
-  const differing = await db.tallyLedgerAccount.findMany({
-    where: { connectionId, recheck: true, observedAt: { lt: new Date(+now - RECHECK) } },
-    select: { nameKey: true },
-    orderBy: { observedAt: "asc" },
-    take: 1000,
-  });
-  if (!differing.length) return null;
-  // A dealer whose read failed a moment ago waits its turn again.
-  const tried = new Set(recent.filter((j) => j.completedAt && +now - +j.completedAt < RECHECK).map((j) => j.monthKey));
-  const keys = differing.map((a) => a.nameKey);
-  const linked = await db.$queryRaw<{ id: string }[]>`
-    SELECT DISTINCT "systemDealerId" AS id FROM "DealerAlias" WHERE regexp_replace(lower("tallyName"), '[^a-z0-9]+', '', 'g') IN (${Prisma.join(keys)})
-    UNION SELECT "id" FROM "Dealer" WHERE "deletedAt" IS NULL AND regexp_replace(lower("name"), '[^a-z0-9]+', '', 'g') IN (${Prisma.join(keys)})`;
-  const next = linked.find((d) => !tried.has(dealerBalances(d.id)));
-  return next ? dealerBalances(next.id) : null;
+  const differing = await db.tallyLedgerAccount.count({ where: { connectionId, recheck: true } });
+  if (!differing) return null;
+  if (differing > WIDESPREAD) return !last?.completedAt || +now - +last.completedAt >= REPEAT ? ALL_BALANCES : null;
+  return recent.some((j) => (j.monthKey === ALL_BALANCES || j.monthKey === DIFFERING) && j.completedAt && +now - +j.completedAt < RECHECK) ? null : DIFFERING;
 }
 
 async function claim(db: Tx, connection: Connection, now: Date, requestId: string) {

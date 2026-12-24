@@ -207,7 +207,7 @@ assert.throws(() => validateLedgerVouchers({ version: "daybook.ledger.v1", statu
 {
   const at = new Date("2026-08-10T06:00:00Z");
   const saved = (monthKey: string, throughDate: string, hoursAgo: number) => ({ monthKey, throughDate, observedAt: new Date(+at - hoursAgo * 3_600_000) });
-  const next = (rows: ReturnType<typeof saved>[], tried: string[] = [], mismatch = false) => nextClosedMonth("2026-08-10", at, rows, new Set(tried), mismatch);
+  const next = (rows: ReturnType<typeof saved>[], tried: string[] = []) => nextClosedMonth("2026-08-10", at, rows, new Set(tried));
   const open = saved("2026-08", "2026-08-10", 0.2);
   assert.equal(next([]), null, "an older connector is never asked");
   assert.equal(next([saved("2026-08", "2026-08-08", 30)]), null, "nor one that stopped sending");
@@ -217,10 +217,10 @@ assert.throws(() => validateLedgerVouchers({ version: "daybook.ledger.v1", statu
   const rest = [saved("2026-06", "2026-06-30", 30), saved("2026-05", "2026-05-31", 40), saved("2026-04", "2026-04-30", 50)];
   assert.equal(next([open, july, ...rest]), null);
   assert.equal(next([open, saved("2026-07", "2026-07-30", 2), ...rest]), "2026-07", "read before its last day");
-  assert.equal(next([open, saved("2026-07", "2026-07-31", 25), ...rest]), "2026-07", "last month daily");
-  assert.equal(next([open, july, ...rest.slice(0, 2), saved("2026-04", "2026-04-30", 24 * 7)]), "2026-04", "older months weekly");
-  assert.equal(next([open, july, ...rest], [], true), "2026-04", "or daily while a balance does not agree, oldest read first");
-  assert.equal(nextClosedMonth("2026-04-10", at, [saved("2026-04", "2026-04-10", 1)], new Set(), false), null);
+  const ended = (hours: number) => ({ monthKey: "2026-07", throughDate: "2026-07-31", observedAt: new Date(Date.parse("2026-08-01T00:00:00+05:30") + hours * 3_600_000) });
+  assert.equal(next([open, ended(-1), ...rest]), "2026-07", "once more after its last day is over");
+  assert.equal(next([open, ended(1), ...rest]), null, "and then only when somebody asks, however old it gets");
+  assert.equal(nextClosedMonth("2026-04-10", at, [saved("2026-04", "2026-04-10", 1)], new Set()), null);
   assert.deepEqual(["2026-03-31", "2026-04-01", "2026-04-02", "2026-12-23", "2027-06-01"].map(balanceDay), [null, "2026-04-01", "2026-04-01", "2026-12-22", "2027-03-31"]);
 }
 

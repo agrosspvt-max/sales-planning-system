@@ -1,5 +1,5 @@
 import "server-only";
-import { missingSalesLedgerAsZeroEnabled, salesCompanyActualsEnabled, salesSyncEnabled } from "./rollout";
+import { daybookSyncEnabled, missingSalesLedgerAsZeroEnabled, salesCompanyActualsEnabled, salesSyncEnabled } from "./rollout";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -531,6 +531,21 @@ const inputSchema = z.discriminatedUnion("action", [
     .object({ action: z.literal("fail"), ...identity, code: z.string().regex(/^[A-Z_]{1,80}$/) })
     .strict(),
 ]);
+const MINUTE = 60_000;
+/**
+ * The current month is read again after each Daybook read of it: the connector then has the vouchers already
+ * and asks Tally only for the ledger names. Without the Daybook, Sales keeps its own quarter of an hour.
+ */
+async function salesDue(db: Tx, connectionId: string, monthKey: string, last: { createdAt: Date; completedAt: Date | null }, now: Date) {
+  const since = +now - +(last.completedAt ?? last.createdAt);
+  if (!daybookSyncEnabled()) return since >= 15 * MINUTE;
+  const daybook = await db.tallyDaybookJob.findFirst({
+    where: { connectionId, monthKey, ledgerOnly: false, status: "SUCCEEDED", completedAt: { gt: last.createdAt } },
+    select: { id: true },
+  });
+  return !!daybook || since >= 20 * MINUTE;
+}
+
 export async function salesAgent(req: Request, raw: unknown) {
   assertSalesEnabled();
   const input = inputSchema.parse(raw),
@@ -619,7 +634,7 @@ export async function salesAgent(req: Request, raw: unknown) {
           const due =
             current >= "2026-04" &&
             current <= "2027-03" &&
-            (!last || +now - +last.createdAt >= 15 * 60 * 1000);
+            (!last || (await salesDue(db, c.id, current, last, now)));
           if (!job && !due) return { job: null };
           if (!job || (job.monthKey !== current && due)) {
             let period;

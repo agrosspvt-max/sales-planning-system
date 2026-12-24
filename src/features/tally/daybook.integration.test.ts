@@ -216,7 +216,7 @@ async function testDealerAudit() {
   assert.equal((await send({ ...claimBody, requestId: randomUUID() }, morning)).job, null);
   await assert.rejects(
     audit.requestDealerAudit({ ...auth, role: Role.SALES_OFFICER }, new Date(morning)),
-    /Super Admin/,
+    /Super Admin|Permission required/,
   );
   await audit.requestDealerAudit(auth, new Date(morning));
   const morningJob = (await send({ ...claimBody, requestId: randomUUID() }, morning)).job;
@@ -1126,11 +1126,11 @@ except d.DaybookRejected as e:
   };
   await assert.rejects(
     billLookup.getDaybookBillProducts({ ...auth, role: Role.SALES_OFFICER }, lookupInput),
-    /Super Admin/,
+    /Super Admin|Permission required/,
   );
   await assert.rejects(
     comparison.compareDaybookSales({ ...auth, role: Role.SALES_OFFICER }, sourceJobId),
-    /Super Admin/,
+    /Super Admin|Permission required/,
   );
   await assert.rejects(
     billLookup.getDaybookBillProducts(auth, { ...lookupInput, reference: "FORGED-BILL" }),
@@ -1970,11 +1970,11 @@ print(json.dumps(messages,separators=(',',':')))
     const financialBefore = await finance();
     await assert.rejects(
       svc.daybookRangeStatus({ ...auth, role: Role.SALES_OFFICER }, months[0], months[1]),
-      /Super Admin/,
+      /Super Admin|Permission required/,
     );
     await assert.rejects(
       svc.requestDaybookRangeRefresh({ ...auth, role: Role.SALES_OFFICER }, months[0], months[1]),
-      /Super Admin/,
+      /Super Admin|Permission required/,
     );
     const job = async (key: string, status: "SUCCEEDED" | "FAILED", order: number) =>
       prisma.tallyDaybookJob.create({

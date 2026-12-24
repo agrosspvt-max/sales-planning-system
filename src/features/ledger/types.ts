@@ -67,6 +67,8 @@ export interface LedgerResponse {
   syncEnabled: boolean;
   /** Whether Refresh may ask the office computer for a new read; otherwise it only reloads the page's data. */
   canSync: boolean;
+  /** Whether this person may have every month read again. */
+  canSyncAll: boolean;
 }
 
 export interface VoucherDetail {

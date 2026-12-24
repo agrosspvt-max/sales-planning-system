@@ -407,23 +407,24 @@ async function voucherDetails(
 const FRESH = 5 * 60_000;
 
 /**
- * The Refresh button: the dealer's balances, and the Daybook months the statement shows. Officers and
- * managers ask for the latest of those months; administrators with Tally refresh rights for all of them.
+ * Refresh reads the current month and this dealer's balances. `all`, for administrators with Tally refresh
+ * rights, reads every month of the year and every balance: after older vouchers were changed in Tally.
  * A closed month is read for the ledger alone, so nobody changes a past month's Recovery from here.
  */
-export async function requestLedgerSync(ctx: AuthContext, dealerId: string, range: { from: string; to: string }) {
+export async function requestLedgerSync(ctx: AuthContext, dealerId: string, all = false) {
   const admin = isAdministrativeRole(ctx.role);
+  if (all && !admin) throw new ApiError(403, "Only an administrator can re-read all months.");
   if (admin) assertTallyPermission(ctx, "refresh");
   await assertDealerAccess(ctx, dealerId);
   if (!daybookSyncEnabled()) throw new ApiError(409, DAYBOOK_DISABLED_MESSAGE);
-  const { from, to, today } = checkedRange(range.from, range.to);
+  const today = indiaDay();
   const connection = await prisma.tallyConnection.findFirst({ where: { enabled: true }, select: { id: true } });
   if (!connection) throw new ApiError(409, "Set up the Tally connection first.");
   const connectionId = connection.id;
-  const last = [to, today, COMPANY_YEAR.to].sort()[0];
-  if (from > COMPANY_YEAR.to || last < COMPANY_YEAR.from)
+  const last = [today, COMPANY_YEAR.to].sort()[0];
+  if (last < COMPANY_YEAR.from)
     throw new ApiError(422, "The connected Tally company only holds April 2026 to March 2027.");
-  const wanted = admin ? monthsBetween(from, last) : [last.slice(0, 7)];
+  const wanted = all ? monthsBetween(COMPANY_YEAR.from, last) : [last.slice(0, 7)];
   const fresh = new Date(Date.now() - FRESH);
   const active = { status: { in: ["QUEUED", "RUNNING"] } };
 
@@ -447,7 +448,7 @@ export async function requestLedgerSync(ctx: AuthContext, dealerId: string, rang
     await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"tally-ledger:" + connectionId}))`;
     // When balances disagree everywhere, an admin's Refresh reads them all, not this dealer's alone.
     const everywhere = admin && (await db.tallyLedgerAccount.count({ where: { connectionId, recheck: true } })) > WIDESPREAD;
-    const job = { connectionId, monthKey: everywhere ? ALL_BALANCES : dealerBalances(dealerId) };
+    const job = { connectionId, monthKey: all || everywhere ? ALL_BALANCES : dealerBalances(dealerId) };
     if (await db.tallyLedgerJob.findFirst({ where: { ...job, ...active }, select: { id: true } })) return { queued: 0, waiting: 1 };
     if (await db.tallyLedgerJob.findFirst({ where: { ...job, status: "SUCCEEDED", completedAt: { gt: fresh } }, select: { id: true } })) return { queued: 0, waiting: 0 };
     await db.tallyLedgerJob.create({ data: { ...job, fromDate: COMPANY_YEAR.from, throughDate: today } });

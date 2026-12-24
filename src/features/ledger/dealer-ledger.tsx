@@ -12,6 +12,7 @@ import { useLabel } from "@/features/labels/label-ui";
 import { useViewState } from "@/features/navigation/history";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { SearchableDropdown } from "@/components/ui/searchable-dropdown";
 import { DealerPicker, dealerListQuery } from "./dealer-picker";
 import { inFilter, officerOptions, stateOptions, validFilter, withOfficer, withState, type DealerFilter } from "./dealer-filter";
@@ -60,10 +61,11 @@ export function DealerLedger({ userId }: { userId: string }) {
   const L = {
     state: useLabel("dealer_ledger.state"), allStates: useLabel("dealer_ledger.all_states"), officer: useLabel("dealer_ledger.officer"), allOfficers: useLabel("dealer_ledger.all_officers"),
     dealer: useLabel("dealer_ledger.dealer"), choose: useLabel("dealer_ledger.choose"), search: useLabel("dealer_ledger.search"),
-    from: useLabel("dealer_ledger.from"), to: useLabel("dealer_ledger.to"), share: useLabel("dealer_ledger.share"), sync: useLabel("dealer_ledger.sync"),
+    from: useLabel("dealer_ledger.from"), to: useLabel("dealer_ledger.to"), share: useLabel("dealer_ledger.share"), sync: useLabel("dealer_ledger.sync"), syncAll: useLabel("dealer_ledger.sync_all"),
   };
   const [view, update] = useRememberedView(userId);
   const [sharing, setSharing] = React.useState<PdfRequest | null>(null);
+  const [askAll, setAskAll] = React.useState(false);
   const queryClient = useQueryClient();
 
   const today = indiaToday();
@@ -105,8 +107,8 @@ export function DealerLedger({ userId }: { userId: string }) {
   });
   const data = ledger.data;
   const sync = useMutation({
-    mutationFn: async () => {
-      const asked = data?.canSync ? await api.post<{ queued: number; waiting: number }>("/api/dealer-ledger/sync", { dealerId, from, to }) : null;
+    mutationFn: async (all: boolean) => {
+      const asked = data?.canSync ? await api.post<{ queued: number; waiting: number }>("/api/dealer-ledger/sync", { dealerId, all }) : null;
       await queryClient.invalidateQueries({ queryKey: ["dealer-ledger", dealerId] });
       return asked;
     },
@@ -177,9 +179,12 @@ export function DealerLedger({ userId }: { userId: string }) {
           <Share2 className="mr-2 h-4 w-4" />{L.share}
         </Button>}
         {dealerId && (
-          <Button variant="outline" disabled={!data || sync.isPending || data.syncPending} onClick={() => sync.mutate()}>
+          <Button variant="outline" disabled={!data || sync.isPending || data.syncPending} onClick={() => sync.mutate(false)}>
             <RefreshCw className={cn("mr-2 h-4 w-4", (sync.isPending || data?.syncPending) && "animate-spin")} />{L.sync}
           </Button>
+        )}
+        {dealerId && data?.canSyncAll && (
+          <Button variant="outline" disabled={sync.isPending || data.syncPending} onClick={() => setAskAll(true)}>{L.syncAll}</Button>
         )}
       </div>
       {sync.isError && <p role="alert" className="text-sm text-destructive">{(sync.error as Error).message}</p>}
@@ -214,10 +219,20 @@ export function DealerLedger({ userId }: { userId: string }) {
           />
         </>
       )}
+      <ConfirmDialog
+        open={askAll} onOpenChange={setAskAll} title={L.syncAll} confirmLabel={L.syncAll}
+        description="Reads every month since April and every dealer's balance from Tally again. Needed only after vouchers of an earlier month were changed. It can take an hour and slows Tally on the office computer, so it is best done after office hours."
+        onConfirm={() => sync.mutate(true)}
+      />
       <ShareDialog request={sharing} onClose={() => setSharing(null)} />
     </div>
   );
 }
+
+const readFailure = (code: string) =>
+  /^TALLY_(CONNECT|EMPTY|UNAVAILABLE|REQUEST_TIMEOUT)|^CURL_PROCESS_TIMEOUT/.test(code)
+    ? `Tally closed or did not answer during the last read, so the figures saved before it are shown. (${code})`
+    : `The last Tally read failed (${code}).`;
 
 function Profile({ data }: { data: LedgerResponse }) {
   const d = data.dealer;
@@ -270,7 +285,7 @@ function Profile({ data }: { data: LedgerResponse }) {
           {!data.syncEnabled && <p className="font-medium">The Tally Daybook sync is switched off on this website, so statements are not being updated.</p>}
           {data.issues.map((issue) => <p key={issue}>{issue}</p>)}
           {data.syncPending && <p>A Tally read is waiting or running on the office computer. This page updates when it finishes.</p>}
-          {data.syncError && !data.syncPending && <p>The last Tally read failed ({data.syncError}).</p>}
+          {data.syncError && !data.syncPending && <p>{readFailure(data.syncError)}</p>}
         </div>
       )}
     </>

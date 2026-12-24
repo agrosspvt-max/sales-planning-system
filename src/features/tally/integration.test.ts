@@ -524,7 +524,7 @@ async function main() {
     await new Promise<void>((r) => https.listen(0, "127.0.0.1", r));
     await prisma.tallyConnection.update({
       where: { id: access.agentId },
-      data: { lastAttemptAt: new Date(0) },
+      data: { lastAttemptAt: new Date(0), lastPublishedAt: null },
     });
     const python = `import os,sys,json,ssl
 sys.path.insert(0,os.environ['TALLY_CONNECTOR_TEST_ROOT'])
@@ -647,7 +647,7 @@ print('Python -> verified HTTPS -> atomic PostgreSQL publication passed')
   // A mapping changed after claim invalidates an otherwise complete staged report.
   await prisma.tallyConnection.update({
     where: { id: access.agentId },
-    data: { lastAttemptAt: new Date(0) },
+    data: { lastAttemptAt: new Date(0), lastPublishedAt: null },
   });
   const second = (
     (await svc.agent(req(), { action: "claim" })) as { job: { id: string; leaseToken: string } }

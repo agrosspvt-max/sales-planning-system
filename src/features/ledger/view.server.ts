@@ -57,6 +57,7 @@ export async function ledgerPage(
     syncError: data.syncError,
     canShare: ctx.role !== "CUSTOM_ADMIN" || hasAdminPermission(ctx, "dealerLedger", "export"),
     syncEnabled: daybookSyncEnabled(),
+    canSyncAll: daybookSyncEnabled() && isAdministrativeRole(ctx.role) && hasAdminPermission(ctx, "tallyConnection", "refresh"),
     canSync: daybookSyncEnabled() && (!isAdministrativeRole(ctx.role) || hasAdminPermission(ctx, "tallyConnection", "refresh")),
   };
 }

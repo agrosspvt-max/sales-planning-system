@@ -13,7 +13,7 @@ import { daybookDiagnosticsSchema } from "./daybook-diagnostics";
 import { DAYBOOK_DISABLED_MESSAGE, daybookSyncEnabled } from "./rollout";
 import { savedDaybookProducts } from "./daybook-products";
 import { daybookBillHeaders } from "./daybook-bill-amounts";
-import { nextLedgerDaybookJob, publishDaybookLedger, type DaybookLedgerRead } from "@/features/ledger/daybook.server";
+import { closedMonthResting, nextLedgerDaybookJob, publishDaybookLedger, type DaybookLedgerRead } from "@/features/ledger/daybook.server";
 import { assertTallyPermission, authenticateConnector, lockConnector } from "./service.server";
 import {
   DAYBOOK_CHUNK_BYTES,
@@ -22,6 +22,7 @@ import {
   daybookUploadManifest,
 } from "./daybook-upload";
 
+/** From the end of one read of the current month to the start of the next. */
 const REFRESH_INTERVAL = 15 * 60 * 1000;
 const LEASE_DURATION = 10 * 60 * 1000;
 /** How a month read for Dealers & Ledgers alone succeeds: everything that reads the Daybook looks for SUCCEEDED. */
@@ -430,17 +431,18 @@ export async function daybookAgent(req: Request, raw: unknown) {
             month >= "2026-04" &&
             month <= "2027-03" &&
             current?.status !== "QUEUED" &&
-            (!current || +now - +(current.startedAt ?? current.createdAt) >= REFRESH_INTERVAL)
+            (!current || +now - +(current.completedAt ?? current.startedAt ?? current.createdAt) >= REFRESH_INTERVAL)
           ) {
             job = await db.tallyDaybookJob.create({
               data: { connectionId, ...salesPeriod(month, today) },
             });
           } else {
+            const resting = await closedMonthResting(db, connectionId, now);
             job = await db.tallyDaybookJob.findFirst({
-              where: { connectionId, status: "QUEUED" },
+              where: { connectionId, status: "QUEUED", ...(resting && { ledgerOnly: false }) },
               orderBy: [{ createdAt: "asc" }, { id: "asc" }],
             });
-            job ??= await nextLedgerDaybookJob(db, connectionId, today, now);
+            if (!job && !resting) job = await nextLedgerDaybookJob(db, connectionId, today, now);
           }
           if (!job) return { job: null };
         }

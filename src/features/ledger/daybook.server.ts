@@ -8,7 +8,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { salesPeriod } from "@/features/tally/sales";
 import { ledgerEntries, validateLedgerVouchers } from "./capture";
-import { COMPANY_YEAR, nextClosedMonth } from "./schedule";
+import { COMPANY_YEAR, monthsToTryAgain, nextClosedMonth } from "./schedule";
 import { monthsBetween } from "./statement";
 
 type Tx = Prisma.TransactionClient;
@@ -112,14 +112,17 @@ export async function closedMonthResting(db: Tx, connectionId: string, now: Date
 
 /** A read of a closed month for the ledger alone, when the Daybook has nothing else to do. */
 export async function nextLedgerDaybookJob(db: Tx, connectionId: string, today: string, now: Date) {
-  const recent = await db.tallyDaybookJob.findMany({
-    where: { connectionId, ledgerOnly: true, createdAt: { gt: new Date(+now - RETRY) } },
-    select: { monthKey: true, createdAt: true, completedAt: true },
+  // Two days: a failure of the last day, and whatever it was itself another try of.
+  const jobs = await db.tallyDaybookJob.findMany({
+    where: { connectionId, ledgerOnly: true, createdAt: { gt: new Date(+now - 48 * 60 * 60_000) } },
+    orderBy: { createdAt: "desc" },
+    select: { monthKey: true, status: true, createdAt: true, completedAt: true },
   });
   const saved = await db.tallyLedgerMonth.findMany({
     where: { connectionId, source: DAYBOOK_SOURCE },
     select: { monthKey: true, throughDate: true, observedAt: true },
   });
-  const month = nextClosedMonth(today, now, saved, new Set(recent.map((j) => j.monthKey)));
+  const recent = new Set(jobs.filter((j) => +now - +j.createdAt < RETRY).map((j) => j.monthKey));
+  const month = nextClosedMonth(today, now, saved, recent, monthsToTryAgain(now, saved, jobs));
   return month ? db.tallyDaybookJob.create({ data: { connectionId, ledgerOnly: true, ...salesPeriod(month, today) } }) : null;
 }

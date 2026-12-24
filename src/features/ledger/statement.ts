@@ -94,7 +94,7 @@ export const monthEnd = (monthKey: string) => {
   return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
 };
 
-const monthName = (monthKey: string) =>
+export const monthName = (monthKey: string) =>
   new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric", timeZone: "UTC" }).format(
     new Date(monthKey + "-01T00:00:00Z"),
   );

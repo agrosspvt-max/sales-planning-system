@@ -5,7 +5,7 @@ import { Role } from "@prisma/client";
 import { buildStatement as build, formatAmount, formatBalance, monthsBetween, previousMonth, type LedgerLine, type TallyBalance } from "./statement";
 import { ledgerEntries, paise, validateLedgerBalances, validateLedgerVouchers } from "./capture";
 import { resolveAccounts, type LinkedNames } from "./accounts";
-import { balanceDay, nextClosedMonth } from "./schedule";
+import { balanceDay, failedReadNote, monthsToTryAgain, nextClosedMonth } from "./schedule";
 import { inFilter, NONE, officerOptions, searchDealers, stateOptions, validFilter, withOfficer, withState } from "./dealer-filter";
 import { statementPdf, type PdfInput } from "./pdf";
 import { mayEnterPage, moduleForPage } from "@/features/accounts/permissions";
@@ -220,6 +220,25 @@ assert.throws(() => validateLedgerVouchers({ version: "daybook.ledger.v1", statu
   const ended = (hours: number) => ({ monthKey: "2026-07", throughDate: "2026-07-31", observedAt: new Date(Date.parse("2026-08-01T00:00:00+05:30") + hours * 3_600_000) });
   assert.equal(next([open, ended(-1), ...rest]), "2026-07", "once more after its last day is over");
   assert.equal(next([open, ended(1), ...rest]), null, "and then only when somebody asks, however old it gets");
+  assert.equal(nextClosedMonth("2026-08-10", at, [open, july, ...rest], new Set(), new Set(["2026-05"])), "2026-05", "or once more after a failed re-read");
+  assert.equal(nextClosedMonth("2026-08-10", at, [open, july, ...rest], new Set(["2026-05"]), new Set(["2026-05"])), null, "but not within the hour");
+
+  // One more try, an hour after a read that was asked for failed; never a third.
+  const job = (monthKey: string, status: string, minutesAgo: number) => ({ monthKey, status, completedAt: new Date(+at - minutesAgo * 60_000) });
+  const again = (...jobs: ReturnType<typeof job>[]) => [...monthsToTryAgain(at, [open, july, ...rest], jobs)];
+  assert.deepEqual(again(), []);
+  assert.deepEqual(again(job("2026-05", "FAILED", 59)), [], "Tally gets an hour's rest");
+  assert.deepEqual(again(job("2026-04", "LEDGER_READ", 50), job("2026-05", "FAILED", 61), job("2026-06", "LEDGER_READ", 70)), ["2026-05"]);
+  assert.deepEqual(again(job("2026-05", "FAILED", 61), job("2026-05", "FAILED", 130)), [], "the second try was made");
+  assert.deepEqual(again(job("2026-05", "FAILED", 61), job("2026-05", "FAILED", 200), job("2026-05", "FAILED", 270)), ["2026-05"], "asked for again since");
+  assert.deepEqual(again(job("2026-05", "LEDGER_READ", 61), job("2026-05", "FAILED", 130)), []);
+  assert.deepEqual(again({ ...job("2026-05", "QUEUED", 0), completedAt: null as never }, job("2026-05", "FAILED", 130)), [], "already waiting");
+  assert.deepEqual(again(job("2026-05", "FAILED", 24 * 60)), [], "an old failure is left alone");
+  assert.deepEqual(again(job("2026-07", "FAILED", 180)), [], "July was read since, in another way");
+
+  assert.equal(failedReadNote([]), null);
+  assert.equal(failedReadNote([{ monthKey: "2026-12", error: "TALLY_CONNECTION_READ_FAILED" }]), "December 2026 could not be read from Tally because it closed or did not answer. Figures saved earlier are shown. (TALLY_CONNECTION_READ_FAILED)");
+  assert.equal(failedReadNote([{ monthKey: "2026-06", error: "LEASE_EXPIRED" }, { monthKey: "2026-05", error: "TALLY_EMPTY_REPLY" }]), "May 2026 and June 2026 could not be read from Tally. Figures saved earlier are shown. (LEASE_EXPIRED, TALLY_EMPTY_REPLY)");
   assert.equal(nextClosedMonth("2026-04-10", at, [saved("2026-04", "2026-04-10", 1)], new Set()), null);
   assert.deepEqual(["2026-03-31", "2026-04-01", "2026-04-02", "2026-12-23", "2027-06-01"].map(balanceDay), [null, "2026-04-01", "2026-04-01", "2026-12-22", "2027-03-31"]);
 }

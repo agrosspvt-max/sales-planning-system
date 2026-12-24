@@ -12,7 +12,7 @@ import { assertDealerAccess, ledgerDealerWhere } from "./access.server";
 import { resolveAccounts } from "./accounts";
 import { ALL_BALANCES, dealerBalances } from "./agent.server";
 import { DAYBOOK_SOURCE } from "./daybook.server";
-import { COMPANY_YEAR, WIDESPREAD } from "./schedule";
+import { COMPANY_YEAR, failedReadNote, savedWhole, WIDESPREAD } from "./schedule";
 import {
   buildStatement,
   financialYear,
@@ -142,6 +142,7 @@ export interface LedgerData {
   company: { name: string; address: string[]; phone: string; email: string } | null;
   syncedAt: string | null;
   syncPending: boolean;
+  /** Which months could not be read, in words. */
   syncError: string | null;
   /** The breakdown of the rows the caller asked for, by row key. */
   details: Map<string, VoucherDetail>;
@@ -165,7 +166,7 @@ export async function loadLedger(
       maxWait: 10_000,
     }),
   ]);
-  const { statement, details, accounts, aliases, company, syncedAt, jobs, asking } = books;
+  const { statement, details, accounts, aliases, company, syncedAt, jobs, whole, asking } = books;
 
   const ownerId = owners.get(dealerId) ?? null;
   const managerId = ownerId ? await getCurrentManagerId(ownerId) : null;
@@ -197,7 +198,8 @@ export async function loadLedger(
     company,
     syncedAt,
     syncPending: asking || [...newest.values()].some((j) => j.status === "QUEUED" || j.status === "RUNNING"),
-    syncError: [...newest.values()].find((j) => j.status === "FAILED")?.error ?? null,
+    // A closed month saved whole loses nothing by a failed re-read, unless the balance disagrees with Tally.
+    syncError: failedReadNote([...newest.values()].filter((j) => j.status === "FAILED" && !(statement.reconciled && whole.has(j.monthKey)))),
     details,
   };
 }
@@ -296,6 +298,7 @@ async function readBooks(
       : null,
     syncedAt: observed.length ? new Date(Math.max(...observed)).toISOString() : null,
     jobs: jobs.filter((j) => shown.includes(j.monthKey)),
+    whole: new Set(months.filter(savedWhole).map((m) => m.monthKey)),
     asking: !!waiting,
   };
 }

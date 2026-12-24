@@ -61,6 +61,7 @@ export interface LedgerResponse {
   checkedThrough: string | null;
   syncedAt: string | null;
   syncPending: boolean;
+  /** Which months could not be read, in words. */
   syncError: string | null;
   canShare: boolean;
   /** Whether this website accepts the Daybook, and with it the ledger, from Tally at all. */

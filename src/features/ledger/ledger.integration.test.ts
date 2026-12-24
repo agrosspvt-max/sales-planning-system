@@ -337,12 +337,25 @@ async function main() {
     assert.equal((await loadLedger(admin, pair.id, april, [row])).details.get(row)!.statementReconciled, true);
     assert.equal((await accountOf(0xa1))!.recheck, false);
 
+    // A failed read is mentioned, by month, only where it matters to these dates and figures.
+    const failed = (monthKey: string) => prisma.tallyDaybookJob.create({ data: { connectionId: connection.id, monthKey, ledgerOnly: monthKey !== thisMonth, fromDate: `${monthKey}-01`, throughDate: `${monthKey}-28`, status: "FAILED", error: "TALLY_CONNECT_FAILED", createdAt: new Date(Date.now() + 1000), completedAt: new Date() } });
+    const old = await failed("2026-05");
+    const both = { from: "2026-04-01", to: today };
+    const agrees = await page(pair.id, both);
+    assert.deepEqual([agrees.reconciled, agrees.syncError], [true, null], "May was saved whole and the balance agrees");
+    const now = await failed(thisMonth);
+    assert.match((await page(pair.id, both)).syncError!, /^[A-Z][a-z]+ \d{4} could not be read from Tally because it closed/);
+    assert.equal((await page(pair.id)).syncError, null, "not for a period without that month");
+    await prisma.tallyDaybookJob.delete({ where: { id: now.id } });
+
     // Tally's closing differs: both figures are named, and the ledger is marked to be read again.
     await publishBalances({ "Pair Agro A": { ...A, closing: 500 }, "Pair Agro B": B });
     const differs = await page(pair.id);
     assert.equal(differs.reconciled, false);
     assert.match(differs.issues.join(" "), /Pair Agro A: opening balance and transactions give 157\.00 Dr .* closing balance is 500\.00 Dr/);
     assert.deepEqual([(await accountOf(0xa1))!.recheck, (await accountOf(0xb1))!.recheck], [true, false]);
+    assert.match((await page(pair.id, both)).syncError!, /^May 2026 could not be read/, "a month that may hold the difference is named");
+    await prisma.tallyDaybookJob.delete({ where: { id: old.id } });
     // The back-dated entry arrives with the next read of its month, which settles it by itself.
     const corrected = { ...A, moves: [...A.moves, ["2026-05-03", 343]] as [string, number][] };
     await publishMonth("2026-05", { "Pair Agro A": corrected, "Pair Agro B": B });
@@ -430,6 +443,27 @@ async function main() {
     await prisma.tallyDaybookJob.deleteMany({ where: { status: "QUEUED" } });
     await prisma.tallyDaybookJob.updateMany({ where: { ledgerOnly: true }, data: { completedAt: minutes(6) } });
     assert.equal((await next(daybook))?.monthKey, closed[1]);
+
+    // A closed month whose re-read failed is read once more, an hour later, though it was saved whole before.
+    const ended = new Date(Date.parse(`${thisMonth}-01T00:00:00+05:30`) + 60_000);
+    for (const monthKey of closed)
+      await prisma.tallyLedgerMonth.upsert({
+        where: { connectionId_monthKey: { connectionId: at, monthKey } },
+        create: { connectionId: at, source: "DAYBOOK", monthKey, fromDate: `${monthKey}-01`, throughDate: monthLast(monthKey), observedAt: ended, company: {}, contentHash: "x" },
+        update: { observedAt: ended },
+      });
+    await reset(); await recent();
+    assert.equal(await next(daybook), null, "every closed month is saved whole");
+    const failure = (ago: number) => prisma.tallyDaybookJob.create({ data: { connectionId: at, monthKey: closed[1], ledgerOnly: true, fromDate: `${closed[1]}-01`, throughDate: monthLast(closed[1]), status: "FAILED", error: "TALLY_CONNECT_FAILED", createdAt: minutes(ago + 1), completedAt: minutes(ago) } });
+    await failure(30);
+    assert.equal(await next(daybook), null, "not at once");
+    await reset(); await recent(); await failure(61);
+    const second = await ask(daybook);
+    assert.equal(second?.monthKey, closed[1]);
+    await daybook({ action: "fail", jobId: second.id, leaseToken: second.leaseToken, code: "TALLY_CONNECT_FAILED" });
+    await prisma.tallyDaybookJob.updateMany({ where: { id: second.id }, data: { createdAt: minutes(62), completedAt: minutes(61) } });
+    await prisma.tallyDaybookJob.updateMany({ where: { status: "FAILED", id: { not: second.id } }, data: { createdAt: minutes(130), completedAt: minutes(129) } });
+    assert.equal(await next(daybook), null, "and never a third time by itself");
 
     // Balances: once for the day; after a failure only when it has rested; then the dealers that do not agree.
     await reset();

@@ -229,11 +229,6 @@ export function DealerLedger({ userId }: { userId: string }) {
   );
 }
 
-const readFailure = (code: string) =>
-  /^TALLY_(CONNECT|EMPTY|UNAVAILABLE|REQUEST_TIMEOUT)|^CURL_PROCESS_TIMEOUT/.test(code)
-    ? `Tally closed or did not answer during the last read, so the figures saved before it are shown. (${code})`
-    : `The last Tally read failed (${code}).`;
-
 function Profile({ data }: { data: LedgerResponse }) {
   const d = data.dealer;
   const [more, setMore] = React.useState(false);
@@ -285,7 +280,7 @@ function Profile({ data }: { data: LedgerResponse }) {
           {!data.syncEnabled && <p className="font-medium">The Tally Daybook sync is switched off on this website, so statements are not being updated.</p>}
           {data.issues.map((issue) => <p key={issue}>{issue}</p>)}
           {data.syncPending && <p>A Tally read is waiting or running on the office computer. This page updates when it finishes.</p>}
-          {data.syncError && !data.syncPending && <p>{readFailure(data.syncError)}</p>}
+          {data.syncError && !data.syncPending && <p>{data.syncError}</p>}
         </div>
       )}
     </>

@@ -38,6 +38,10 @@ for (const role of [Role.SUPER_ADMIN, Role.REGIONAL_MANAGER, Role.SALES_OFFICER]
   assert.equal(home.includes("Master Data"), role === Role.SUPER_ADMIN);
   assert.equal(home.includes("Auto Task Management"), role === Role.SUPER_ADMIN);
   assert.equal(home.includes("Team Directory"), role === Role.REGIONAL_MANAGER);
+  // Dealers & Ledgers is paused for RM and SO: still listed, but not a link.
+  assert.ok(home.includes("Dealers &amp; Ledgers"));
+  assert.equal(home.includes('href="/dealer-ledger"'), role === Role.SUPER_ADMIN);
+  assert.equal(home.includes('aria-disabled="true"'), role !== Role.SUPER_ADMIN);
 }
 const dealers = screen(Role.SUPER_ADMIN, "/planning/dealer-alias");
 assert.ok(dealers.includes('aria-label="Dealers"'));

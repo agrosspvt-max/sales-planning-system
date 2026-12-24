@@ -11,7 +11,7 @@ import { Role } from "@prisma/client";
 import { Menu, ChevronDown, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { L, LabelEditHeaderButton, useLabelResolver } from "@/features/labels/label-ui";
-import { navForRole, SECTION_LABEL_KEYS } from "@/features/navigation/nav";
+import { isPaused, navForRole, SECTION_LABEL_KEYS } from "@/features/navigation/nav";
 import { resolveNavState } from "@/features/navigation/nav-state";
 import { ROLE_LABELS } from "@/lib/rbac";
 import { Badge } from "@/components/ui/badge";
@@ -98,6 +98,19 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
   const leaf = (item: (typeof items)[number]) => {
     const Icon = item.icon;
     const active = item === currentEntry;
+    if (isPaused(item.href, user.role)) {
+      return (
+        <span
+          key={item.href}
+          aria-disabled="true"
+          title="Temporarily unavailable"
+          className="flex cursor-not-allowed select-none items-center gap-2 rounded-md px-2 py-2 text-sm font-medium text-sidebar-foreground/40"
+        >
+          <Icon className="h-4 w-4" />
+          <L k={item.labelKey} />
+        </span>
+      );
+    }
     return (
       <Link
         key={item.href}

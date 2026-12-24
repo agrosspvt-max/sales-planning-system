@@ -45,6 +45,12 @@ export interface NavItem {
   children?: NavItem[];
 }
 
+/** Shown in the sidebar but not clickable for these roles. Remove an entry to switch the page back on. */
+const PAUSED: Record<string, Role[]> = {
+  "/dealer-ledger": [Role.REGIONAL_MANAGER, Role.SALES_OFFICER],
+};
+export const isPaused = (href: string, role: Role) => !!PAUSED[href]?.includes(role);
+
 const ADMIN_ONLY = [Role.SUPER_ADMIN];
 const ALL_ROLES = [Role.SUPER_ADMIN, Role.REGIONAL_MANAGER, Role.SALES_OFFICER];
 

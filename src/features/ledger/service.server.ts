@@ -12,7 +12,7 @@ import { assertDealerAccess, ledgerDealerWhere } from "./access.server";
 import { resolveAccounts } from "./accounts";
 import { ALL_BALANCES, dealerBalances } from "./agent.server";
 import { DAYBOOK_SOURCE } from "./daybook.server";
-import { COMPANY_YEAR } from "./schedule";
+import { COMPANY_YEAR, WIDESPREAD } from "./schedule";
 import {
   buildStatement,
   financialYear,
@@ -445,7 +445,9 @@ export async function requestLedgerSync(ctx: AuthContext, dealerId: string, rang
   }, { timeout: 15_000, maxWait: 10_000 });
   const balance = await prisma.$transaction(async (db) => {
     await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"tally-ledger:" + connectionId}))`;
-    const job = { connectionId, monthKey: dealerBalances(dealerId) };
+    // When balances disagree everywhere, an admin's Refresh reads them all, not this dealer's alone.
+    const everywhere = admin && (await db.tallyLedgerAccount.count({ where: { connectionId, recheck: true } })) > WIDESPREAD;
+    const job = { connectionId, monthKey: everywhere ? ALL_BALANCES : dealerBalances(dealerId) };
     if (await db.tallyLedgerJob.findFirst({ where: { ...job, ...active }, select: { id: true } })) return { queued: 0, waiting: 1 };
     if (await db.tallyLedgerJob.findFirst({ where: { ...job, status: "SUCCEEDED", completedAt: { gt: fresh } }, select: { id: true } })) return { queued: 0, waiting: 0 };
     await db.tallyLedgerJob.create({ data: { ...job, fromDate: COMPANY_YEAR.from, throughDate: today } });

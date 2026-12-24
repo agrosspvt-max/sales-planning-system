@@ -442,6 +442,19 @@ async function main() {
     const recheck = await next(balancesAgent);
     assert.deepEqual([recheck?.all, recheck?.names], [false, ["Refresh Agro"]]);
 
+    // Many at once are a fault of the read, not of single dealers: all balances again after a rest, no old months, and an admin's Refresh asks for all.
+    await reset();
+    await publishBalances(Object.fromEntries(Array.from({ length: 26 }, (_, i) => [`Many ${i}`, { n: 0x500 + i }])));
+    await prisma.tallyLedgerAccount.updateMany({ where: { name: { startsWith: "Many" } }, data: { recheck: true, observedAt: minutes(40) } });
+    await prisma.tallyLedgerJob.updateMany({ data: { completedAt: minutes(40) } });
+    assert.equal(await next(balancesAgent), null);
+    await prisma.tallyLedgerJob.updateMany({ data: { completedAt: minutes(181) } });
+    assert.equal((await next(balancesAgent))?.all, true);
+    await reset();
+    await requestLedgerSync(admin, mine.id, april);
+    assert.deepEqual((await prisma.tallyLedgerJob.findMany({ select: { monthKey: true } })).map((j) => j.monthKey), ["balances:all"]);
+    await prisma.tallyLedgerAccount.deleteMany({ where: { name: { startsWith: "Many" } } });
+
     // Refresh.
     await reset();
     await prisma.tallyLedgerMonth.updateMany({ data: { observedAt: minutes(20) } });

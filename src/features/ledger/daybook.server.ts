@@ -8,7 +8,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { salesPeriod } from "@/features/tally/sales";
 import { ledgerEntries, validateLedgerVouchers } from "./capture";
-import { COMPANY_YEAR, nextClosedMonth } from "./schedule";
+import { COMPANY_YEAR, nextClosedMonth, WIDESPREAD } from "./schedule";
 import { monthsBetween } from "./statement";
 
 type Tx = Prisma.TransactionClient;
@@ -114,8 +114,8 @@ export async function nextLedgerDaybookJob(db: Tx, connectionId: string, today: 
       where: { connectionId, source: DAYBOOK_SOURCE },
       select: { monthKey: true, throughDate: true, observedAt: true },
     }),
-    db.tallyLedgerAccount.findFirst({ where: { connectionId, recheck: true }, select: { guid: true } }),
+    db.tallyLedgerAccount.count({ where: { connectionId, recheck: true } }),
   ]);
-  const month = nextClosedMonth(today, now, saved, new Set(recent.map((j) => j.monthKey)), !!differing);
+  const month = nextClosedMonth(today, now, saved, new Set(recent.map((j) => j.monthKey)), differing > 0 && differing <= WIDESPREAD);
   return month ? db.tallyDaybookJob.create({ data: { connectionId, ledgerOnly: true, ...salesPeriod(month, today) } }) : null;
 }

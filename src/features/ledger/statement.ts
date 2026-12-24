@@ -194,7 +194,7 @@ export function buildStatement(input: {
       else {
         verified = false;
         issues.push(
-          `${name}: opening balance and transactions give ${formatBalance(total)} on ${dmy(balance.asOf)}, but Tally's closing balance is ${formatBalance(balance.closing)}. An entry changed in Tally since that month was read; it is read again automatically.`,
+          `${name}: opening balance and transactions give ${formatBalance(total)} on ${dmy(balance.asOf)}, but Tally's closing balance is ${formatBalance(balance.closing)}. Do not rely on this statement; the two are compared again automatically.`,
         );
       }
     }

@@ -24,7 +24,7 @@ import {
 import { DAYBOOK_DISABLED_MESSAGE, daybookSyncEnabled } from "@/features/tally/rollout";
 import { rupees, toStored, validateLedgerBalances, type LedgerBalances } from "./capture";
 import { flagMismatches } from "./daybook.server";
-import { balanceDay, COMPANY_YEAR } from "./schedule";
+import { balanceDay, COMPANY_YEAR, WIDESPREAD } from "./schedule";
 
 /** Every balance; the others name one dealer. */
 export const ALL_BALANCES = "balances:all";
@@ -34,6 +34,8 @@ const RETRY = 15 * 60_000;
 const RECHECK = 30 * 60_000;
 /** Between two balance checks nobody asked for, so they never crowd Tally. */
 const REST = 60_000;
+/** Every balance again, while they disagree with the transactions everywhere. */
+const REPEAT = 3 * 60 * 60_000;
 /** The connector accepts replies up to 2 MB. */
 const NAMES_BYTES = 1_500_000;
 /** Long enough for a slow read in short steps between the other channels; each contact renews it. */
@@ -161,6 +163,8 @@ async function dueBalances(db: Tx, connectionId: string, asOf: string, now: Date
   const done = recent.some((j) => j.monthKey === ALL_BALANCES && j.status === "SUCCEEDED" && j.throughDate === asOf);
   if (!done) return rested ? ALL_BALANCES : null;
   if (recent.some((j) => j.completedAt && +now - +j.completedAt < REST)) return null;
+  if ((await db.tallyLedgerAccount.count({ where: { connectionId, recheck: true } })) > WIDESPREAD)
+    return !last?.completedAt || +now - +last.completedAt >= REPEAT ? ALL_BALANCES : null;
   const differing = await db.tallyLedgerAccount.findMany({
     where: { connectionId, recheck: true, observedAt: { lt: new Date(+now - RECHECK) } },
     select: { nameKey: true },

@@ -2,6 +2,11 @@
 import { monthEnd, monthsBetween, previousMonth } from "./statement";
 
 export const COMPANY_YEAR = { from: "2026-04-01", to: "2027-03-31" };
+/**
+ * More ledgers than this disagreeing with Tally at once is a fault in how balances are read, not entries
+ * changed in Tally: reading dealers one by one, or old months again, would only load the office computer.
+ */
+export const WIDESPREAD = 25;
 const DAY = 24 * 60 * 60_000;
 
 /**

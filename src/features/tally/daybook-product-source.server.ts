@@ -45,6 +45,8 @@ export function productsInJob(job: ProductJob) {
   return saved.success ? saved.data : null;
 }
 export function unavailableProducts(job: ProductJob) {
+  if (job.summary && typeof job.summary === "object" && !Array.isArray(job.summary) && job.summary.trimmed === true)
+    return "A newer Daybook read has replaced this one. Reload Daybook to see its bills.";
   const saved = productsInJob(job);
   return saved?.capture.status === "unavailable"
     ? `Daybook product capture was not complete (${saved.capture.error}). Refresh this month to retry. Sales figures are unchanged.`

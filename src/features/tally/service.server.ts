@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { writeAudit } from "@/lib/audit";
 import { ApiError, type AuthContext } from "@/lib/http";
 import { outstandingChanges, savedOutstandingChanges, type OutstandingHistory } from "./changes";
+import { markUnchanged, sameBills, sameDealers, sameUnavailable, unchangedRead } from "./unchanged-read";
 import {
   digest,
   indiaDay,
@@ -370,6 +371,37 @@ const leasedJob = (
     aliases,
   },
 });
+/** Whether a saved outstanding copy holds exactly these dealers, balances and pending bills. */
+async function holdsSameFigures(
+  tx: Tx,
+  snapshotId: string,
+  dealers: Parameters<typeof sameDealers>[0],
+  bills: Parameters<typeof sameBills>[0],
+) {
+  const savedDealers = await tx.agingSnapshotDealer.findMany({
+    where: { snapshotId },
+    select: { dealerId: true, outstanding: true, overdue: true, due: true, running: true },
+  });
+  const text = (value: Prisma.Decimal) => value.toFixed(2);
+  if (
+    !sameDealers(
+      savedDealers.map((d) => ({
+        dealerId: d.dealerId,
+        outstanding: text(d.outstanding),
+        overdue: text(d.overdue),
+        due: text(d.due),
+        running: text(d.running),
+      })),
+      dealers,
+    )
+  )
+    return false;
+  const savedBills = await tx.agingSnapshotBill.findMany({
+    where: { snapshotId },
+    select: { dealerId: true, refNo: true, billDate: true, dueDate: true, amount: true, bucket: true },
+  });
+  return sameBills(savedBills.map((b) => ({ ...b, amount: text(b.amount) })), bills);
+}
 // Call only after the route has authorized access to this Recovery plan.
 export async function outstandingHistory(planId: string): Promise<OutstandingHistory> {
   assertEnabled();
@@ -391,24 +423,26 @@ export async function outstandingHistory(planId: string): Promise<OutstandingHis
     }),
   ]);
   const latestChanges = latest ? savedOutstandingChanges(latest.summary) : null;
+  const unchanged = latest ? unchangedRead(latest.summary) : null;
   return {
     limit: 50,
     latestRefresh: latest
       ? {
           observedAt: latest.sourceObservedAt?.toISOString() ?? null,
-          publishedAt: latest.createdAt.toISOString(),
-          changedCount: latestChanges?.recorded ? latestChanges.changes.length : null,
+          publishedAt: unchanged?.publishedAt ?? latest.createdAt.toISOString(),
+          changedCount: unchanged ? 0 : latestChanges?.recorded ? latestChanges.changes.length : null,
         }
       : null,
     records: snapshots
-      .flatMap((snapshot) =>
-        savedOutstandingChanges(snapshot.summary).changes.map((row) => ({
+      .flatMap((snapshot) => {
+        const later = unchangedRead(snapshot.summary);
+        return savedOutstandingChanges(snapshot.summary).changes.map((row) => ({
           ...row,
           id: snapshot.id + ":" + row.dealerId,
-          observedAt: snapshot.sourceObservedAt?.toISOString() ?? null,
+          observedAt: later ? later.firstObservedAt : (snapshot.sourceObservedAt?.toISOString() ?? null),
           publishedAt: snapshot.createdAt.toISOString(),
-        })),
-      )
+        }));
+      })
       .slice(0, 50),
   };
 }
@@ -767,9 +801,10 @@ export async function agent(req: Request, raw: unknown) {
           });
           if (!rows.length) continue;
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"tally-plan:" + plan.id}))`;
-          const max = await tx.agingSnapshot.aggregate({
+          const latest = await tx.agingSnapshot.findFirst({
             where: { recoveryPlanId: plan.id },
-            _max: { weekNo: true },
+            orderBy: { weekNo: "desc" },
+            select: { id: true, weekNo: true, source: true, summary: true, sourceObservedAt: true },
           });
           const previous = new Map(
             plan.dealers.map((d) => [d.dealerId, cents(d.outstanding.toFixed(2))]),
@@ -794,30 +829,14 @@ export async function agent(req: Request, raw: unknown) {
             outstandingDelta: Number(decimal(delta)),
             outstandingChanges: outstandingChanges(rows, previous),
           };
-          const snapshot = await tx.agingSnapshot.create({
-            data: {
-              recoveryPlanId: plan.id,
-              weekNo: (max._max.weekNo ?? -1) + 1,
-              cutoffDate: new Date(job.asOf + "T12:00:00Z"),
-              workbookName: "Tally bill-wise sync",
-              uploadedById: c.authorizedById,
-              source: "TALLY",
-              sourceObservedAt: new Date(verified.report.observedAt),
-              tallyJobId: job.id,
-              summary: JSON.stringify(changeSummary),
-            },
-          });
-          const aggregates = rows.map((x) => ({
-            id: randomUUID(),
-            snapshotId: snapshot.id,
-            dealerId: x.alias.dealerId,
-            ...x.amounts,
-          }));
-          await tx.agingSnapshotDealer.createMany({ data: aggregates });
-          const billRows = rows.flatMap((x, i) =>
+          const read = {
+            cutoffDate: new Date(job.asOf + "T12:00:00Z"),
+            sourceObservedAt: new Date(verified.report.observedAt),
+            tallyJobId: job.id,
+          };
+          const dealerRows = rows.map((x) => ({ dealerId: x.alias.dealerId, ...x.amounts }));
+          const billRows = rows.flatMap((x) =>
             x.bills.map((b) => ({
-              snapshotId: snapshot.id,
-              snapshotDealerId: aggregates[i].id,
               dealerId: x.alias.dealerId,
               billDate: new Date(b.billDate + "T12:00:00Z"),
               dueDate: new Date(b.dueDate + "T12:00:00Z"),
@@ -826,8 +845,50 @@ export async function agent(req: Request, raw: unknown) {
               bucket: bucket(b.dueDate, job.asOf),
             })),
           );
-          for (let i = 0; i < billRows.length; i += 1000)
-            await tx.agingSnapshotBill.createMany({ data: billRows.slice(i, i + 1000) });
+          // The same dealers, balances and bills as the latest copy: that copy stands, read again now.
+          const unchangedSummary =
+            latest?.source === "TALLY" &&
+            !changeSummary.outstandingChanges.length &&
+            sameUnavailable(latest.summary, changeSummary.zeroedUnavailableDealerIds) &&
+            (await holdsSameFigures(tx, latest.id, dealerRows, billRows))
+              ? markUnchanged(latest.summary, {
+                  observedAt: latest.sourceObservedAt,
+                  now,
+                  heldDealers: changeSummary.heldDealers,
+                })
+              : null;
+          if (latest && unchangedSummary)
+            await tx.agingSnapshot.update({
+              where: { id: latest.id },
+              data: { ...read, summary: unchangedSummary },
+            });
+          else {
+            const snapshot = await tx.agingSnapshot.create({
+              data: {
+                ...read,
+                recoveryPlanId: plan.id,
+                weekNo: (latest?.weekNo ?? -1) + 1,
+                workbookName: "Tally bill-wise sync",
+                uploadedById: c.authorizedById,
+                source: "TALLY",
+                summary: JSON.stringify(changeSummary),
+              },
+            });
+            const aggregates = dealerRows.map((row) => ({
+              id: randomUUID(),
+              snapshotId: snapshot.id,
+              ...row,
+            }));
+            await tx.agingSnapshotDealer.createMany({ data: aggregates });
+            const aggregateId = new Map(aggregates.map((row) => [row.dealerId, row.id]));
+            const bills = billRows.map((row) => ({
+              ...row,
+              snapshotId: snapshot.id,
+              snapshotDealerId: aggregateId.get(row.dealerId)!,
+            }));
+            for (let i = 0; i < bills.length; i += 1000)
+              await tx.agingSnapshotBill.createMany({ data: bills.slice(i, i + 1000) });
+          }
           const updates = JSON.stringify(
             rows.map((x) => ({ dealerId: x.alias.dealerId, ...x.amounts })),
           );

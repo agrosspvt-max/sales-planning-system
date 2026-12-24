@@ -14,6 +14,7 @@ import * as db from "@prisma/client";
 import { z } from "zod";
 import * as pure from "./billwise";
 import * as changes from "./changes";
+import * as unchangedRead from "./unchanged-read";
 const url = process.env.TALLY_DISPOSABLE_TEST_URL;
 if (
   !url ||
@@ -49,6 +50,7 @@ function load<T>(file: string): T {
     "@/lib/http": { ApiError },
     "./billwise": pure,
     "./changes": changes,
+    "./unchanged-read": unchangedRead,
     "./recovery-evidence": require("./recovery-evidence.ts"),
     "@/lib/audit": {
       writeAudit: async (data: unknown, tx: db.Prisma.TransactionClient) =>
@@ -560,7 +562,8 @@ print('Python -> verified HTTPS -> atomic PostgreSQL publication passed')
         code === 0 ? (console.log(text.trim()), resolve()) : reject(new Error(text)),
       );
     });
-    assert.equal(await prisma.agingSnapshot.count(), 2);
+    assert.equal(await prisma.agingSnapshot.count(), 1, "a read that changed nothing adds no copy");
+    assert.equal(await prisma.agingSnapshotBill.count(), 1);
     assert.equal(await prisma.tallySyncChunk.count(), 0);
     const unchangedHistory = await svc.outstandingHistory("current");
     assert.equal(
@@ -670,7 +673,7 @@ print('Python -> verified HTTPS -> atomic PostgreSQL publication passed')
     () => svc.agent(req(), { action: "complete", ...secondIds }),
     (e) => (e as ApiError).status === 409,
   );
-  assert.equal(await prisma.agingSnapshot.count(), 2, "changed mapping must prevent publication");
+  assert.equal(await prisma.agingSnapshot.count(), 1, "changed mapping must prevent publication");
   await svc.disable(actor);
   await assert.rejects(
     () => svc.agent(req(), { action: "complete", ...ids }),

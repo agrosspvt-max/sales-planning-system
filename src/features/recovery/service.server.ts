@@ -2,6 +2,7 @@ import { currentBusinessDate } from "@/lib/daily-work";
 import { recoveryDealerSelection, recoveryDealerTags } from "./quality";
 import { inOpenPlanningPeriod } from "@/lib/open-planning-period";
 import { indiaDay } from "@/features/tally/billwise";
+import { unchangedRead } from "@/features/tally/unchanged-read";
 import { syncProgress } from "@/features/tally/service.server";
 import { assertManualDaybookMonthAvailable } from "@/features/tally/daybook.server";
 import "server-only";
@@ -734,7 +735,9 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
     select: { id: true, weekNo: true, cutoffDate: true, summary: true, createdAt: true, source: true, sourceObservedAt: true },
   })) as { id: string; weekNo: number; cutoffDate: Date; summary: string | null; createdAt: Date; source: string; sourceObservedAt: Date | null }[];
   const latestSnapshot = recentSnaps[0] ?? null;
-  const prevSnapshot = recentSnaps[1] ?? null;
+  // A Tally read that changed nothing keeps the same copy, so the latest read is then compared with itself.
+  const unchanged = latestSnapshot ? unchangedRead(latestSnapshot.summary) : null;
+  const prevSnapshot = unchanged ? latestSnapshot : recentSnaps[1] ?? null;
 
   const dueBills = latestSnapshot
     ? ((await prisma.agingSnapshotBill.findMany({
@@ -811,7 +814,7 @@ export async function getRecoveryPlan(ctx: AuthContext, id: string) {
   const { dueValidation } = await getRecoveryConfig();
   const lastRefresh =
     latestSnapshot && latestSnapshot.weekNo > 0 && latestSnapshot.summary
-      ? { at: latestSnapshot.createdAt, businessWeek: latestSnapshot.source === "TALLY" ? businessWeekOfMonth(latestSnapshot.cutoffDate) : Math.min(((latestSnapshot.weekNo as number) ?? 0) + 1, BUSINESS_WEEK_COUNT), ...(JSON.parse(latestSnapshot.summary) as AgingChangeSummary) }
+      ? { at: latestSnapshot.createdAt, businessWeek: latestSnapshot.source === "TALLY" ? businessWeekOfMonth(latestSnapshot.cutoffDate) : Math.min(((latestSnapshot.weekNo as number) ?? 0) + 1, BUSINESS_WEEK_COUNT), ...(JSON.parse(latestSnapshot.summary) as AgingChangeSummary), ...(unchanged && { at: new Date(unchanged.publishedAt), outstandingIncreased: 0, outstandingDecreased: 0, outstandingDelta: 0 }) }
       : null;
 
   return {
@@ -1486,7 +1489,8 @@ export async function getRecoveryTimeline(ctx: AuthContext, id: string) {
       businessWeek: s.weekNo + 1,
       initial: s.weekNo === 0,
       cutoffDate: s.cutoffDate,
-      tallyObservedAt: s.source === "TALLY" ? s.sourceObservedAt ?? s.createdAt : null, // Tally refreshes many times a day: the time tells them apart
+      // An entry that later reads only confirmed keeps the time its figures were first read.
+      tallyObservedAt: s.source === "TALLY" ? unchangedRead(s.summary)?.firstObservedAt ?? s.sourceObservedAt ?? s.createdAt : null, // Tally refreshes many times a day: the time tells them apart
       workbookName: s.workbookName,
       uploadedBy: s.uploadedBy.name,
       createdAt: s.createdAt,

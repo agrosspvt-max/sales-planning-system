@@ -34,6 +34,8 @@ export interface OfficerPlanRow {
 export interface OfficerPlansResult {
   officerId: string;
   officerName: string;
+  /** The user was deleted: their plans are kept, but no new plan can be started for them. */
+  officerDeleted: boolean;
   hasActiveSeasonal: boolean;
   currentSeasonId: string | null;
   rows: OfficerPlanRow[];
@@ -43,7 +45,7 @@ export async function getOfficerPlans(ctx: AuthContext, officerId: string): Prom
   await assertOfficerInScope(ctx, officerId);
 
   const [officer, seasonPlans, monthlyPlans, recoveryPlans] = await Promise.all([
-    prisma.user.findUnique({ where: { id: officerId }, select: { name: true } }),
+    prisma.user.findUnique({ where: { id: officerId }, select: { name: true, deletedAt: true } }),
     prisma.seasonPlan.findMany({
       where: inOpenPlanningPeriod("seasonPlan", { officerId }),
       include: { season: { select: { id: true, name: true, year: true } } },
@@ -124,6 +126,7 @@ export async function getOfficerPlans(ctx: AuthContext, officerId: string): Prom
   return {
     officerId,
     officerName: officer?.name ?? "Officer",
+    officerDeleted: !!officer?.deletedAt,
     hasActiveSeasonal: !!activeSeasonal,
     currentSeasonId,
     rows: [...seasonalRows, ...monthlyRows, ...recoveryRows],

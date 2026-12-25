@@ -53,6 +53,7 @@ interface PlanRow {
 interface PlansResult {
   officerId: string;
   officerName: string;
+  officerDeleted: boolean;
   hasActiveSeasonal: boolean;
   currentSeasonId: string | null;
   rows: PlanRow[];
@@ -147,15 +148,24 @@ export function OfficerPlansManagement({ officerId, role }: { officerId: string;
   return (
     <div className="space-y-5">
       <PageHeader
-        crumbs={[TEAM_DIRECTORY_CRUMB, { label: data?.officerName ?? "Officer", href: `/masters/users/${officerId}` }, { label: "Plans" }]}
+        crumbs={[TEAM_DIRECTORY_CRUMB, { label: data?.officerName ?? "Officer", href: data?.officerDeleted ? undefined : `/masters/users/${officerId}` }, { label: "Plans" }]}
         title={`${data?.officerName ?? "Officer"} — Plans`}
         subtitle="Manage the full lifecycle of every Seasonal, Monthly and Recovery plan."
       />
 
       {error && <p className="text-sm text-destructive">{error}</p>}
 
+      {data?.officerDeleted && (
+        <Card>
+          <CardContent className="py-4 text-sm" data-deleted-user>
+            <p className="font-medium">This user is deleted. Their plans are kept.</p>
+            <p className="text-muted-foreground">Deactivate a plan so it no longer counts in reports or Recovery. You can restore it later.</p>
+          </CardContent>
+        </Card>
+      )}
+
       {/* No active Seasonal plan → reuse the Company Onboarding importer or start a fresh plan. */}
-      {!isLoading && data && !data.hasActiveSeasonal && (
+      {!isLoading && data && !data.officerDeleted && !data.hasActiveSeasonal && (
         <Card>
           <CardContent className="flex flex-col gap-3 py-6 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -243,12 +253,12 @@ export function OfficerPlansManagement({ officerId, role }: { officerId: string;
                                     <Eye className="h-3.5 w-3.5" /> Restore
                                   </Button>
                                 )}
-                                {r.kind === "SEASONAL" && active && (
+                                {r.kind === "SEASONAL" && active && !data?.officerDeleted && (
                                   <Button variant="ghost" size="sm" onClick={() => setConfirm({ kind: "replace", row: r })}>
                                     <RefreshCw className="h-3.5 w-3.5" /> Replace
                                   </Button>
                                 )}
-                                {r.kind === "RECOVERY" && active && (
+                                {r.kind === "RECOVERY" && active && !data?.officerDeleted && (
                                   <Button variant="ghost" size="sm" onClick={() => setRecoveryImport(true)}>
                                     <RefreshCw className="h-3.5 w-3.5" /> Replace
                                   </Button>

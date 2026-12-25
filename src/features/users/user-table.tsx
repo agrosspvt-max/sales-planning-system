@@ -155,6 +155,7 @@ export function UserTable({
                 </TableCell>
                 {!readOnly && <TableCell className="text-right">
                   <div className="flex justify-end gap-1">
+                    {o.deleted && <Button asChild size="sm" variant="outline"><Link href={`/masters/users/${o.id}/plans`}>View plans</Link></Button>}
                     {showRoleActions && !o.deleted && o.isActive && (
                       o.isManager ? (
                         <Button size="sm" variant="ghost" title="Demote to Sales Officer" disabled={roleMut.isPending}

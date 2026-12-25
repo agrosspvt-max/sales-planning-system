@@ -38,7 +38,7 @@ export async function resolveDaybookCapture(
       select: {
         id: true,
         officerId: true,
-        officer: { select: { name: true } },
+        officer: { select: { name: true, deletedAt: true } },
         season: { select: { name: true, year: true } },
         dealers: {
           where: { dealer: { isActive: true, deletedAt: null } },
@@ -130,7 +130,11 @@ export async function resolveDaybookCapture(
     matches.set(id, match);
   }
   function recoveryFor(dealerId: string) {
-    const rows = existing.get(dealerId) ?? [];
+    const all = existing.get(dealerId) ?? [];
+    // Deleting a user keeps their plans. Such a plan must not compete with the plan of an officer still in use;
+    // it only counts when no other plan has the dealer, so months only a deleted user planned keep updating.
+    const inUse = all.filter(({ plan }) => !plan.officer.deletedAt);
+    const rows = inUse.length ? inUse : all;
     const options = rows.length
       ? rows.map(({ plan }) => plan)
       : [...(assigned.get(dealerId) ?? [])];

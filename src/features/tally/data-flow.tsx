@@ -91,6 +91,7 @@ function DaybookFlow() {
                   ["No match, or more than one dealer matches", "Needs dealer link: not counted until the alias is fixed"],
                   ["Dealer has one Recovery plan for the month", "Live Recovery and SR/CR are written to that plan"],
                   ["Dealer is in more than one plan that month", "Multiple eligible Recovery plans: not written to any plan"],
+                  ["One of those plans belongs to a deleted user", "That plan is ignored; the other officer's plan gets the figures"],
                   ["Dealer has no Recovery plan that month", "Saved for the month and shown in Territory Recovery → Unplanned only"],
                 ]}
               />

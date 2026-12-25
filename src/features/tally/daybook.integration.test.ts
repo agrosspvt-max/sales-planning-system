@@ -443,6 +443,63 @@ async function testRecoveryDiagnostic() {
   console.log("Recovery diagnostic: real stored evidence and targeted Daybook SQL, gross amounts, source deduplication, failed-read isolation, legacy fallback, permissions and financial preservation passed.");
 }
 
+/** A deleted user keeps their plans; those must not block the plan of an officer still in use. */
+async function testDeletedUserPlan() {
+  const dealerId = "deleted-plan-dealer";
+  const officers = ["kept-officer", "other-officer", "deleted-officer"];
+  await prisma.user.createMany({
+    data: officers.map((id) => ({ id, username: id, name: id, role: Role.SALES_OFFICER, passwordHash: "disabled" })),
+  });
+  await prisma.dealer.create({ data: { id: dealerId, name: "Deleted Plan Dealer" } });
+  await prisma.season.create({
+    data: {
+      id: "deleted-season", name: "Deleted", year: 2026, status: "OPEN",
+      months: { create: { id: "deleted-month", name: "April", order: 1, status: "OPEN", calendarMonth: 4, calendarYear: 2026 } },
+    },
+  });
+  const plan = (officerId: string, status: "APPROVED" | "DRAFT") =>
+    prisma.recoveryPlan.create({
+      data: {
+        id: `plan-${officerId}`, seasonId: "deleted-season", seasonMonthId: "deleted-month", officerId, status,
+        cutoffDate: new Date("2026-04-30"), dealers: { create: { dealerId } },
+      },
+    });
+  const publish = (creditAmount: string) =>
+    prisma.$transaction((db) =>
+      svc.publishDaybook(db, {
+        month: "2026-04", throughDate: "2026-04-30", observedAt: new Date().toISOString(), excluded: {}, excludedVouchers: [],
+        credits: [{ ...credit(900, "Deleted Plan Dealer", creditAmount), date: "2026-04-10" }],
+      } as unknown as Parameters<typeof svc.publishDaybook>[1]),
+    );
+  const live = async (officerId: string) =>
+    (await prisma.recoveryPlanDealer.findUniqueOrThrow({
+      where: { recoveryPlanId_dealerId: { recoveryPlanId: `plan-${officerId}`, dealerId } },
+    })).liveRecovery.toFixed(2);
+  const remove = (id: string, deletedAt: Date | null) =>
+    prisma.user.update({ where: { id }, data: { deletedAt, isActive: !deletedAt } });
+
+  // The deleted user's plan is the older one, so it is read first.
+  await plan("deleted-officer", "DRAFT");
+  assert.equal((await publish("100.00")).recoveryIssues.length, 0);
+  await plan("kept-officer", "APPROVED");
+  assert.equal((await publish("500.00")).recoveryIssues[0].issue, "Multiple eligible Recovery plans", "two officers in use");
+  assert.equal(await live("kept-officer"), "0.00");
+  await remove("deleted-officer", new Date());
+  assert.equal((await publish("500.00")).recoveryIssues.length, 0, "the deleted user's plan no longer competes");
+  assert.equal(await live("kept-officer"), "500.00");
+  assert.equal(await live("deleted-officer"), "100.00", "the deleted user's plan is left as it was");
+  assert.equal((await publish("500.00")).changedRows, 0, "a repeat compares with the plan that was written");
+  assert.equal((await publish("100.00")).changedRows, 1, "an amount equal to the deleted plan's still updates");
+  assert.equal(await live("kept-officer"), "100.00");
+  await plan("other-officer", "DRAFT");
+  assert.equal((await publish("700.00")).recoveryIssues[0].issue, "Multiple eligible Recovery plans", "a real transfer still needs review");
+  // Only a deleted user planned the dealer: the month keeps updating as before.
+  await prisma.recoveryPlan.deleteMany({ where: { id: { in: ["plan-kept-officer", "plan-other-officer"] } } });
+  assert.equal((await publish("800.00")).recoveryIssues.length, 0);
+  assert.equal(await live("deleted-officer"), "800.00");
+  console.log("Deleted user's plan: ignored beside a plan in use, kept when it is the only one, and real transfers still flagged.");
+}
+
 async function main() {
   await prisma.$executeRawUnsafe('TRUNCATE "TallyConnection", "User", "Dealer", "Season" CASCADE');
   await prisma.user.create({
@@ -1955,6 +2012,7 @@ print(json.dumps(messages,separators=(',',':')))
   await testIgnoredComparison();
   await testDealerAudit();
   await testRecoveryDiagnostic();
+  await testDeletedUserPlan();
   // Range is a read-only union of independently authorized monthly publications.
   {
     const months = ["2026-04", "2026-05", "2026-06"];

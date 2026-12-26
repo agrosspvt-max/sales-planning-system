@@ -22,10 +22,11 @@ if (!url || !["localhost", "127.0.0.1"].includes(new URL(url).hostname) || new U
   throw new Error("Only a local database named billing_exception_test is permitted (set BILLING_EXCEPTION_TEST_URL).");
 const prisma = new PrismaClient({ datasources: { db: { url } } });
 let failAuditFor: string | null = null;
+let whileSaving: (() => Promise<unknown>) | null = null; // runs once inside the next Save, after its row is written and before it commits
 const load = testLoader({
   "@/lib/prisma": { prisma },
   "@/lib/http": { ApiError: TestApiError },
-  "@/lib/audit": { writeAudit: async (data: Prisma.AuditLogUncheckedCreateInput, tx: Prisma.TransactionClient = prisma) => { if (failAuditFor && data.entity === failAuditFor) throw new Error("injected audit failure"); return tx.auditLog.create({ data }); } },
+  "@/lib/audit": { writeAudit: async (data: Prisma.AuditLogUncheckedCreateInput, tx: Prisma.TransactionClient = prisma) => { if (failAuditFor && data.entity === failAuditFor) throw new Error("injected audit failure"); const written = await tx.auditLog.create({ data }); if (whileSaving && data.entity === "billingException" && data.action === "CREATE") { const run = whileSaving; whileSaving = null; await run(); } return written; } },
   "@/features/cn-requests/service.server": { latestCnRequestStatusByDealer: async () => new Map() },
 });
 const be = load<typeof import("./billing-exception.server")>("src/features/reports/billing-exception.server.ts");
@@ -129,11 +130,28 @@ async function main() {
   assert.equal(await prisma.billingException.count({ where: { dealerId: "dC" } }), 6, "five deliberate new exceptions are all kept");
 
   /* ---- 5. race: Save versus a payment commit + reconciliation (never an invalid CURRENT exception) ---- */
-  for (let round = 1; round <= 8; round++) {
+  const pay = async (id: string) => { await receipt(id, 5, 500, "HISTORICAL"); return be.reconcileBillingExceptions({ today: asOf, actor: { userId: "admin" } }); };
+  // The exact interleaving: the payment commits AND is reconciled while the Save has not committed yet, so that reconciliation cannot see the new row.
+  await dealer("raceMid", "Race Middle", "so1", 80);
+  let seen = -1; whileSaving = async () => { seen = (await pay("raceMid")).resolved; };
+  const mid = await be.createBillingException(admin, input("raceMid"), asOf);
+  assert.equal(seen, 0, "the upload's own reconciliation could not see the unfinished Save");
+  eq([mid.exceptionStatus, mid.resolvedDays, mid.snapshot.days, mid.duplicate], ["RESOLVED", 5, 80, false], "the Save resolves its own row and says so");
+  assert.equal(await currentCount("raceMid"), 0);
+  // The re-check fails: the committed Save stands, and the next reconciliation resolves it.
+  await dealer("raceFail", "Race Failing", "so1", 80);
+  whileSaving = async () => { await pay("raceFail"); failAuditFor = "billingException"; };
+  assert.equal(await code(be.createBillingException(admin, input("raceFail"), asOf)), 0, "a failed re-check never fails the Save");
+  failAuditFor = null;
+  assert.equal(await currentCount("raceFail"), 1);
+  await be.reconcileBillingExceptions({ today: asOf, actor: { userId: "admin" } });
+  assert.equal(await currentCount("raceFail"), 0, "…and the next reconciliation resolves it");
+  // Varied real timing: the payment starts 0–29 ms after the Save.
+  for (let round = 1; round <= 60; round++) {
     const id = `race${round}`;
     await dealer(id, `Race Dealer ${round}`, "so1", 80);
     const saveP = code(be.createBillingException(admin, input(id), asOf));
-    const payP = (async () => { await receipt(id, 5, 500, "HISTORICAL"); return be.reconcileBillingExceptions({ today: asOf, actor: { userId: "admin" } }); })();
+    const payP = (async () => { await new Promise((r) => setTimeout(r, round % 30)); return pay(id); })();
     const [saved] = await Promise.all([saveP, payP]);
     assert.ok([0, 409].includes(saved), `round ${round}: the Save either won or was rejected as stale (${saved})`);
     assert.equal(await currentCount(id), 0, `round ${round}: no CURRENT exception survives for a dealer whose committed Days are 5`);

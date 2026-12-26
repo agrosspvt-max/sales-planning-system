@@ -26,9 +26,10 @@ import { buildLastPaymentReport, loadAuthorizedRows, loadLastDayBookUpdate, paym
  *  • CREATE: the server re-derives the dealer's Days from the shared Last Payment source (never from the client), requires Days > 45, and writes the
  *    exception + its immutable report snapshot + the audit record in ONE transaction.
  *  • CONCURRENCY with payment updates: creation and reconciliation both take the dealer's row lock (FOR NO KEY UPDATE) before they read Days, hold it until
- *    commit, and read Days AFTER obtaining it. A payment commit that lands first is therefore seen by the creator (stale Save rejected); one that lands
- *    later is followed by a reconciliation that waits for the creator to commit and then resolves the new row. No interleaving leaves a CURRENT exception for
- *    a dealer whose committed Days are 45 or less.
+ *    commit, and read Days AFTER obtaining it. A payment commit that lands first is therefore seen by the creator (stale Save rejected). One that lands
+ *    while the creator is still saving may be reconciled before the new row is visible, so the creator reads Days once more AFTER its own commit and then
+ *    resolves the row itself; one that lands after that read is followed by a reconciliation that does see the row. No interleaving leaves a CURRENT
+ *    exception for a dealer whose committed Days are 45 or less.
  *  • DUPLICATES: each logical Save carries a requestId; (creator, requestId) is unique. A re-delivery returns the original exception; a deliberate second
  *    exception for the same dealer uses a new requestId and is allowed.
  *  • RECONCILIATION: when a dealer's effective Days is 45 or less, ALL its CURRENT exceptions become RESOLVED (lifecycle only — the snapshot and the row stay).
@@ -141,7 +142,21 @@ export async function createBillingException(ctx: AuthContext, raw: unknown, tod
     });
     return { row, duplicate: false };
   }, TX_OPTIONS);
-  return { ...toDetail(result.row, today), duplicate: result.duplicate };
+  const row = result.row.status === "CURRENT" ? await recheckAfterSave(ctx, result.row, today) : result.row;
+  return { ...toDetail(row, today), duplicate: result.duplicate };
+}
+
+/** A payment committed WHILE the Save ran may have been reconciled before the new row was visible (see CONCURRENCY). Never fails the committed Save: the next upload or read resolves what is missed here. */
+async function recheckAfterSave(ctx: AuthContext, row: ExceptionRecord, today: string): Promise<ExceptionRecord> {
+  try {
+    const days = (await paymentSnapshotByDealer([row.dealerId], today)).get(row.dealerId)?.days ?? null;
+    if (days === null || days > BILLING_BLOCK_DAYS) return row;
+    await reconcileBillingExceptions({ dealerIds: [row.dealerId], today, actor: { userId: ctx.userId, designation: ctx.designation } });
+    return (await prisma.billingException.findUnique({ where: { id: row.id }, include: DETAIL_INCLUDE })) ?? row;
+  } catch (error) {
+    console.error("[billing-exception] re-check after a Save failed", error instanceof Error ? error.name : "Unknown error");
+    return row;
+  }
 }
 
 /* ------------------------------------------------ reads ------------------------------------------------ */

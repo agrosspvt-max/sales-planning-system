@@ -16,6 +16,8 @@ interface ServerResource {
   searchFields: string[];
   orderBy: Record<string, "asc" | "desc">;
   softDelete: boolean;
+  /** Which records the list may show, when not all. */
+  listed?: Record<string, unknown>;
   createSchema: ZodTypeAny;
   updateSchema: ZodTypeAny;
   transform?: (data: any, mode: "create" | "update") => Promise<any> | any;
@@ -35,6 +37,7 @@ const optionalBool = z.preprocess(
   z.boolean().optional(),
 );
 
+const settingSchema = z.object({ key: z.string().min(1).refine((key) => !key.startsWith("testing."), "This name is reserved."), value: z.string().min(1) });
 const roleEnum = z.enum([Role.SUPER_ADMIN, Role.REGIONAL_MANAGER, Role.SALES_OFFICER]);
 
 const SERVER: Partial<Record<Resource, ServerResource>> = {
@@ -166,8 +169,10 @@ const SERVER: Partial<Record<Resource, ServerResource>> = {
     searchFields: ["key", "value"],
     orderBy: { key: "asc" },
     softDelete: false,
-    createSchema: z.object({ key: z.string().min(1), value: z.string().min(1) }),
-    updateSchema: z.object({ key: z.string().min(1), value: z.string().min(1) }),
+    // The Testing Workspace's own records (testing.*) are changed only on its settings page. Production has none.
+    listed: { NOT: { key: { startsWith: "testing." } } },
+    createSchema: settingSchema,
+    updateSchema: settingSchema,
   },
 };
 
@@ -182,8 +187,9 @@ function delegate(model: string) {
 }
 
 function buildWhere(r: ServerResource, search: string) {
-  if (!search) return {};
+  if (!search) return r.listed ?? {};
   return {
+    ...r.listed,
     OR: r.searchFields.map((f) => ({ [f]: { contains: search, mode: "insensitive" } })),
   };
 }

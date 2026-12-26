@@ -341,7 +341,7 @@ export function RecoveryWorkspace({ id, role, userId, initialView = "month", ini
     // Month/Week grid tabs: the ROOT is the single scroll region (definite viewport height, both axes).
     // The upper section scrolls UP and completely off (it is not pinned vertically); only the dealer table's
     // own sticky header + sticky first column pin against this same scroller. History flows normally.
-    <div className={cn(gridTab ? "h-[calc(100dvh-5.5rem)] space-y-4 overflow-auto md:h-[calc(100dvh-6.5rem)]" : "space-y-4")}>
+    <div className={cn(gridTab ? "h-[calc(100dvh-5.5rem-var(--test-bar,0px))] space-y-4 overflow-auto md:h-[calc(100dvh-6.5rem-var(--test-bar,0px))]" : "space-y-4")}>
       {/*
         Upper section (slim header, progress, tabs). On the
         grid tabs it is `sticky left-0` ONLY — so horizontal table scrolling never drags it sideways, while it

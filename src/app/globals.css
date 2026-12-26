@@ -251,6 +251,9 @@
   height: 100dvh;
 }
 
+/* The Testing Workspace keeps an orange bar above every page; screen-high tables make room for it. */
+[data-test-mode] { --test-bar: 2.25rem; }
+
 /*
  * Phones (upright or sideways): a report with filters above its table scrolls as one screen-high area, like the planning
  * grids, so the pinned Total is on screen without first scrolling past the filters. Wrappers marked "phone-flow" grow
@@ -258,7 +261,7 @@
  */
 @media (max-width: 767.98px), (max-height: 499.98px) {
   .phone-scroll {
-    height: calc(100dvh - 5.5rem);
+    height: calc(100dvh - 5.5rem - var(--test-bar, 0px));
     overflow: auto;
     container-type: inline-size;
   }
@@ -294,7 +297,7 @@
   .phone-scroll:has(> [data-section-bar] [aria-hidden="false"]) .sticky-head thead tr:last-child th { top: 2.25rem; }
 }
 @media (min-width: 768px) and (max-height: 499.98px) {
-  .phone-scroll { height: calc(100dvh - 6.5rem); }
+  .phone-scroll { height: calc(100dvh - 6.5rem - var(--test-bar, 0px)); }
 }
 
 /*

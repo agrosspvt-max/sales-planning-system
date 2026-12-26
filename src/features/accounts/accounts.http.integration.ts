@@ -41,7 +41,7 @@ try {
   await patch({...body,isActive:false});
   assert.equal((await custom('/api/users/me/access')).status,401,'Existing session rejected after deactivation');
   const bypass = await login('admin-bypass','','');
-  assert.equal((await bypass('/api/accounts')).status,403,'Passwordless owner bypass cannot manage accounts');
+  assert.equal((await bypass('/api/accounts')).status,401,'The former passwordless access gives no session at all');
   console.log('Live HTTP authorization passed: normal owner, restricted account, direct route, forged headers, read-only CN, live grant changes, deactivation and bypass rejection.');
 } finally { await patch(body); }
 

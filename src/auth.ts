@@ -1,4 +1,4 @@
-import NextAuth from "next-auth";
+import NextAuth, { type NextAuthResult } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { Role } from "@prisma/client";
@@ -10,8 +10,10 @@ import { redirect } from "next/navigation";
 import { ApiError } from "@/lib/api-error";
 import { mayEnterPage, type AdminPermissions } from "@/features/accounts/permissions";
 import { assertApiAccess } from "@/features/accounts/route-permissions";
+import { isTestingApp } from "@/features/testing/environment";
+import { openWithHandoff, testAs } from "@/features/testing/access.server";
 
-const nextAuth = NextAuth({
+const nextAuth: NextAuthResult = NextAuth({
   ...authConfig,
   providers: [
     // Primary login used by Sales Officers, RMs and admins (username + password). UNCHANGED.
@@ -21,6 +23,7 @@ const nextAuth = NextAuth({
         password: { label: "Password", type: "password" },
       },
       authorize: async (credentials) => {
+        if (isTestingApp()) return null; // dummy accounts have no passwords; the owner arrives from production
         const parsed = loginSchema.safeParse(credentials);
         if (!parsed.success) return null;
 
@@ -40,30 +43,18 @@ const nextAuth = NextAuth({
       },
     }),
 
-    // ─────────────────────────────────────────────────────────────────────────────────────────
-    // TEMPORARY ADMIN BYPASS - REMOVE AFTER TESTING
-    // Isolated, password-less provider (id "admin-bypass") that mints a NORMAL Super Admin JWT
-    // session — identical to a real login, so all role/permission checks (which read the DB user in
-    // requireAuth) behave exactly the same. It is used ONLY by the hidden /admin-access route and ONLY
-    // when the env flag TEMP_ADMIN_BYPASS=true; otherwise authorize() returns null (no session). It does
-    // NOT touch the primary "credentials" provider above or the /login page. Delete this whole block +
-    // the /admin-access route + the /admin-access whitelist in auth.config.ts to fully remove it.
+    // The Testing Workspace's only sign-in. On production it is always refused.
     Credentials({
-      id: "admin-bypass",
-      name: "Temporary Admin Bypass",
-      credentials: {},
-      authorize: async () => {
-        if (process.env.TEMP_ADMIN_BYPASS !== "true") return null; // hard off-switch
-        const admin = await prisma.user.findFirst({
-          where: { role: Role.SUPER_ADMIN, isActive: true, deletedAt: null },
-          orderBy: { createdAt: "asc" },
-        });
-        if (!admin) return null;
-        return { id: admin.id, name: admin.name, username: admin.username, role: admin.role };
+      id: "testing",
+      credentials: { token: {}, userId: {} },
+      authorize: async (credentials) => {
+        if (!isTestingApp()) return null;
+        if (credentials.token !== undefined) return openWithHandoff(String(credentials.token));
+        // "Test as": only a session that already belongs to the workspace owner may switch account.
+        const current = await nextAuth.auth();
+        return current?.user?.testingOwner ? testAs(String(credentials.userId ?? "") || null) : null;
       },
     }),
-    // END TEMPORARY ADMIN BYPASS
-    // ─────────────────────────────────────────────────────────────────────────────────────────
   ],
 });
 
@@ -71,6 +62,7 @@ export const { handlers, signIn, signOut } = nextAuth;
 /** Custom grants are read from the DB, never authorized from JWT snapshots. */
 export async function auth() {
   const session = await nextAuth.auth();
+  if (isTestingApp() && !session?.user?.testingOwner) return null;
   if (session?.user?.role !== Role.CUSTOM_ADMIN) return session;
   const user = await prisma.user.findUnique({ where: { id: session.user.id }, select: {
     id: true, role: true, name: true, username: true, isActive: true, deletedAt: true,

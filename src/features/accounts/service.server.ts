@@ -5,6 +5,7 @@ import { Role, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ApiError, invalidateAuthCache, type AuthContext } from "@/lib/http";
 import { writeAudit } from "@/lib/audit";
+import { isTestingApp } from "@/features/testing/environment";
 import { ADMIN_MODULES, type AdminPermissions } from "./permissions";
 
 type OwnerClient = Pick<Prisma.TransactionClient, "accountManagementOwner" | "user">;
@@ -13,8 +14,10 @@ export async function isAccountOwner(userId: string, role: Role, db: OwnerClient
   const owner = await db.accountManagementOwner.findUnique({ where: { id: "primary" }, select: { userId: true } });
   return owner?.userId === userId;
 }
+/** A password sign-in, or on the testing site the owner arriving from production. */
+export const isOwnSignIn = (method: string | undefined) => method === "credentials" || (isTestingApp() && method === "testing");
 export async function requireAccountOwner(ctx: AuthContext, db: OwnerClient = prisma): Promise<void> {
-  if (ctx.authenticationMethod !== "credentials") throw new ApiError(403, "Sign out and sign in with your normal username and password to use Account Management.");
+  if (!isOwnSignIn(ctx.authenticationMethod)) throw new ApiError(403, "Sign out and sign in with your normal username and password to use Account Management.");
   if (!await isAccountOwner(ctx.userId, ctx.role, db)) throw new ApiError(403, "Only the original Super Admin can manage administrative accounts.");
   const user = await db.user.findUnique({ where: { id: ctx.userId }, select: { role: true, isActive: true, deletedAt: true } });
   if (!user || user.role !== Role.SUPER_ADMIN || !user.isActive || user.deletedAt) throw new ApiError(403, "Account Management owner is unavailable.");

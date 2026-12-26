@@ -262,7 +262,8 @@ async function main() {
   runInNewContext(ts.transpileModule(readFileSync("src/middleware.ts", "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
   }).outputText, { module: middlewareModule, exports: middlewareModule.exports, Headers,
-    require: (name: string) => name === "next-auth" ? () => ({ auth: (handler: unknown) => handler }) :
+    process: { env: {} },
+    require: (name: string) => name.endsWith("/testing/environment") ? { isConnectorPath: () => false } : name === "next-auth" ? () => ({ auth: (handler: unknown) => handler }) :
       name === "next/server" ? { NextResponse: { next: (init: unknown) => init } } : { authConfig: {} } });
   assert.equal(middlewareModule.exports.default, middlewareModule.exports.middleware);
   const forwarded = middlewareModule.exports.middleware({ headers: new Headers({ "x-account-request-path": "/api/users/me/access", "x-account-request-method": "GET" }), nextUrl: { pathname: "/api/accounts" }, method: "POST" });

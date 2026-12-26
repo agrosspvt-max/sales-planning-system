@@ -1,7 +1,9 @@
 import { PrismaClient } from "@prisma/client";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { admitPrismaClient, DatabaseAdmission, databaseRuntimeOptions, type DatabaseRuntime } from "./db-admission";
+import { assertTestingConfig } from "@/features/testing/environment";
 
+assertTestingConfig(); // a testing site pointed at any other database stops here, before a connection is made
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient; admittedPrisma?: PrismaClient; databaseRuntime?: DatabaseRuntime };
 const options = process.env.DATABASE_URL ? databaseRuntimeOptions(process.env.DATABASE_URL, process.env.DB_MAX_CONCURRENT_OPERATIONS) : null;
 const runtime = globalForPrisma.databaseRuntime ??= {

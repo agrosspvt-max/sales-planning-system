@@ -24,6 +24,7 @@ import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { PermissionContext } from "@/features/accounts/permission-ui";
 import type { AdminPermissions } from "@/features/accounts/permissions";
 import { accountBadgeLabel } from "@/features/accounts/identity";
+import { TestingBanner, type TestingWorkspace } from "@/features/testing/testing-banner";
 
 const SIDEBAR_KEY = "sidebar-hidden";
 
@@ -34,9 +35,11 @@ interface AppUser {
   designation?: string | null;
   permissions?: AdminPermissions;
   accountOwner?: boolean;
+  /** Production only: this account may open the separate testing site. */
+  opensTesting?: boolean;
 }
 
-export function AppShell({ user, children, calendarEnabled = true }: { user: AppUser; children: React.ReactNode; calendarEnabled?: boolean }) {
+export function AppShell({ user, children, calendarEnabled = true, testing }: { user: AppUser; children: React.ReactNode; calendarEnabled?: boolean; testing?: TestingWorkspace }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   // Desktop sidebar hidden to give tables the full width; remembered per browser.
   const [sidebarHidden, setSidebarHidden] = useState(false);
@@ -179,7 +182,7 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
   return (
     // Lock the viewport: the shell fills the screen and hides overflow, so each region
     // below owns its own scroll instead of the whole document body scrolling as one.
-    <div className="screen-height flex overflow-hidden bg-muted/20">
+    <div data-test-mode={testing ? "" : undefined} className="screen-height flex overflow-hidden bg-muted/20">
       {/* Desktop sidebar — its own surface tokens + independent scroll (screen height). */}
       <aside className={cn("screen-height hidden w-64 shrink-0 overflow-y-auto border-r border-sidebar-border bg-sidebar text-sidebar-foreground", !sidebarHidden && "lg:block")}>
         {sidebar}
@@ -196,6 +199,7 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
       )}
 
       <div className="screen-height flex min-w-0 flex-1 flex-col">
+        {testing && <TestingBanner workspace={testing} />}
         {/* Global header — always visible. Never scrolls; the content region does. */}
         <header className="flex h-14 shrink-0 items-center justify-between border-b bg-background px-4">
           <div className="flex items-center gap-2">
@@ -242,6 +246,7 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
               <DropdownMenuContent>
                 <DropdownMenuItem asChild><Link href="/account"><L k="nav.profile.my_account" /></Link></DropdownMenuItem>
                 <DropdownMenuItem asChild><Link href="/account#change-password"><L k="nav.profile.change_password" /></Link></DropdownMenuItem>
+                {user.opensTesting && <DropdownMenuItem asChild><a href="/testing-workspace" target="_blank" rel="noopener"><L k="nav.profile.testing_workspace" /></a></DropdownMenuItem>}
                 <LogoutButton />
               </DropdownMenuContent>
             </DropdownMenu>

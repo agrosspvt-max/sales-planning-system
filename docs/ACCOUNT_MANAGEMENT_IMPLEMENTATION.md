@@ -6,7 +6,7 @@ This change adds configurable administrative accounts using the existing User, c
 
 A SELECT-only inspection of the configured production database found exactly one existing Super Admin: login `admin`, stable User ID `cms7ic4rj0000x82oim91juta`, active and not deleted, created 2026-07-30. Authentication uses the User ID from the signed session. Ownership is bound to that verified ID in a singleton AccountManagementOwner record. Username, designation, client role and client permissions never establish ownership. No production records were changed.
 
-The existing temporary passwordless admin-bypass provider is enabled in the configured local environment. Account Management rejects bypass sessions and older sessions without the trusted authentication-method claim. The owner must sign out and log in with normal credentials. Alternate user APIs cannot reset the owner's password through that bypass or deactivate, delete or reassign the owner. The existing bypass remains unchanged for other modules; its deployed environment flag was not independently verified.
+The former passwordless admin access was removed with the Testing Workspace. Account Management still accepts only a session signed in with the owner's own username and password (or, on the testing site, the owner arriving from production).
 
 ## Account and permission model
 

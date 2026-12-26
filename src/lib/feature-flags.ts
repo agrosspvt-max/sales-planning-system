@@ -1,6 +1,5 @@
 /**
- * Simple env-based feature flags (server-side). Pattern mirrors the existing env switches
- * (e.g. TEMP_ADMIN_BYPASS): a flag is ON only when its env var is exactly "true".
+ * Simple env-based feature flags (server-side): a flag is ON only when its env var is exactly "true".
  *
  * SCHEME_PLANNING_ENABLED — Scheme Planning is temporarily hidden in production while it is finished.
  *   Default (unset / anything but "true") = OFF → the Create/View Plans card shows "Coming Soon" and the

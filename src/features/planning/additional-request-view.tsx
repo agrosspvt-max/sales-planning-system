@@ -128,7 +128,7 @@ function RequestEditor({ detail, role, userId, dealerId, setDealerId, onRemoved 
     run: () => confirming === "remove" ? remove.mutate(dealer!.dealerId) : discard.mutate(),
   };
 
-  return <div data-planning-scroll className="h-[calc(100dvh-5.5rem)] space-y-4 overflow-auto md:h-[calc(100dvh-6.5rem)]">
+  return <div data-planning-scroll className="h-[calc(100dvh-5.5rem-var(--test-bar,0px))] space-y-4 overflow-auto md:h-[calc(100dvh-6.5rem-var(--test-bar,0px))]">
     <div className="sticky left-0 z-10 space-y-3 bg-background">
       <WorkspaceHeader backTo={listHref} kind={L.crumb} title={<><AdditionalRequestName request={request} withKind={false} /> · {detail.seasonName} · {detail.officerName}</>}
         status={<><StatusBadge status={detail.status} />{!detail.seasonOpen && <Badge variant="secondary">{L.seasonClosed}</Badge>}{request.approvedAt && <span className="text-xs text-muted-foreground">{fillLabel(L.approvedOn, { date: formatDate(request.approvedAt) })}</span>}</>}

@@ -15,14 +15,12 @@ export const authConfig = {
   callbacks: {
     authorized({ auth, request: { nextUrl } }) {
       if (nextUrl.pathname.startsWith("/api/")) return true; // APIs retain their JSON auth/error handling.
-      const isLoggedIn = !!auth?.user;
+      // Only sessions opened from production by the workspace owner count on the testing site.
+      const isLoggedIn = !!auth?.user && (process.env.APP_ENV !== "testing" || auth.user.testingOwner === true);
       const isOnLogin = nextUrl.pathname.startsWith("/login");
 
-      // TEMPORARY ADMIN BYPASS - REMOVE AFTER TESTING
-      // Allow the hidden /admin-access route through the middleware even when logged out, so its route
-      // handler can run (it self-enforces TEMP_ADMIN_BYPASS and returns 404 when disabled). Remove this
-      // line together with the bypass provider and the /admin-access route.
-      if (nextUrl.pathname.startsWith("/admin-access")) return true;
+      // The testing site's door: its handler checks the signed note from production, and is a 404 anywhere else.
+      if (nextUrl.pathname === "/testing-access") return true;
 
       if (isOnLogin) {
         if (auth?.user?.role === "CUSTOM_ADMIN") return true; // A DB-revoked JWT must be able to reach login.
@@ -37,6 +35,7 @@ export const authConfig = {
         token.role = user.role;
         token.username = user.username;
         token.authenticationMethod = account?.provider;
+        token.testingOwner = account?.provider === "testing";
       }
       return token;
     },
@@ -48,6 +47,7 @@ export const authConfig = {
         // Expose the JWT issued-at so requireAuth can invalidate sessions minted before a
         // password change / deactivation (User.sessionValidAfter).
         session.user.iat = token.iat as number | undefined;
+        session.user.testingOwner = token.testingOwner === true;
         session.user.authenticationMethod = token.authenticationMethod as string | undefined;
       }
       return session;

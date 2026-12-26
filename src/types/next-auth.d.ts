@@ -18,6 +18,8 @@ declare module "next-auth" {
       designation?: string | null;
       permissions?: AdminPermissions;
       authenticationMethod?: string;
+      /** Testing Workspace only: the session belongs to the owner, whichever account it is testing as. */
+      testingOwner?: boolean;
     } & DefaultSession["user"];
   }
 }
@@ -28,5 +30,6 @@ declare module "next-auth/jwt" {
     role: Role;
     username: string;
     authenticationMethod?: string;
+    testingOwner?: boolean;
   }
 }

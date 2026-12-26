@@ -21,6 +21,7 @@ import {
   daybookUploadHash,
   daybookUploadManifest,
 } from "./daybook-upload";
+import { firstTallyMonth, monthText, tallyYear } from "./company-year";
 
 /** From the end of one read of the current month to the start of the next. */
 const REFRESH_INTERVAL = 15 * 60 * 1000;
@@ -55,7 +56,7 @@ function checkedPeriod(month: string, today = indiaDay()) {
   } catch {
     throw new ApiError(
       422,
-      "Choose a current or earlier month from April 2026 through March 2027.",
+      `Choose a current or earlier month from ${monthText(tallyYear(today).from)} through ${monthText(tallyYear(today).to)}.`,
     );
   }
 }
@@ -145,7 +146,7 @@ function checkedDaybookRange(fromMonth: string, toMonth: string) {
   } catch {
     throw new ApiError(
       422,
-      "Choose a From/To month range within April 2026 and the current approved month.",
+      `Choose a From/To month range within ${monthText(tallyYear().from)} and the current approved month.`,
     );
   }
 }
@@ -428,8 +429,8 @@ export async function daybookAgent(req: Request, raw: unknown) {
             orderBy: { createdAt: "desc" },
           });
           if (
-            month >= "2026-04" &&
-            month <= "2027-03" &&
+            month >= firstTallyMonth(today) &&
+            month <= tallyYear(today).to.slice(0, 7) &&
             current?.status !== "QUEUED" &&
             (!current || +now - +(current.completedAt ?? current.startedAt ?? current.createdAt) >= REFRESH_INTERVAL)
           ) {

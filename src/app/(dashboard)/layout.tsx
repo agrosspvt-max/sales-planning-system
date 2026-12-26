@@ -8,6 +8,7 @@ import { isAccountOwner } from "@/features/accounts/service.server";
 import { isTestingApp, siteUrl } from "@/features/testing/environment";
 import { handoffSecret } from "@/features/testing/handoff";
 import { OWNER_ID } from "@/features/testing/access.server";
+import { isBuilding } from "@/features/testing/building.server";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const session = await auth();
@@ -27,7 +28,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         opensTesting: accountOwner && session.user.authenticationMethod === "credentials" && !!siteUrl(process.env.TESTING_WORKSPACE_URL) && !!handoffSecret(process.env.TESTING_HANDOFF_SECRET),
       }}
       calendarEnabled={calendarEnabled}
-      testing={isTestingApp() ? { productionUrl: siteUrl(process.env.PRODUCTION_APP_URL), userId: session.user.id, ownerId: OWNER_ID } : undefined}
+      testing={isTestingApp() ? { productionUrl: siteUrl(process.env.PRODUCTION_APP_URL), userId: session.user.id, ownerId: OWNER_ID, building: await isBuilding() } : undefined}
     >
       {/* Centralized navigation history — records the real journey so Back is history-aware. */}
       <Suspense fallback={null}>

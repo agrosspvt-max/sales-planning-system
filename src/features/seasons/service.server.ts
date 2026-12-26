@@ -3,6 +3,8 @@ import { Prisma } from "@prisma/client";
 import { SEASON_MONTH_ORDER, calendarPeriod, identity } from "@/lib/season-calendar";
 import { SeasonStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { isTestingApp } from "@/features/testing/environment";
+import { currentFirst } from "@/features/testing/periods";
 import { seasonSchema } from "@/lib/validations/assignments";
 import { ApiError } from "@/lib/http";
 import { getPlanningConfig } from "@/lib/planning-config";
@@ -54,7 +56,7 @@ async function seasonHasPlans(seasonId: string, client: Prisma.TransactionClient
  * Closed seasons stay in the DB and historical reports; they are just not offered for new operations.
  */
 export async function listSeasons(search: string, activeOnly = false) {
-  const seasons = await prisma.season.findMany({
+  const found = await prisma.season.findMany({
     where: {
       ...(search ? { name: { contains: search, mode: "insensitive" } } : {}),
       ...(activeOnly ? { status: SeasonStatus.OPEN } : {}),
@@ -62,6 +64,8 @@ export async function listSeasons(search: string, activeOnly = false) {
     include: { months: { orderBy: SEASON_MONTH_ORDER }, _count: { select: { plans: true } } },
     orderBy: [{ year: "desc" }, { name: "asc" }],
   });
+  // The pages open on the first season offered. The testing site always has a season prepared ahead, so there today's comes first.
+  const seasons = isTestingApp() ? currentFirst(found) : found;
   const extended = await prisma.auditLog.findMany({ where: { entity: "seasonMonths", entityId: { in: seasons.map(s => s.id) } }, select: { entityId: true } });
   const extendedIds = new Set(extended.map(a => a.entityId));
   return seasons.map((s) => ({

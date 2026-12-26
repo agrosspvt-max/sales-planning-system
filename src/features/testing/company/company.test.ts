@@ -19,10 +19,12 @@ assert.equal(new Set(company.markets.map((m) => m.name)).size, company.markets.l
 assert.equal(JSON.stringify(buildCompany("one")), JSON.stringify(company), "the same seed gives the same company");
 assert.notEqual(buildCompany("two").dealers[0]!.name + buildCompany("two").officers[0]!.name, company.dealers[0]!.name + company.officers[0]!.name);
 
-for (const today of ["2026-12-26", "2026-10-01", "2027-03-31", "2026-05-02"]) {
+// The books cover every year the testing site may be used in.
+process.env.APP_ENV = "testing";
+for (const today of ["2026-12-26", "2026-10-01", "2027-03-31", "2026-05-02", "2027-04-01", "2028-02-29", "2031-09-30"]) {
   const t = timeline(today), book = buildBook(company, t);
   assert.equal(t.active.at(-1), today.slice(0, 7));
-  assert.ok(book.vouchers.every((v) => v.day <= today && v.day >= t.yearStart && v.total > 0));
+  assert.ok(book.vouchers.every((v) => v.day <= today && v.day >= t.bookStart && v.total > 0));
   const check = () => {
     const total = balances(book, today), open = openBills(book, today);
     book.ledgers.forEach((l, i) => { const x = open.get(i); assert.equal((x?.bills ?? []).reduce((s, b) => s + b.pending, 0) - (x?.advance ?? 0), total[i], `${l.name}: unpaid bills equal the balance`); });

@@ -8,7 +8,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { salesPeriod } from "@/features/tally/sales";
 import { ledgerEntries, validateLedgerVouchers } from "./capture";
-import { COMPANY_YEAR, monthsToTryAgain, nextClosedMonth } from "./schedule";
+import { booksYear } from "@/features/tally/company-year";
+import { monthsToTryAgain, nextClosedMonth } from "./schedule";
 import { monthsBetween } from "./statement";
 
 type Tx = Prisma.TransactionClient;
@@ -82,14 +83,15 @@ export async function publishDaybookLedger(read: DaybookLedgerRead) {
 
 /** Marks the ledgers whose opening plus transactions is not Tally's closing, once every month needed is there. */
 export async function flagMismatches(db: Tx, connectionId: string) {
+  const year = booksYear();
   const { _max } = await db.tallyLedgerAccount.aggregate({ where: { connectionId }, _max: { asOf: true } });
   if (!_max.asOf) return;
   const months = await db.tallyLedgerMonth.findMany({
-    where: { connectionId, source: DAYBOOK_SOURCE, monthKey: { gte: COMPANY_YEAR.from.slice(0, 7) } },
+    where: { connectionId, source: DAYBOOK_SOURCE, monthKey: { gte: year.from.slice(0, 7) } },
     select: { id: true, monthKey: true },
   });
   const have = new Set(months.map((m) => m.monthKey));
-  if (monthsBetween(COMPANY_YEAR.from, _max.asOf).some((m) => !have.has(m))) return;
+  if (monthsBetween(year.from, _max.asOf).some((m) => !have.has(m))) return;
   await db.$executeRaw`
     UPDATE "TallyLedgerAccount" a SET "recheck" = x.differs
     FROM (

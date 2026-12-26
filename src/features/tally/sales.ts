@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { createHash } from "node:crypto";
+import { tallyYear } from "./company-year";
 export const hashSales = (value: string) => createHash("sha256").update(value).digest("hex");
 const text = z
   .string()
@@ -69,7 +70,8 @@ export function salesPeriod(monthKey: string, today: string) {
       : new Date(Date.UTC(+monthKey.slice(0, 4), +monthKey.slice(5, 7), 0))
           .toISOString()
           .slice(0, 10);
-  if (fromDate < "2026-04-01" || throughDate > "2027-03-31")
+  const year = tallyYear(today);
+  if (fromDate < year.from || throughDate > year.to)
     throw new Error("SALES_MONTH_OUTSIDE_APPROVED_YEAR");
   return { monthKey, fromDate, throughDate };
 }

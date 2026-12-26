@@ -1,5 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
+import { isTestingApp } from "@/features/testing/environment";
+import { currentFirst } from "@/features/testing/periods";
 import { territoryScope } from "./territory-access";
 import { OPEN_PLANNING_PERIOD } from "@/lib/open-planning-period";
 import { ApiError, type AuthContext } from "@/lib/http";
@@ -30,7 +32,7 @@ export async function groupReportOptions(ctx: AuthContext, groupId: string, { in
     && (other.status === "OPEN" && season.status !== "OPEN" || other.status === season.status && other.name === other.name[0].toUpperCase() + other.name.slice(1).toLowerCase() && other.name !== season.name)))
     .map(season => ({ ...season, months: configuredSeasonMonths(season).map((m, index) => ({ ...m, order: index + 1 })) }));
   if (!states.some(state => state.id === groupId)) throw new ApiError(404, "Group not found");
-  return { states, seasons };
+  return { states, seasons: isTestingApp() ? currentFirst(seasons) : seasons };
 }
 
 export async function getGroupReport(ctx: AuthContext, groupId: string, seasonId: string, filter: GroupPlanFilter, dealerId?: string): Promise<GroupProductPlan> {

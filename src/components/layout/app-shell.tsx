@@ -24,7 +24,7 @@ import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { PermissionContext } from "@/features/accounts/permission-ui";
 import type { AdminPermissions } from "@/features/accounts/permissions";
 import { accountBadgeLabel } from "@/features/accounts/identity";
-import { TestingBanner, type TestingWorkspace } from "@/features/testing/testing-banner";
+import { TestingBanner, TestingContent, type TestingWorkspace } from "@/features/testing/testing-banner";
 
 const SIDEBAR_KEY = "sidebar-hidden";
 
@@ -271,7 +271,7 @@ export function AppShell({ user, children, calendarEnabled = true, testing }: { 
                 ))}
               </nav>
             )}
-            {children}
+            {testing ? <TestingContent building={testing.building}>{children}</TestingContent> : children}
           </PermissionContext.Provider></div>
         </main>
       </div>

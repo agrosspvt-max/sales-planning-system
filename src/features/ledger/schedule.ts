@@ -1,7 +1,7 @@
 /** When the office connector reads something for Dealers & Ledgers that nobody has asked for (pure). */
+import { booksYear } from "@/features/tally/company-year";
 import { monthEnd, monthName, monthsBetween, previousMonth } from "./statement";
 
-export const COMPANY_YEAR = { from: "2026-04-01", to: "2027-03-31" };
 /**
  * More ledgers than this disagreeing with Tally at once is a fault in how balances are read, not entries
  * changed in Tally, so every balance is read again instead of those that differ.
@@ -55,10 +55,10 @@ export function nextClosedMonth(
   const have = new Map(saved.map((m) => [m.monthKey, m]));
   // Only a connector that sends ledger entries is asked for more of them.
   if (![...have.values()].some((m) => +now - +m.observedAt < DAY && m.monthKey >= previousMonth(today.slice(0, 7)))) return null;
-  const last = today > COMPANY_YEAR.to ? COMPANY_YEAR.to : today;
-  if (last < COMPANY_YEAR.from) return null;
+  const year = booksYear(today), last = today > year.to ? year.to : today;
+  if (last < year.from) return null;
   return (
-    monthsBetween(COMPANY_YEAR.from, last)
+    monthsBetween(year.from, last)
       .filter((m) => monthEnd(m) < today && !recentlyTried.has(m) && (tryAgain.has(m) || !savedWhole(have.get(m))))
       .at(-1) ?? null // newest first
   );
@@ -66,9 +66,10 @@ export function nextClosedMonth(
 
 /** Balances are read as of the day before, which no longer changes with every voucher entered. */
 export function balanceDay(today: string): string | null {
-  if (today < COMPANY_YEAR.from) return null;
+  const year = booksYear(today);
+  if (today < year.from) return null;
   const yesterday = new Date(Date.parse(today) - DAY).toISOString().slice(0, 10);
-  return [[yesterday, COMPANY_YEAR.from].sort()[1], COMPANY_YEAR.to].sort()[0];
+  return [[yesterday, year.from].sort()[1], year.to].sort()[0];
 }
 
 /** What the page says about months whose last read failed: nothing when none did. */

@@ -12,7 +12,8 @@ import { assertDealerAccess, ledgerDealerWhere } from "./access.server";
 import { resolveAccounts } from "./accounts";
 import { ALL_BALANCES, dealerBalances } from "./agent.server";
 import { DAYBOOK_SOURCE } from "./daybook.server";
-import { COMPANY_YEAR, failedReadNote, savedWhole, WIDESPREAD } from "./schedule";
+import { booksYear, monthText } from "@/features/tally/company-year";
+import { failedReadNote, savedWhole, WIDESPREAD } from "./schedule";
 import {
   buildStatement,
   financialYear,
@@ -221,8 +222,8 @@ async function readBooks(
   const connectionId = connection?.id ?? null;
   const found = await dealerAccounts(db, dealer, connectionId);
   const guids = found.accounts.map((a) => a.guid);
-  // Tally's balances belong to the books that start on 1 April 2026.
-  const thisYear = financialYear(from) === financialYear(COMPANY_YEAR.from);
+  // Tally's balances belong to the one financial year the connected books cover.
+  const thisYear = financialYear(from) === financialYear(booksYear(today).from);
   const read = connectionId && guids.length ? await db.tallyLedgerAccount.findMany({ where: { connectionId, guid: { in: guids } } }) : [];
   const current = new Map(read.map((a) => [a.guid, a]));
 
@@ -424,10 +425,10 @@ export async function requestLedgerSync(ctx: AuthContext, dealerId: string, all 
   const connection = await prisma.tallyConnection.findFirst({ where: { enabled: true }, select: { id: true } });
   if (!connection) throw new ApiError(409, "Set up the Tally connection first.");
   const connectionId = connection.id;
-  const last = [today, COMPANY_YEAR.to].sort()[0];
-  if (last < COMPANY_YEAR.from)
-    throw new ApiError(422, "The connected Tally company only holds April 2026 to March 2027.");
-  const wanted = all ? monthsBetween(COMPANY_YEAR.from, last) : [last.slice(0, 7)];
+  const year = booksYear(today), last = [today, year.to].sort()[0];
+  if (last < year.from)
+    throw new ApiError(422, `The connected Tally company only holds ${monthText(year.from)} to ${monthText(year.to)}.`);
+  const wanted = all ? monthsBetween(year.from, last) : [last.slice(0, 7)];
   const fresh = new Date(Date.now() - FRESH);
   const active = { status: { in: ["QUEUED", "RUNNING"] } };
 
@@ -454,7 +455,7 @@ export async function requestLedgerSync(ctx: AuthContext, dealerId: string, all 
     const job = { connectionId, monthKey: all || everywhere ? ALL_BALANCES : dealerBalances(dealerId) };
     if (await db.tallyLedgerJob.findFirst({ where: { ...job, ...active }, select: { id: true } })) return { queued: 0, waiting: 1 };
     if (await db.tallyLedgerJob.findFirst({ where: { ...job, status: "SUCCEEDED", completedAt: { gt: fresh } }, select: { id: true } })) return { queued: 0, waiting: 0 };
-    await db.tallyLedgerJob.create({ data: { ...job, fromDate: COMPANY_YEAR.from, throughDate: today } });
+    await db.tallyLedgerJob.create({ data: { ...job, fromDate: year.from, throughDate: today } });
     return { queued: 1, waiting: 0 };
   }, { timeout: 15_000, maxWait: 10_000 });
   return { queued: months.queued + balance.queued, waiting: months.waiting + balance.waiting };

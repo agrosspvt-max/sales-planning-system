@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { decimal, tight } from "./billwise";
 import type { RecoveryLedgerEvidence } from "./recovery-evidence";
+import { monthText, tallyYear } from "./company-year";
 
 const cents = (value: string) => BigInt(value.replace(".", ""));
 const amount = z.string().regex(/^-?\d+\.\d{2}$/);
@@ -142,7 +143,7 @@ export function recoveryDaybookVouchers(
       invalid++;
       continue;
     }
-    if (date > asOf || date < "2026-04-01") continue;
+    if (date > asOf || date < tallyYear(asOf).from) continue;
     const issues: string[] = [];
     const excluded = rows.some(
       ({ row }) =>
@@ -301,7 +302,7 @@ export function explainRecovery(
       "The Recovery difference exactly matches the net On Account movement for the selected ledger. Review the opening balance and outstanding references in Tally to complete the reconciliation.",
     );
   messages.push(
-    "Daybook movement starts on 1 April 2026 and excludes any opening balance. References without a captured New Ref may belong to earlier bills; a missing original bill is not proof of an error.",
+    `Daybook movement starts on 1 ${monthText(tallyYear().from)} and excludes any opening balance. References without a captured New Ref may belong to earlier bills; a missing original bill is not proof of an error.`,
   );
   return {
     ...base,

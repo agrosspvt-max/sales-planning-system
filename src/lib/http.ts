@@ -73,6 +73,8 @@ export function invalidateAuthCache(userId: string): void {
  * violate a foreign key downstream (audit logs, import/onboarding records, etc.).
  */
 export async function requireAuth(): Promise<AuthContext> {
+  // Testing site only: a half-built dummy company is neither shown nor changed.
+  if (process.env.APP_ENV === "testing") await (await import("@/features/testing/building.server")).assertNotBuilding();
   const session = await auth();
   if (!session?.user?.id) {
     console.warn("[requireAuth] 401 — no session/JWT on the request");

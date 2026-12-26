@@ -13,7 +13,7 @@ import { reconcilePlanningTasks } from "@/features/planning-tasks/service.server
 import { addDays, at, isWorkingDay } from "./calendar";
 import { random } from "./random";
 import { packSplit } from "./targets";
-import { groupId, passed, productId, type World } from "./world.server";
+import { groupId, passed, productId, refused, type World } from "./world.server";
 
 const PARTY_A = ["Naveen", "Suresh", "Mahesh", "Kamal", "Rajat", "Devendra", "Pankaj", "Yogesh", "Bharat", "Lokesh", "Tarun", "Umesh"];
 const PARTY_B = ["Krishi Bhandar", "Agro Centre", "Khad Beej", "Farm Care", "Kisan Store"];
@@ -34,8 +34,10 @@ export async function partySeason(world: World) {
       if (rm && passed(addDays(day, 1), "10:00")) await time.at(at(addDays(day, 1), "10:00"), () => actOnMarketRequest(rm, request.id, { action: "approve" }));
       if (stage >= 2 && passed(addDays(day, 2), "15:00")) await time.at(at(addDays(day, 2), "15:00"), () => actOnMarketRequest(admin, request.id, stage === 2 ? { action: "approve" } : { action: "reject", reason: "This market is already covered from the next town." }));
     };
-    await ask(`${district.name} Khurd ${i + 1}`, addDays(first, 1), 2);
-    if (i % 3 !== 2) await ask(`${district.name} Mandi ${i + 1}`, addDays(t.today, -4 - i), i % 4);
+    // The first season's names are plain; a later season asks for other markets.
+    const again = (await prisma.market.count({ where: { name: `${district.name} Khurd ${i + 1}` } })) ? ` ${t.current.name} ${t.current.from.slice(0, 4)}` : "";
+    await ask(`${district.name} Khurd ${i + 1}${again}`, addDays(first, 1), 2);
+    if (i % 3 !== 2 && !again) await ask(`${district.name} Mandi ${i + 1}`, addDays(t.today, -4 - i), i % 4);
     if (!passed(addDays(first, 5), "10:00")) continue;
     const { markets } = await listEligibleMarkets(id), pick = r.shuffle(markets.filter((m) => m.id)).slice(0, 6);
     const sheet = await time.at(at(addDays(first, 5), "10:00"), async () => {
@@ -79,6 +81,8 @@ export async function partyMonth(world: World, month: string) {
     if (ahead && i % 3 !== 0) continue;
     if (!passed(day(1), "13:30")) break;
     const ctx = world.ctx(id), rm = reviewer(world, id);
+    // A month somebody has already begun stays as it is.
+    if (await prisma.partyMonthlySheet.count({ where: { ownerId: id, seasonMonthId: monthId } })) continue;
     const seasonal = await prisma.seasonalPlan.findMany({ where: { ownerId: id, seasonId, approvalStatus: "APPROVED", appointmentStatus: "PENDING" }, select: { id: true }, orderBy: { id: "asc" } });
     const mine = Array.from({ length: Math.min(2, seasonal.length) }, (_, k) => seasonal[(index * 2 + k) % seasonal.length]!);
     if (!mine.length) continue;
@@ -137,7 +141,7 @@ export async function additionalPlans(world: World) {
     if (!passed(start, "16:20")) return false;
     const mode = requestMode(how.planType, seasonalMode as PlanningMode, monthlyMode as PlanningMode);
     const made = await time.at(at(start, "12:10"), async () => {
-      const { planId } = await createAdditionalRequest(ctx, { seasonId, ...how, seasonMonthId: how.planType === "SEASONAL" ? null : monthId }).catch(() => ({ planId: null }));
+      const { planId } = await createAdditionalRequest(ctx, { seasonId, ...how, seasonMonthId: how.planType === "SEASONAL" ? null : monthId }).catch((error: unknown) => { if (!refused(error)) throw error; return { planId: null }; });
       if (!planId) return null;
       const options = (await requestDealerOptions(ctx, planId)) as { id?: string; dealers?: { id: string }[] }[] | { dealers: { id: string }[] };
       const list = (Array.isArray(options) ? options : options.dealers) as { id: string }[], chosen = (prefer?.length ? list.filter((d) => prefer.includes(d.id)) : list).slice(0, how.dealerType === "NEW" ? 2 : 1);

@@ -4,6 +4,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { Prisma, Role } from "@prisma/client";
 import { z } from "zod";
 import { hasAdminPermission } from "@/features/accounts/permissions";
+import { isTestingApp } from "@/features/testing/environment";
 import { prisma } from "@/lib/prisma";
 import { writeAudit } from "@/lib/audit";
 import { ApiError, type AuthContext } from "@/lib/http";
@@ -114,9 +115,14 @@ async function currentScope(db: Tx, connectionId: string, asOf: string) {
     throw new ApiError(422, "Tally scope requires a larger reviewed batch size");
   return { aliases, planIds: plans.map((p) => p.id) };
 }
+/** The testing site has no office connector to set up or switch off: its simulator is controlled in Testing Settings. */
+function assertRealConnector() {
+  if (isTestingApp()) throw new ApiError(409, "Here the office connector is simulated. Control it in Testing Settings.");
+}
 export async function setup(ctx: AuthContext) {
   assertEnabled();
   assertSuper(ctx);
+  assertRealConnector();
   const token = nonce();
   const row = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"tally-setup"}))`;
@@ -159,6 +165,7 @@ export async function setup(ctx: AuthContext) {
 export async function disable(ctx: AuthContext) {
   assertEnabled();
   assertSuper(ctx);
+  assertRealConnector();
   await prisma.$transaction(async (tx) => {
     const rows = await tx.tallyConnection.findMany({ where: { enabled: true } });
     for (const row of rows) {

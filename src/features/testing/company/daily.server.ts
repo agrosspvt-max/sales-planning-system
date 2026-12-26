@@ -11,7 +11,7 @@ import { TESTING_KEY } from "../access.server";
 import { netOf, type Book, type Voucher } from "./book";
 import { addDays, at, isWorkingDay } from "./calendar";
 import { random, type Random } from "./random";
-import { each, type World } from "./world.server";
+import { each, refused, type World } from "./world.server";
 
 /** Which dummy officers left a report open on purpose, so the next simulated day settles it. */
 const OPEN_KEY = `${TESTING_KEY}daily.open`;
@@ -160,8 +160,9 @@ export async function simulateDay(world: World, book: Book, day: string, options
   const when = <T,>(clock: string, work: () => Promise<T>) => (options.live ? work() : time.at(at(day, clock), work));
   const attempt = async (id: string, work: () => Promise<unknown>) => {
     try { await work(); return true; } catch (error) {
+      if (!refused(error)) throw error;
       states.set(id, "NONE");
-      result.skipped.push(`${nameOf(id)}: ${error instanceof Error ? error.message.split("\n").at(-1) : String(error)}`);
+      result.skipped.push(`${nameOf(id)}: ${error.message.split("\n").at(-1)}`);
       return false;
     }
   };

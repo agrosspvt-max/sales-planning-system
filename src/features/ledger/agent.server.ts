@@ -24,7 +24,8 @@ import {
 import { DAYBOOK_DISABLED_MESSAGE, daybookSyncEnabled } from "@/features/tally/rollout";
 import { rupees, toStored, validateLedgerBalances, type LedgerBalances } from "./capture";
 import { flagMismatches } from "./daybook.server";
-import { balanceDay, COMPANY_YEAR, WIDESPREAD } from "./schedule";
+import { booksYear } from "@/features/tally/company-year";
+import { balanceDay, WIDESPREAD } from "./schedule";
 
 /** Every balance, or those that do not agree with the transactions; the others name one dealer. */
 export const ALL_BALANCES = "balances:all";
@@ -194,7 +195,7 @@ async function claim(db: Tx, connection: Connection, now: Date, requestId: strin
     if (!job) {
       const monthKey = await dueBalances(db, connectionId, asOf, now);
       if (!monthKey) return { job: null };
-      job = await db.tallyLedgerJob.create({ data: { connectionId, monthKey, fromDate: COMPANY_YEAR.from, throughDate: asOf } });
+      job = await db.tallyLedgerJob.create({ data: { connectionId, monthKey, fromDate: booksYear(indiaDay(now)).from, throughDate: asOf } });
     }
   }
   const leaseToken = randomBytes(32).toString("base64url");
@@ -204,7 +205,7 @@ async function claim(db: Tx, connection: Connection, now: Date, requestId: strin
     where: { id: job.id },
     data: {
       ...(job.status === "QUEUED"
-        ? { fromDate: COMPANY_YEAR.from, throughDate: asOf, status: "RUNNING", startedAt: now, claimRequestId: requestId }
+        ? { fromDate: booksYear(indiaDay(now)).from, throughDate: asOf, status: "RUNNING", startedAt: now, claimRequestId: requestId }
         : { manifest: Prisma.DbNull }),
       leaseHash: hashSales(leaseToken),
       leaseExpiresAt: new Date(+now + LEASE_DURATION),

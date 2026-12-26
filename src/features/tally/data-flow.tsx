@@ -5,6 +5,7 @@
  * calculations when those change.
  */
 import type { ReactNode } from "react";
+import { monthText, tallyYear } from "./company-year";
 
 const cell = "border-b px-3 py-2 align-top";
 const head = "border-b px-3 py-2 text-left font-medium";
@@ -154,7 +155,7 @@ function SalesFlow() {
                   ["Dealer names that do not match", "Listed under Missing dealers; fix the Dealer Alias and refresh"],
                   ["Territory Plan sales order", "A Tally month first, then an uploaded Sales Register month, then older plan actuals"],
                   ["Territory Plan → dealer sidebar", "Product wise (sales, returns, credit notes, net) and Bill wise (each bill with GST and products)"],
-                  ["Sales Register upload", "Refused for months of the Tally company year (April 2026 – March 2027) while Tally Sales is on"],
+                  ["Sales Register upload", `Refused for months of the Tally company year (${monthText(tallyYear().from)} – ${monthText(tallyYear().to)}) while Tally Sales is on`],
                 ]}
               />
             </Section>

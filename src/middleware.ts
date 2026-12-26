@@ -12,7 +12,7 @@ export const middleware = withAuth((req) => {
     const path = req.nextUrl.pathname;
     // The office connector never reaches this site, and nothing but sign-in and the scheduled job (own secret) opens without the owner.
     if (isConnectorPath(path)) return NextResponse.json({ error: "Not found" }, { status: 404 });
-    if (!req.auth?.user?.testingOwner && !path.startsWith("/api/auth/") && path !== "/api/auto-tasks/schedule/run")
+    if (!req.auth?.user?.testingOwner && !path.startsWith("/api/auth/") && !["/api/auto-tasks/schedule/run", ...(req.method === "GET" ? ["/api/testing/connector"] : [])].includes(path))
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   }
   const headers = new Headers(req.headers);

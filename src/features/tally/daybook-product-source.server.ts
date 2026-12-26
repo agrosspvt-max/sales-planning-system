@@ -5,6 +5,7 @@ import { ApiError, type AuthContext } from "@/lib/http";
 import { assertDaybookEnabled } from "./daybook.server";
 import { assertTallyPermission } from "./service.server";
 import { savedDaybookProducts } from "./daybook-products";
+import { firstTallyMonth, tallyYear } from "./company-year";
 
 export type ProductJob = {
   id: string;
@@ -59,7 +60,7 @@ export async function productJobsAcrossMonths(source: ProductJob) {
       connectionId: source.connectionId,
       status: "SUCCEEDED",
       completedAt: { not: null },
-      monthKey: { gte: "2026-04", lte: "2027-03", not: source.monthKey },
+      monthKey: { gte: firstTallyMonth(), lte: tallyYear().to.slice(0, 7), not: source.monthKey },
     },
     _max: { completedAt: true },
   });

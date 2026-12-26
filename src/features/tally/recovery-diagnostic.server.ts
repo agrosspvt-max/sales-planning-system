@@ -13,6 +13,7 @@ import {
   type RecoveryDiagnostic,
   type RecoveryDaybookSource,
 } from "./recovery-diagnostic";
+import { firstTallyMonth } from "./company-year";
 
 const input = z
   .object({ jobId: z.string().uuid().optional(), ledgerName: z.string().min(1).max(256) })
@@ -68,7 +69,7 @@ export async function getRecoveryDiagnostic(
     summary.data._recoveryEvidence?.ledgers.find((row) => tight(row.name) === tight(alias.name)) ??
     null;
   const lastMonth = job.asOf.slice(0, 7);
-  const months = salesMonths("2026-04", lastMonth, job.asOf);
+  const months = salesMonths(firstTallyMonth(job.asOf), lastMonth, job.asOf);
   const latest = await prisma.$queryRaw<
     {
       id: string;

@@ -1,3 +1,5 @@
+import { yearFirstDay } from "../../tally/company-year";
+
 /** The dummy company's dates, all worked out from today so its history always ends now. Days are "YYYY-MM-DD", months "YYYY-MM". */
 export const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 export const addMonths = (month: string, n: number) => new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7) - 1 + n, 1)).toISOString().slice(0, 7);
@@ -25,17 +27,18 @@ export interface Timeline {
   next: SeasonSpec;
   /** Months with finished business to show, oldest first, ending with this month. */
   active: string[];
-  /** First day of the Tally company's year. */
+  /** First day of the present financial year. */
   yearStart: string;
+  /** First day of the Tally books: the financial year in which the history shown begins. From April to September that is the year before. */
+  bookStart: string;
   /** First day with daily work history: at least 60 days back. */
   dailyFrom: string;
 }
 export function timeline(today: string): Timeline {
   const month = today.slice(0, 7), current = seasonOf(month);
-  const yearStart = `${+month.slice(5, 7) >= 4 ? month.slice(0, 4) : +month.slice(0, 4) - 1}-04-01`;
-  // This season so far and the two months before it, never before the Tally year.
-  const start = [addMonths(current.from, -2), yearStart.slice(0, 7)].sort().at(-1)!;
+  // This season so far and the two months before it.
+  const start = addMonths(current.from, -2);
   const active: string[] = [];
   for (let m = start; m <= month; m = addMonths(m, 1)) active.push(m);
-  return { today, month, current, previous: seasonOf(addMonths(current.from, -1)), next: seasonOf(addMonths(current.to, 1)), active, yearStart, dailyFrom: addDays(today, -63) };
+  return { today, month, current, previous: seasonOf(addMonths(current.from, -1)), next: seasonOf(addMonths(current.to, 1)), active, yearStart: yearFirstDay(today), bookStart: yearFirstDay(`${start}-01`), dailyFrom: addDays(today, -63) };
 }

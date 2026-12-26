@@ -2,39 +2,29 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/lib/api-error";
-import { assertTestingWorkspace, TESTING_KEY } from "./access.server";
-import { addActivity, type Book } from "./company/book";
-import { addDays, isWorkingDay, weekday } from "./company/calendar";
-import { loadBook, saveBook, syncTally, today } from "./company/connector.server";
+import { assertTestingWorkspace, OWNER_ID, switchHistory, TESTING_KEY } from "./access.server";
+import { putRight, runScenario, troubleText, type Change, type Scenario } from "./company/book";
+import { addDays } from "./company/calendar";
+import { BOOK_KEY, connectorNeeded, loadBook, OFFICE_KEY, officeCondition, requestEverything, saveBook, serveAll, signOfLife, today, type Condition, type Served } from "./company/connector.server";
+import { dayAfter, daysBetween, dayTasks, newEntries, type TaskResult } from "./company/continue.server";
 import { simulateDay } from "./company/daily.server";
 import { random } from "./company/random";
 import { buildSteps } from "./company/steps.server";
-import { loadWorld } from "./company/world.server";
+import { loadWorld, type World } from "./company/world.server";
+import { leftovers, operate, putSettings, running, type Operation } from "./simulator.server";
 
 /** The original dataset always comes from this word; fresh data from a new one. */
 const DEFAULT_SEED = "default";
-const GENERATION = `${TESTING_KEY}generation`, LAST_DAY = `${TESTING_KEY}activity.last`, AUTO = `${TESTING_KEY}activity.auto`, BUSY = `${TESTING_KEY}busy`;
-const BUSY_MS = 6 * 60_000;
-export interface Generation { seed: string; today: string; step: number; total: number; name: string; status: "RUNNING" | "DONE" | "FAILED"; error?: string; startedAt: string; finishedAt?: string }
+const GENERATION = `${TESTING_KEY}generation`, LAST_DAY = `${TESTING_KEY}activity.last`, DAY_STEP = `${TESTING_KEY}activity.step`, AUTO = `${TESTING_KEY}activity.auto`;
+/** The oldest month with entries the simulated connector has not been asked to read yet. */
+const UNREAD = `${TESTING_KEY}tally.unread`;
+/** Stops taking up new work well before a request has to end. */
+const BUDGET_MS = 180_000;
+export interface Generation { seed: string; today: string; step: number; total: number; name: string; status: "RUNNING" | "DONE"; startedAt: string; finishedAt?: string; /** The last attempt at this step failed; nothing of it was kept. */ error?: string; tries?: number }
 
-const read = async (key: string) => (await prisma.systemSetting.findUnique({ where: { key }, select: { value: true } }))?.value ?? null;
-const write = (key: string, value: string) => prisma.systemSetting.upsert({ where: { key }, update: { value }, create: { key, value } });
+const read = async (key: string) => (await prisma.systemSetting.findUnique({ where: { key }, select: { value: true } }))?.value || null;
 const generation = async (): Promise<Generation | null> => JSON.parse((await read(GENERATION)) ?? "null") as Generation | null;
-
-/** One testing operation at a time, for as long as a request can live. */
-async function alone<T>(work: () => Promise<T>): Promise<T> {
-  await assertTestingWorkspace();
-  const mine = `${Date.now() + BUSY_MS}:${randomBytes(6).toString("hex")}`;
-  const taken = await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('testing-operation'))`;
-    const now = await tx.systemSetting.findUnique({ where: { key: BUSY }, select: { value: true } });
-    if (now && +now.value.split(":")[0]! > Date.now()) return false;
-    await tx.systemSetting.upsert({ where: { key: BUSY }, update: { value: mine }, create: { key: BUSY, value: mine } });
-    return true;
-  });
-  if (!taken) throw new ApiError(409, "Another testing operation is still running. Wait for it to finish.");
-  try { return await work(); } finally { await prisma.systemSetting.deleteMany({ where: { key: BUSY, value: mine } }); }
-}
+const lastLine = (error: unknown) => (error instanceof Error ? error.message.trim().split("\n").at(-1)! : "Unknown error");
 async function ready(): Promise<Generation> {
   const made = await generation();
   if (made?.status !== "DONE") throw new ApiError(409, "Build the dummy company first.");
@@ -43,114 +33,163 @@ async function ready(): Promise<Generation> {
 
 export async function workspaceStatus() {
   await assertTestingWorkspace();
-  const made = await generation(), auto = (await read(AUTO)) !== "off", busy = await read(BUSY);
-  const [dealers, officers, last, officerList] = await Promise.all([
+  const made = await generation(), done = made?.status === "DONE";
+  const [dealers, officers, last, officerList, now, auto, condition, history, book] = await Promise.all([
     prisma.dealer.count({ where: { deletedAt: null } }), prisma.user.count({ where: { role: "SALES_OFFICER", deletedAt: null } }), read(LAST_DAY),
     prisma.user.findMany({ where: { id: { startsWith: "so" }, role: "SALES_OFFICER", isActive: true }, select: { id: true, name: true, group: { select: { name: true } } }, orderBy: { id: "asc" } }),
+    running(), read(AUTO), officeCondition(), switchHistory(), done ? read(BOOK_KEY) : null,
   ]);
-  return { generation: made, automatic: auto, busy: !!busy && +busy.split(":")[0]! > Date.now(), dealers, officers, lastDay: last, today: today(), people: officerList.map((o) => ({ id: o.id, name: o.name, state: o.group?.name ?? null })) };
+  const troubles = book ? (await loadBook()) : null;
+  return {
+    generation: made, automatic: auto !== "off", running: now.kind, dealers, officers, lastDay: last, today: today(),
+    people: officerList.map((o) => ({ id: o.id, name: o.name, state: o.group?.name ?? null })), condition, history,
+    troubles: troubles?.troubles.map((x) => ({ id: x.id, kind: x.kind, text: troubleText(troubles, x) })) ?? [],
+  };
 }
 
 /** Marks the start of a new build. The browser then asks for one step at a time, so no request runs too long. */
-export function startGeneration(kind: "DEFAULT" | "FRESH") {
-  return alone(async () => {
+export function startGeneration(kind: "DEFAULT" | "FRESH", confirmed: boolean) {
+  return operate("BUILD", async (op) => {
+    if (!confirmed && (await prisma.dealer.count())) throw new ApiError(422, "Type RESET to confirm: everything in this testing copy will be deleted.");
     const day = today(), next: Generation = { seed: kind === "DEFAULT" ? DEFAULT_SEED : randomBytes(4).toString("hex"), today: day, step: 0, total: buildSteps(day).length, name: "", status: "RUNNING", startedAt: new Date().toISOString() };
-    await write(GENERATION, JSON.stringify(next));
+    // From here to the last step nobody else can change anything: they would be working on a company that is about to go.
+    await op.unit(async () => {}, () => ({ [GENERATION]: JSON.stringify(next) }), { building: true });
     return next;
-  });
+  }, 40_000);
 }
+/** Does one step. A step that fails or is cut off leaves nothing behind and is simply done again. */
 export function runNextStep(expected: number) {
-  return alone(async () => {
+  return operate("BUILD", async (op) => {
     const now = await generation();
     if (now?.status !== "RUNNING" || now.step !== expected) return now; // already done by another tab
-    const step = buildSteps(now.today)[now.step];
-    let next: Generation;
+    const steps = buildSteps(now.today), step = steps[now.step];
+    if (!step || steps.length !== now.total) throw new ApiError(409, "This build was begun by an older version of the site. Start it again.");
+    const done = now.step + 1 >= now.total;
+    const next: Generation = { ...now, step: now.step + 1, name: step.name, error: undefined, tries: undefined, ...(done ? { status: "DONE", finishedAt: new Date().toISOString() } : {}) };
+    const saved = { [GENERATION]: JSON.stringify(next), ...(done ? { [LAST_DAY]: now.today } : {}) };
     try {
-      if (!step) throw new Error("This build belongs to an older version of the site.");
-      const world = await loadWorld(now.seed, now.today);
-      await step.run(world);
-      await world.time.apply(prisma);
-      const done = now.step + 1 >= now.total;
-      next = { ...now, step: now.step + 1, name: step.name, ...(done ? { status: "DONE", finishedAt: new Date().toISOString() } : {}) };
-      if (done) await write(LAST_DAY, now.today);
+      if (step.empties) await op.whole(() => step.empties!(saved));
+      else { const world = await loadWorld(now.seed, now.today); await op.unit(() => step.run(world), () => saved, { building: !done }); }
+      return next;
     } catch (error) {
-      console.error("[testing] build step failed", step?.name, error);
-      // A half-finished step cannot be repeated safely, so the build starts again from an empty database.
-      next = { ...now, status: "FAILED", name: step?.name ?? "", error: error instanceof Error ? error.message.trim().split("\n").at(-1)! : "Unknown error" };
+      console.error("[testing] build step failed", step.name, error);
+      const failed: Generation = { ...now, error: `“${step.name}”: ${lastLine(error)}`, tries: (now.tries ?? 0) + 1 };
+      await putSettings(prisma, { [GENERATION]: JSON.stringify(failed) }).catch(() => {}); // the database itself may be the trouble
+      return failed;
     }
-    await write(GENERATION, JSON.stringify(next));
-    return next;
-  });
+  }, 40_000);
 }
 
-const vouchersPerDay = (day: string) => 7 + (weekday(day) % 3) * 2;
-const activity = (book: Book, made: Generation, world: Awaited<ReturnType<typeof loadWorld>>, day: string, count: number) => addActivity(book, world.company, day, count, random(`activity:${made.seed}:${day}:${book.next}`));
-async function refresh(book: Book, world: Awaited<ReturnType<typeof loadWorld>>, from: string) {
-  const months: string[] = [];
-  for (let m = from.slice(0, 7); m <= world.t.month; m = addDays(`${m}-28`, 5).slice(0, 7)) if (m >= world.t.yearStart.slice(0, 7)) months.push(m);
-  const result = await syncTally(book, { admin: world.admin, yearStart: world.t.yearStart, months, balances: true });
-  if (result.problems.length) throw new ApiError(502, `The simulated Tally figures were not accepted: ${result.problems.join("; ")}`);
-  return result;
+/** The simulated connector looks in: it answers what is waiting or due, for a limited time. The rest stays queued. */
+async function connector(op: Operation, made: Generation, budget: number): Promise<Served[]> {
+  const condition = await officeCondition(), world = await loadWorld(made.seed, today()), unread = await read(UNREAD);
+  if (unread) await op.unit(() => requestEverything(world.admin, [unread, world.t.bookStart.slice(0, 7)].sort().at(-1)!, world.t.month), () => ({ [UNREAD]: "" }));
+  if (condition === "OFFLINE") return [];
+  const until = op.elapsed() + budget;
+  return serveAll({ adminId: OWNER_ID, yearStart: world.t.yearStart, book: await loadBook(), condition, each: (work) => op.unit(work), enough: () => op.elapsed() > until });
 }
+const oldest = async (month: string) => ({ [UNREAD]: [(await read(UNREAD)) ?? month, month].sort()[0]! });
 
-/** Days since the last simulated one: business in Tally and the officers' work, at most a week in one go. */
-async function catchUp(until: string) {
-  const made = await ready(), now = today(), world = await loadWorld(made.seed, now), last = (await read(LAST_DAY)) ?? made.today;
-  const days: string[] = [];
-  for (let d = addDays(last, 1); d <= until && days.length < 7; d = addDays(d, 1)) days.push(d);
-  if (!days.length) return { days: 0, full: 0, other: 0, skipped: [] as string[], remaining: 0 };
-  const book = await loadBook();
-  for (const day of days.filter(isWorkingDay)) activity(book, made, world, day, vouchersPerDay(day));
-  await saveBook(book);
-  let full = 0, other = 0;
-  const skipped: string[] = [];
-  for (const day of days) {
-    const result = await simulateDay(world, book, day, { live: day === now });
-    await world.time.apply(prisma);
-    await write(LAST_DAY, day);
-    full += result.full; other += result.other; skipped.push(...result.skipped);
+/** Every open page of the testing site asks now and then, as the office connector does. Does nothing when nothing is due. */
+export async function connectorTurn(): Promise<{ state: "NONE" | "OFFLINE" | "IDLE" | "BUSY" | "RAN"; served?: Served[] }> {
+  await assertTestingWorkspace();
+  const made = await generation();
+  if (made?.status !== "DONE") return { state: "NONE" };
+  const condition = await officeCondition();
+  if (condition !== "OFFLINE") await signOfLife();
+  const waiting = (await leftovers()) || !!(await read(UNREAD)) || (condition !== "OFFLINE" && (await connectorNeeded()));
+  if (!waiting) return { state: condition === "OFFLINE" ? "OFFLINE" : "IDLE" };
+  try { return { state: "RAN", served: await operate("CONNECTOR", (op) => connector(op, made, 25_000)) }; } catch (error) {
+    if (error instanceof ApiError && error.status === 409) return { state: "BUSY" };
+    throw error;
   }
-  await refresh(book, world, days[0]!);
-  const remaining = Math.max(0, Math.round((Date.parse(until) - Date.parse(days.at(-1)!)) / 86_400_000));
-  return { days: days.length, full, other, skipped, remaining };
+}
+
+/** The days since the last simulated one, each part saved as it is finished, until time runs out. The caller asks again for the rest. */
+async function catchUp(op: Operation, until: string) {
+  const made = await ready(), now = today(), out = { days: 0, full: 0, other: 0, skipped: [] as string[], remaining: 0 };
+  for (;;) {
+    const last = (await read(LAST_DAY)) ?? made.today, day = dayAfter(last);
+    out.remaining = daysBetween(last, until);
+    if (day > until) return out;
+    const [begun, done] = ((await read(DAY_STEP)) ?? "|").split("|");
+    for (let k = begun === day ? +done! : 0; ; k++) {
+      if (op.elapsed() > BUDGET_MS) return out;
+      const world = await loadWorld(made.seed, day), tasks = dayTasks(world, day === now, new Date(made.finishedAt ?? made.startedAt)), task = tasks[k];
+      if (!task) break;
+      const unread = await oldest(day.slice(0, 7)), end = k + 1 >= tasks.length;
+      const saved = () => ({ ...unread, ...(end ? { [LAST_DAY]: day, [DAY_STEP]: "" } : { [DAY_STEP]: `${day}|${k + 1}` }) }), attempt = () => op.unit(() => task.run(world), saved);
+      // A part that cannot be done, because of something you changed for example, is left out after a second try; it must not stop the days after it.
+      const result = await attempt().catch(attempt).catch((error: unknown) => {
+        // The database could not be reached: nothing is left out, the next run takes this part up again.
+        if (/^(P1\d{3}|P2024)$/.test(String((error as { code?: string }).code ?? (error as { errorCode?: string }).errorCode ?? ""))) throw error;
+        console.error("[testing] daily activity", day, task.name, error);
+        return op.unit(async () => ({ skipped: [`${task.name}: ${lastLine(error)}`] }) as Partial<TaskResult>, saved);
+      });
+      out.full += result?.full ?? 0; out.other += result?.other ?? 0; out.skipped.push(...(result?.skipped ?? []));
+      if (end) { out.days++; break; }
+    }
+  }
 }
 
 /** "Simulate Daily Activity": every missed day up to today, or today's work of the chosen officers only. */
 export function simulateDaily(officerIds: string[] | null) {
-  return alone(async () => {
-    if (!officerIds) return catchUp(today());
+  return operate("DAILY", async (op) => {
+    if (!officerIds) { const out = await catchUp(op, today()); await connector(op, await ready(), 40_000); return out; }
     const made = await ready(), world = await loadWorld(made.seed, today()), chosen = officerIds.filter((id) => world.officers.includes(id));
     if (!chosen.length) throw new ApiError(422, "Choose at least one Sales Officer.");
-    const book = await loadBook(), result = await simulateDay(world, book, today(), { live: true, only: chosen });
-    await world.time.apply(prisma);
+    const book = await loadBook(), result = await op.unit(() => simulateDay(world, book, today(), { live: true, only: chosen }));
     return { days: 1, full: result.full, other: 0, skipped: result.skipped, remaining: 0 };
-  });
+  }, 40_000);
 }
 
-/** "Simulate Tally Activity": new vouchers dated today, a few changes to earlier ones, then a refresh as from the office. */
-export function simulateTally(count: number) {
-  return alone(async () => {
+/** Something new in Tally, saved once however often the same request arrives, and then read in by the connector. */
+function inTally(request: string, change: (book: Awaited<ReturnType<typeof loadBook>>, world: World) => { change: Change; from?: string }) {
+  return operate("TALLY", async (op) => {
     const made = await ready(), world = await loadWorld(made.seed, today()), book = await loadBook();
-    const change = activity(book, made, world, today(), count);
-    await saveBook(book);
-    const result = await refresh(book, world, today());
-    return { ...change, refreshed: result.sales + result.daybook + result.outstanding + result.ledgers };
-  });
+    let result: Change = { added: 0, edited: 0, cancelled: 0, deleted: 0, note: "" };
+    if (!book.done.includes(request)) {
+      const did = change(book, world);
+      result = did.change;
+      if (did.from) {
+        book.done = [...book.done, request].slice(-20);
+        const unread = await oldest(did.from.slice(0, 7));
+        await op.unit(() => saveBook(book), () => unread);
+      }
+    }
+    return { ...result, served: await connector(op, made, 120_000), condition: await officeCondition() };
+  }, 40_000);
 }
-/** A refresh whose first attempt fails, to see how the app shows and recovers from it. */
-export function simulateFailedRefresh() {
-  return alone(async () => {
+/** New vouchers dated today and a few changes to earlier ones. */
+export const simulateTally = (count: number, request: string) => inTally(request, (book, world) => ({ change: newEntries(book, world, today(), count), from: today() }));
+export const simulateScenario = (scenario: Scenario, request: string) => inTally(request, (book, world) => {
+  const change = runScenario(book, world.company, scenario, today(), random(`scenario:${scenario}:${book.next}:${book.troubles.length}:${request}`));
+  if (!change.note) throw new ApiError(422, "No dealer or entry fits this at the moment. Add some new entries first.");
+  // A change to an older entry needs that month read again; the return of goods and the others are dated today.
+  return { change, from: today() };
+});
+export const correctInTally = (id: string, request: string) => inTally(request, (book) => {
+  const x = book.troubles.find((t) => t.id === id), text = x && troubleText(book, x), day = putRight(book, id);
+  return { change: { added: 0, edited: 0, cancelled: 0, deleted: 0, note: text ? `Put right: ${text}` : "" }, from: day ?? undefined };
+});
+/** How the simulated office behaves from now on, and one look of the connector straight away. */
+export function setOffice(condition: Condition) {
+  return operate("TALLY", async (op) => {
     const made = await ready(), world = await loadWorld(made.seed, today());
-    return syncTally(await loadBook(), { admin: world.admin, yearStart: world.t.yearStart, months: [world.t.month], failFirst: [world.t.month] });
-  });
+    await putSettings(prisma, { [OFFICE_KEY]: condition });
+    if (condition !== "OFFLINE") await op.unit(() => requestEverything(world.admin, world.t.month, world.t.month));
+    return { served: await connector(op, made, 120_000), condition };
+  }, 40_000);
 }
 export async function setAutomatic(on: boolean) {
   await assertTestingWorkspace();
-  await write(AUTO, on ? "on" : "off");
+  await putSettings(prisma, { [AUTO]: on ? "on" : "off" });
 }
-/** Called by the testing site's own daily schedule, for the days up to yesterday. */
+/** Called by the testing site's own daily schedule: the days up to yesterday, and the connector. */
 export async function dailySchedule() {
   await assertTestingWorkspace();
-  if ((await read(AUTO)) === "off" || (await generation())?.status !== "DONE") return null;
-  return alone(() => catchUp(addDays(today(), -1)));
+  const made = await generation();
+  if (made?.status !== "DONE") return null;
+  const automatic = (await read(AUTO)) !== "off";
+  return operate("DAILY", async (op) => ({ ...(automatic ? await catchUp(op, addDays(today(), -1)) : {}), tally: (await connector(op, made, 40_000)).length }), 60_000);
 }

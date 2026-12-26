@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { addDays } from "./calendar";
 import { ANCHOR, balances, netOf, openBills, voucherGuid, type Book, type Voucher } from "./book";
 
 /** What the office connector would send from the book, in exactly the formats the app checks (pure). */
@@ -54,12 +55,13 @@ export function salesPayload(book: Book, p: Period) {
 }
 
 export function daybookPayload(book: Book, p: Period) {
-  const list = inMonth(book, p.fromDate, p.throughDate);
+  const list = inMonth(book, p.fromDate, p.throughDate), unclear = new Set(book.troubles.flatMap((x) => (x.kind === "UNCLEAR_RECEIPT" ? [x.voucher] : [])));
   const vouchers = list.map((v) => {
     const base = { guid: voucherGuid(v), date: v.day, voucherNumber: v.no, voucherType: TYPE[v.kind] as string };
     const ledgerName = book.ledgers[v.ledger]!.name;
     if (v.cancelled) return { ...base, category: v.kind === "RECEIPT" ? "receipt" : v.kind === "RETURN" ? "srCr" : "other", excluded: "cancelled" };
     if (v.optional) return { ...base, category: v.kind === "RETURN" ? "srCr" : "other", excluded: "optional", ledgerName, amount: money(v.total), direction: "debit" };
+    if (unclear.has(v.n)) return { ...base, category: "receipt", review: "CREDIT_AMBIGUOUS", ledgerName, amount: money(v.total), direction: "credit" };
     if (v.kind === "SALE" || v.kind === "JOURNAL") return { ...base, category: "other", excluded: "unsupported_type", ledgerName, amount: money(v.total), direction: "debit" };
     const refs = v.refs ?? [], onAccount = v.total - refs.reduce((s, [, a]) => s + a, 0);
     const entries = [...refs.map(([no, amount]) => ({ no, amount, type: "Agst Ref" })), ...(onAccount > 0 ? [{ no: "On Account", amount: onAccount, type: "On Account" }] : [])]
@@ -86,14 +88,18 @@ export function daybookPayload(book: Book, p: Period) {
 }
 
 export function ledgerPayload(book: Book, companyName: string, fromDate: string, asOf: string, observedAt: string) {
-  const closing = balances(book, asOf);
+  // A later financial year opens with what the year before closed with.
+  const closing = balances(book, asOf), opening = fromDate > book.start ? balances(book, addDays(fromDate, -1)) : book.ledgers.map((l) => l.opening);
   return {
     version: "ledger.balances.v1", companyName, fromDate, asOf, observedAt,
     company: { name: companyName, address: ["12 Dummy Road", "Testpur"], phone: "9000000000", email: "" },
     names: book.ledgers.map(({ name, guid }) => ({ name, guid })),
-    balances: book.ledgers.map((l, i) => ({ name: l.name, guid: l.guid, opening: tally(l.opening), closing: tally(closing[i]!) })),
+    balances: book.ledgers.map((l, i) => ({ name: l.name, guid: l.guid, opening: tally(opening[i]!), closing: tally(closing[i]!) })),
   };
 }
+
+/** Every party ledger with its group, as dealer reconciliation reads them. The company's anchor is not a dealer. */
+export const dealerLedgers = (book: Book) => [{ ...ANCHOR, group: "Field Promotion" }, ...book.ledgers.map(({ name, guid }) => ({ name, guid, group: "Sundry Debtors" }))];
 
 /** The Bills Receivable report an admin uploads at the start of a month, as rows. */
 export function agingRows(book: Book, asOf: string): unknown[][] {

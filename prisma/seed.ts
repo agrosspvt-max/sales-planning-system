@@ -7,6 +7,8 @@ const prisma = new PrismaClient();
 const DEFAULT_PASSWORD = "Password123!";
 
 async function main() {
+  // The Testing Workspace builds its own company from its settings page; this seed would mix another one into it.
+  if (process.env.APP_ENV === "testing") throw new Error("The Testing Workspace is filled from its settings page, not by this seed.");
   const passwordHash = await bcrypt.hash(DEFAULT_PASSWORD, 10);
 
   // ---- Users: 1 Super Admin, 2 Regional Managers, 5 Sales Officers ----

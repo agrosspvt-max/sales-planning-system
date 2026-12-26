@@ -1,6 +1,8 @@
 import { inOpenPlanningPeriod } from "@/lib/open-planning-period";
 import "server-only";
 import { Role, SeasonStatus, PlanStatus } from "@prisma/client";
+import { isTestingApp } from "@/features/testing/environment";
+import { currentFirst } from "@/features/testing/periods";
 import { prisma } from "@/lib/prisma";
 import type { AuthContext } from "@/lib/http";
 import { getCurrentDealerIds, getOfficerScope } from "@/lib/scope";
@@ -34,6 +36,11 @@ export interface DashboardData {
  * Closed seasons are never a fallback; with none open the dashboard has no current season.
  */
 export async function getCurrentSeason() {
+  // The testing site is always busy preparing the next season as well; its dashboard shows the one that is running.
+  if (isTestingApp()) {
+    const running = currentFirst(await prisma.season.findMany({ where: inOpenPlanningPeriod("season", { status: SeasonStatus.OPEN }) }))[0];
+    if (running) return running;
+  }
   const withActivePlan = await prisma.seasonPlan.findFirst({
     where: inOpenPlanningPeriod("seasonPlan", { status: PlanStatus.APPROVED, isActiveVersion: true }),
     orderBy: [{ approvedAt: "desc" }, { createdAt: "desc" }],

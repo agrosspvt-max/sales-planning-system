@@ -1,21 +1,50 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { FlaskConical } from "lucide-react";
 import { Role } from "@prisma/client";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
-export interface TestingWorkspace { productionUrl: string | null; userId: string; ownerId: string }
+export interface TestingWorkspace { productionUrl: string | null; userId: string; ownerId: string; building: boolean }
 interface Person { id: string; name: string; role: Role; designation: string | null; state: string | null }
 
 const GROUPS: [string, Role][] = [["Regional Managers", Role.REGIONAL_MANAGER], ["Sales Officers", Role.SALES_OFFICER], ["Custom Admins", Role.CUSTOM_ADMIN]];
 const link = "shrink-0 rounded px-2 py-0.5 font-medium underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-black";
 
+/** Instead of the office connector: while a page is open and visible, it asks four times a minute whether anything is waiting. */
+function useConnectorTurns() {
+  useEffect(() => {
+    let stopped = false, asking = false;
+    const ask = async () => {
+      if (stopped || asking || document.hidden) return;
+      asking = true;
+      try { await fetch("/api/testing/connector", { method: "POST" }); } catch { /* the next turn tries again */ }
+      asking = false;
+    };
+    const first = setTimeout(ask, 4000), timer = setInterval(ask, 15_000);
+    return () => { stopped = true; clearTimeout(first); clearInterval(timer); };
+  }, []);
+}
+/** What every page shows while the dummy company is only half there. */
+export function TestingContent({ building, children }: { building: boolean; children: React.ReactNode }) {
+  const settings = usePathname() === "/testing-settings";
+  if (!building || settings) return children;
+  return (
+    <div className="mx-auto max-w-md space-y-3 py-16 text-center" role="status">
+      <h1 className="text-lg font-semibold">The dummy company is being built</h1>
+      <p className="text-sm text-muted-foreground">Pages open again when it is complete.</p>
+      <a href="/testing-settings" className="inline-block rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted">See how far it is</a>
+    </div>
+  );
+}
+
 /** Always on screen in the Testing Workspace: says where you are, who you are testing as, and the way back. */
 export function TestingBanner({ workspace }: { workspace: TestingWorkspace }) {
+  useConnectorTurns();
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const people = useQuery({ queryKey: ["testing-people"], queryFn: () => api.get<{ people: Person[] }>("/api/testing/session"), staleTime: 60_000 });
@@ -38,7 +67,7 @@ export function TestingBanner({ workspace }: { workspace: TestingWorkspace }) {
           aria-label="Test as"
           className={cn("h-7 w-full min-w-[4.5rem] rounded sm:w-auto sm:max-w-[13rem] border border-black/30 bg-white px-1.5 text-xs text-black", switching && "opacity-60")}
           value={workspace.userId}
-          disabled={switching || !people.data}
+          disabled={switching || workspace.building || !people.data}
           onChange={(event) => void testAs(event.target.value)}
         >
           <option value={workspace.ownerId}>Super Admin (you)</option>

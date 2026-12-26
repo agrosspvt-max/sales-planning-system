@@ -5,6 +5,7 @@ import { api, ApiRequestError } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { salesMonths } from "./sales-range";
 import { salesReportingSummary } from "@/lib/sales-reporting-products";
+import { firstTallyMonth, lastTallyMonth, tallyYear } from "./company-year";
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const retryStatus = (count: number, error: Error) =>
   count < 2 && (!(error instanceof ApiRequestError) || error.status >= 500 || error.status === 429);
@@ -94,8 +95,8 @@ function SalesMonthRefresh({
           <input
             aria-label="Sales month"
             type="month"
-            min="2026-04"
-            max="2027-03"
+            min={firstTallyMonth()}
+            max={tallyYear().to.slice(0, 7)}
             value={chosen}
             onChange={(e) => setChosen(e.target.value)}
             className="ml-2 rounded border bg-background p-1"
@@ -294,11 +295,11 @@ function SalesRangeRefresh({ canRefresh, month: chosenMonth, onMonth, onBusy }: 
   onBusy?: (busy: boolean) => void;
 }) {
   const current = today().slice(0, 7),
-    max = current < "2027-03" ? current : "2027-03";
+    max = lastTallyMonth();
   const [fromMonth, setFrom] = useState(max),
     [toMonth, setTo] = useState(max);
   const [ownSelected, setOwnSelected] = useState(max);
-  const selected = chosenMonth && chosenMonth >= "2026-04" && chosenMonth <= max ? chosenMonth : ownSelected;
+  const selected = chosenMonth && chosenMonth >= firstTallyMonth() && chosenMonth <= max ? chosenMonth : ownSelected;
   const setSelected = (value: string) => (onMonth ? onMonth(value) : setOwnSelected(value));
   const [monthBusy, setMonthBusy] = useState(false);
   let months: string[] = [],
@@ -355,7 +356,7 @@ function SalesRangeRefresh({ canRefresh, month: chosenMonth, onMonth, onBusy }: 
             <input
               aria-label="Sales month"
               type="month"
-              min="2026-04"
+              min={firstTallyMonth()}
               max={max}
               value={selected}
               onChange={(e) => e.target.value && setSelected(e.target.value)}
@@ -373,7 +374,7 @@ function SalesRangeRefresh({ canRefresh, month: chosenMonth, onMonth, onBusy }: 
           <input
             aria-label="Sales from month"
             type="month"
-            min="2026-04"
+            min={firstTallyMonth()}
             max={max}
             value={fromMonth}
             onChange={(e) => setFrom(e.target.value)}
@@ -385,7 +386,7 @@ function SalesRangeRefresh({ canRefresh, month: chosenMonth, onMonth, onBusy }: 
           <input
             aria-label="Sales to month"
             type="month"
-            min="2026-04"
+            min={firstTallyMonth()}
             max={max}
             value={toMonth}
             onChange={(e) => setTo(e.target.value)}

@@ -32,6 +32,7 @@ import {
   TALLY_TABS, agingState, connectorState, daybookState, istTime, monthName, openTally, readTallyView, salesState, tallyViewQuery,
   type ConnectorState, type SourceState, type TallyIssues, type TallyTab, type TallyView,
 } from "./tally-tabs";
+import { lastTallyMonth } from "./company-year";
 
 const TAB_LABEL = {
   overview: "tally_connection.tab.overview",
@@ -116,7 +117,7 @@ export function TallySettings({ daybookMonth, sales = false, canRefresh, canMana
   const status = useTallyStatus();
   const connector = connectorState(status.q);
   const currentMonth = daybookMonth ?? new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).slice(0, 7);
-  const lastMonth = currentMonth < "2027-03" ? currentMonth : "2027-03";
+  const lastMonth = lastTallyMonth(`${currentMonth}-01`);
 
   // Running jobs reported by the (always-mounted) Sales and Daybook tabs, so the status line shows them everywhere.
   const [salesBusy, setSalesBusy] = useState(false);

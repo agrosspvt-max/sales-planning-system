@@ -17,6 +17,7 @@ import { hashSales, salesPeriod, validateSales, type SalesResult } from "./sales
 import { salesPartyNames } from "./sales-party-names";
 import { salesMonths } from "./sales-range";
 import { lockSalesMonth } from "./sales-month-lock.server";
+import { firstTallyMonth, monthText, tallyYear } from "./company-year";
 
 type Tx = Prisma.TransactionClient;
 const D = Prisma.Decimal;
@@ -632,8 +633,8 @@ export async function salesAgent(req: Request, raw: unknown) {
               orderBy: { createdAt: "desc" },
             });
           const due =
-            current >= "2026-04" &&
-            current <= "2027-03" &&
+            current >= firstTallyMonth(today) &&
+            current <= tallyYear(today).to.slice(0, 7) &&
             (!last || (await salesDue(db, c.id, current, last, now)));
           if (!job && !due) return { job: null };
           if (!job || (job.monthKey !== current && due)) {
@@ -796,7 +797,7 @@ function checkedPeriod(monthKey: string) {
   } catch {
     throw new ApiError(
       422,
-      "Choose a current or earlier month in the approved financial year (April 2026–March 2027)",
+      `Choose a current or earlier month in the approved financial year (${monthText(tallyYear().from)}–${monthText(tallyYear().to)})`,
     );
   }
 }

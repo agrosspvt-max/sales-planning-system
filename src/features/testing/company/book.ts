@@ -22,7 +22,21 @@ export interface Voucher {
   alter: number;
 }
 export interface OpeningBill { ledger: number; no: string; day: string; due: string; amount: number }
-export interface Book { ledgers: Ledger[]; openingBills: OpeningBill[]; vouchers: Voucher[]; next: number; numbers: Record<Kind, number> }
+/** Something wrong in Tally on purpose, until it is put right there or in the app. */
+export type Trouble =
+  | { id: string; kind: "RENAMED"; ledger: number; was: string; day: string }
+  | { id: string; kind: "NEW_LEDGER"; ledger: number; day: string }
+  | { id: string; kind: "WRONG_PRODUCT"; voucher: number; was: string; now: string; day: string }
+  | { id: string; kind: "MISMATCH"; ledger: number; amount: number; day: string }
+  | { id: string; kind: "UNCLEAR_RECEIPT"; voucher: number; day: string };
+export interface Book {
+  ledgers: Ledger[]; openingBills: OpeningBill[]; vouchers: Voucher[]; next: number; numbers: Record<Kind, number>;
+  /** First day of the books. They go on over later financial years. */
+  start: string;
+  troubles: Trouble[];
+  /** The latest requests already carried out, so one sent twice by a lost connection is done once. */
+  done: string[];
+}
 
 export const COMPANY_GUID = "7e57da7a-7e57-4e57-8e57-7e57da7a7e57";
 const guid = (n: number) => `${COMPANY_GUID}-${n.toString(16).padStart(8, "0")}`;
@@ -57,9 +71,10 @@ export function openBills(book: Book, asOf: string): Map<number, { bills: OpenBi
   }
   return out;
 }
-/** Each ledger's balance on a day, debit positive. */
+/** Each ledger's balance on a day, debit positive. A ledger in trouble shows a balance its bills do not explain. */
 export function balances(book: Book, asOf: string): number[] {
   const out = book.ledgers.map((l) => l.opening);
+  for (const x of book.troubles) if (x.kind === "MISMATCH" && x.day <= asOf) out[x.ledger]! += x.amount;
   for (const v of book.vouchers) if (v.day <= asOf && !v.cancelled && !v.optional && v.kind !== "JOURNAL") out[v.ledger]! += v.kind === "SALE" ? v.total : -v.total;
   return out;
 }
@@ -89,10 +104,10 @@ const TERMS = [30, 45, 60, 90];
 
 export function buildBook(company: Company, t: Timeline): Book {
   const r = random(`book:${company.seed}`);
-  const book: Book = { ledgers: [], openingBills: [], vouchers: [], next: 1, numbers: { SALE: 0, RECEIPT: 0, RETURN: 0, JOURNAL: 0 } };
+  const book: Book = { ledgers: [], openingBills: [], vouchers: [], next: 1, numbers: { SALE: 0, RECEIPT: 0, RETURN: 0, JOURNAL: 0 }, start: t.bookStart, troubles: [], done: [] };
   const addLedger = (name: string, dealer: string | null) => book.ledgers.push({ guid: guid(0x100 + book.ledgers.length), name, dealer, opening: 0 }) - 1;
   const opening = (ledger: number, amount: number, daysBefore: number) => {
-    const day = addDays(t.yearStart, -daysBefore);
+    const day = addDays(t.bookStart, -daysBefore);
     book.openingBills.push({ ledger, no: `OB-${String(book.openingBills.length + 1).padStart(3, "0")}`, day, due: addDays(day, 60), amount });
     book.ledgers[ledger]!.opening += amount;
   };
@@ -107,7 +122,7 @@ export function buildBook(company: Company, t: Timeline): Book {
   const secondClears = [t.active.at(-3), t.active.at(-2)].filter((m): m is string => !!m);
   const strange = accounts.filter((a) => a.dealer.coverage === "PLANNED").slice(3, 5).map((a) => a.dealer.id);
 
-  for (let month = t.yearStart.slice(0, 7); month <= t.month; month = addMonths(month, 1)) {
+  for (let month = t.bookStart.slice(0, 7); month <= t.month; month = addMonths(month, 1)) {
     const light = !t.active.includes(month), from = `${month}-01`, end = month === t.month ? t.today : lastDay(month);
     const days = Number(end.slice(8));
     const day = (min: number, max: number) => addDays(from, Math.min(days, Math.max(1, r.int(min, max))) - 1);
@@ -178,22 +193,43 @@ export function buildBook(company: Company, t: Timeline): Book {
   return book;
 }
 
+/** The ledger a dealer trades on now, whatever it is called today. */
+const ledgerOf = (book: Book, dealer: DealerSpec) => book.ledgers.findIndex((l) => l.dealer === dealer.id);
+const settledBills = (book: Book) => new Set(book.vouchers.flatMap((v) => (v.refs ?? []).map(([no]) => no)));
+
+function returnGoods(book: Book, day: string, sale: Voucher, share: number) {
+  const [name, q, rate, unit] = sale.items![0]!, items: Line[] = [[name, Math.max(1, Math.round(q * share)), rate, unit]], total = withTax(netOf(items));
+  return voucher(book, { day, kind: "RETURN", ledger: sale.ledger, items, total, refs: [[sale.no, total]] });
+}
+
+/** Changes to entries of this month that nothing else refers to: one edited, one cancelled, one deleted, `times` over. */
+function changeEntries(book: Book, day: string, r: Random, times: number) {
+  const month = day.slice(0, 7), settled = settledBills(book);
+  const wrong = new Set(book.troubles.flatMap((x) => ("voucher" in x ? [x.voucher] : [])));
+  const own = (v: Voucher) => v.day.startsWith(month) && v.day < day && !v.cancelled && !v.optional && !!book.ledgers[v.ledger]!.dealer && !wrong.has(v.n);
+  const loose = r.shuffle(book.vouchers.filter((v) => own(v) && v.kind === "SALE" && !settled.has(v.no))), paid = r.shuffle(book.vouchers.filter((v) => own(v) && v.kind === "RECEIPT" && v.mode !== "Cash"));
+  const out = { edited: 0, cancelled: 0, deleted: 0, notes: [] as string[] };
+  for (let i = 0; i < times; i++) {
+    const edit = loose[i * 2], cancel = loose[i * 2 + 1], drop = paid[i];
+    if (edit?.items) { const [name, q, rate, unit] = edit.items[0]!; edit.items[0] = [name, q + 5, rate, unit]; edit.total = withTax(netOf(edit.items)); edit.alter++; out.edited++; out.notes.push(`${edit.no} edited`); }
+    if (cancel) { cancel.cancelled = true; cancel.alter++; out.cancelled++; out.notes.push(`${cancel.no} cancelled`); }
+    if (drop) { book.vouchers = book.vouchers.filter((v) => v !== drop); out.deleted++; out.notes.push(`${drop.no} deleted`); }
+  }
+  return out;
+}
+export interface Change { added: number; edited: number; cancelled: number; deleted: number; note: string }
+
 /** New business on a day: some bills, payments and returns, and an edit, a cancellation and a deletion of recent entries. */
-export function addActivity(book: Book, company: Company, day: string, count: number, r: Random): { added: number; edited: number; cancelled: number; deleted: number; note: string } {
+export function addActivity(book: Book, company: Company, day: string, count: number, r: Random): Change {
   const month = day.slice(0, 7), dealers = r.shuffle(company.dealers.filter((d) => d.status !== "INACTIVE"));
-  const index = new Map(book.ledgers.map((l, i) => [l.name, i]));
   let added = 0;
   for (let i = 0; i < count; i++) {
-    const dealer = dealers[i % dealers.length]!, ledger = index.get(dealer.ledgers[0]!)!;
+    const dealer = dealers[i % dealers.length]!, ledger = ledgerOf(book, dealer);
     const open = openBills(book, day).get(ledger)?.bills ?? [];
     const choice = i % 5;
     if (choice === 4 && open.length) {
       const sale = book.vouchers.find((v) => v.kind === "SALE" && v.ledger === ledger && v.no === open.at(-1)!.no);
-      if (sale?.items) {
-        const [name, q, rate, unit] = sale.items[0]!, items: Line[] = [[name, Math.max(1, Math.round(q * 0.15)), rate, unit]], total = withTax(netOf(items));
-        voucher(book, { day, kind: "RETURN", ledger, items, total, refs: [[sale.no, total]] }); added++;
-        continue;
-      }
+      if (sale?.items) { returnGoods(book, day, sale, 0.15); added++; continue; }
     }
     if (choice % 2 === 1 && open.length) {
       const pay = r.chance(0.5) ? open[0]!.pending : Math.max(100_000, Math.round((open[0]!.pending * 0.5) / 100_000) * 100_000);
@@ -204,13 +240,77 @@ export function addActivity(book: Book, company: Company, day: string, count: nu
     if (!lines.length) continue;
     voucher(book, { day, kind: "SALE", ledger, items: lines, total: withTax(netOf(lines)), due: addDays(day, r.pick(TERMS)) }); added++;
   }
-  // Changes to entries of this month that nothing else refers to.
-  const settled = new Set(book.vouchers.flatMap((v) => (v.refs ?? []).map(([no]) => no)));
-  const loose = r.shuffle(book.vouchers.filter((v) => v.day.startsWith(month) && v.day < day && !v.cancelled && !v.optional && v.kind === "SALE" && book.ledgers[v.ledger]!.dealer && !settled.has(v.no)));
-  const paid = r.shuffle(book.vouchers.filter((v) => v.day.startsWith(month) && v.day < day && v.kind === "RECEIPT" && v.mode !== "Cash" && book.ledgers[v.ledger]!.dealer));
-  const [edit, cancel] = loose, [drop] = paid;
-  if (edit?.items) { const [name, q, rate, unit] = edit.items[0]!; edit.items[0] = [name, q + 5, rate, unit]; edit.total = withTax(netOf(edit.items)); edit.alter++; }
-  if (cancel) { cancel.cancelled = true; cancel.alter++; }
-  if (drop) book.vouchers = book.vouchers.filter((v) => v !== drop);
-  return { added, edited: edit ? 1 : 0, cancelled: cancel ? 1 : 0, deleted: drop ? 1 : 0, note: [edit && `${edit.no} edited`, cancel && `${cancel.no} cancelled`, drop && `${drop.no} deleted`].filter(Boolean).join(", ") };
+  const { notes, ...changed } = changeEntries(book, day, r, 1);
+  return { added, ...changed, note: notes.join(", ") };
+}
+
+/** One particular thing happening in Tally, to see how the app deals with it. */
+export type Scenario = "RETURNS" | "CHANGES" | Trouble["kind"];
+export function runScenario(book: Book, company: Company, scenario: Scenario, day: string, r: Random): Change {
+  const none = { added: 0, edited: 0, cancelled: 0, deleted: 0, note: "" }, month = day.slice(0, 7), id = `${scenario}-${book.next}-${book.troubles.length}`;
+  const busy = new Set(book.troubles.flatMap((x) => ("ledger" in x ? [x.ledger] : [])));
+  // Dealers with plans, so the effect is seen in Sales and Recovery and not only in Tally Connection.
+  const usual = r.shuffle(company.dealers.filter((d) => d.linked && d.coverage === "PLANNED" && d.ledgers.length === 1).map((d) => ledgerOf(book, d)).filter((i) => i >= 0 && !busy.has(i)));
+  const sales = (from: string) => r.shuffle(book.vouchers.filter((v) => v.kind === "SALE" && !v.cancelled && !v.optional && v.day >= from && usual.includes(v.ledger)));
+  switch (scenario) {
+    case "RETURNS": {
+      const open = new Set([...openBills(book, day).values()].flatMap((x) => x.bills.map((b) => b.no))), made = sales(addDays(day, -45)).filter((v) => open.has(v.no)).slice(0, 4).map((v) => returnGoods(book, day, v, 0.25));
+      return { ...none, added: made.length, note: made.map((v) => `${v.no} against ${v.refs![0]![0]}`).join(", ") };
+    }
+    case "CHANGES": { const { notes, ...changed } = changeEntries(book, day, r, 3); return { ...none, ...changed, note: notes.join(", ") }; }
+    case "RENAMED": {
+      const ledger = usual[0];
+      if (ledger === undefined) return none;
+      const was = book.ledgers[ledger]!.name, now = `${was} (NEW NAME)`;
+      book.ledgers[ledger]!.name = now; book.troubles.push({ id, kind: "RENAMED", ledger, was, day });
+      return { ...none, note: `“${was}” is now called “${now}”` };
+    }
+    case "NEW_LEDGER": {
+      const n = book.ledgers.length + 1, ledger = book.ledgers.push({ guid: guid(0x100 + book.ledgers.length), name: `NEW TEST PARTY ${n}`, dealer: null, opening: 0 }) - 1, p = r.pick(company.products), items: Line[] = [[p.name, r.int(5, 25), Math.round(p.rate * 100), p.unit]];
+      const sale = voucher(book, { day, kind: "SALE", ledger, items, total: withTax(netOf(items)), due: addDays(day, 30) });
+      book.troubles.push({ id, kind: "NEW_LEDGER", ledger, day });
+      return { ...none, added: 1, note: `${sale.no} for “NEW TEST PARTY ${n}”, a dealer the app does not know` };
+    }
+    case "WRONG_PRODUCT": {
+      const sale = sales(`${month}-01`).find((v) => !book.troubles.some((x) => "voucher" in x && x.voucher === v.n));
+      if (!sale) return none;
+      const was = sale.items![0]![0], now = `${was} WRONG NAME`;
+      sale.items![0]![0] = now; sale.alter++; book.troubles.push({ id, kind: "WRONG_PRODUCT", voucher: sale.n, was, now, day });
+      return { ...none, edited: 1, note: `${sale.no} now has the product “${now}”` };
+    }
+    case "MISMATCH": {
+      const live = openBills(book, day), ledger = usual.find((i) => live.get(i)?.bills.length);
+      if (ledger === undefined) return none;
+      book.troubles.push({ id, kind: "MISMATCH", ledger, amount: 730_000, day });
+      return { ...none, note: `the balance of “${book.ledgers[ledger]!.name}” is Rs 7,300 more than its bills` };
+    }
+    case "UNCLEAR_RECEIPT": {
+      const live = openBills(book, day), ledger = usual.find((i) => live.get(i)?.bills.length);
+      if (ledger === undefined) return none;
+      const made = voucher(book, { day, kind: "RECEIPT", ledger, total: 500_000, refs: [], mode: "NEFT" });
+      book.troubles.push({ id, kind: "UNCLEAR_RECEIPT", voucher: made.n, day });
+      return { ...none, added: 1, note: `${made.no} credits two parties at once, so nobody can tell whose payment it is` };
+    }
+  }
+}
+/** Corrects it in Tally. A new party is put right in the app instead, by linking or adding the dealer. */
+export function putRight(book: Book, id: string): string | null {
+  const x = book.troubles.find((t) => t.id === id);
+  if (!x) return null;
+  const entry = "voucher" in x ? book.vouchers.find((v) => v.n === x.voucher) : undefined;
+  if (x.kind === "RENAMED") book.ledgers[x.ledger]!.name = x.was;
+  if (x.kind === "WRONG_PRODUCT" && entry?.items) { entry.items[0]![0] = x.was; entry.alter++; }
+  if (x.kind === "UNCLEAR_RECEIPT" && entry) entry.alter++;
+  book.troubles = book.troubles.filter((t) => t !== x);
+  return entry?.day ?? x.day;
+}
+export function troubleText(book: Book, x: Trouble): string {
+  const no = "voucher" in x ? book.vouchers.find((v) => v.n === x.voucher)?.no : "", name = "ledger" in x ? book.ledgers[x.ledger]!.name : "";
+  switch (x.kind) {
+    case "RENAMED": return `Ledger renamed: “${x.was}” is now “${name}”`;
+    case "NEW_LEDGER": return `Unknown dealer: “${name}”`;
+    case "WRONG_PRODUCT": return `Wrong product name in ${no}: “${x.now}”`;
+    case "MISMATCH": return `Balance of “${name}” does not agree with its bills`;
+    case "UNCLEAR_RECEIPT": return `Receipt ${no} names two parties`;
+  }
 }

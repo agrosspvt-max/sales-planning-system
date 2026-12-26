@@ -7,28 +7,37 @@ import { CANONICAL_PLANNING_PACKS } from "@/lib/planning-packs";
 import { tight } from "@/features/tally/billwise";
 import { findOrCreateSeason } from "@/features/seasons/service.server";
 import { directTag, saveTag } from "@/features/dealer-tags/service.server";
-import { assertTestingWorkspace, ensureOwner, OWNER_ID, TESTING_KEY } from "../access.server";
-import { addDays, at, seasonOf, type SeasonSpec } from "./calendar";
+import { assertTestingWorkspace, ensureOwner, OWNER_ID, SWITCH_ENTITY, TESTING_KEY } from "../access.server";
+import { putSettings, type Settings } from "../simulator.server";
+import { addDays, at, type SeasonSpec } from "./calendar";
 import type { DealerSpec } from "./company";
 import { statePrice } from "./targets";
 import { groupId, marketId, productId, type World } from "./world.server";
 
-/** Empties the testing database, keeping its mark, the workspace's own settings and the owner's account. */
-export async function wipe() {
+/**
+ * Empties the testing database in one single step, together with noting that it is done: it is either still full or
+ * already empty, never in between. Kept are its mark, the workspace's own settings, the owner's account and the
+ * history of account switches.
+ */
+export async function wipe(done: Settings) {
   await assertTestingWorkspace();
   await prisma.$transaction(async (tx) => {
     await assertTestingWorkspace(tx);
-    const keep = await tx.systemSetting.findMany({ where: { key: { startsWith: TESTING_KEY }, NOT: { key: { startsWith: `${TESTING_KEY}tally.` } } }, select: { key: true, value: true } });
-    const tables = await tx.$queryRaw<{ name: string }[]>`SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND left(table_name, 1) <> '_'`;
+    const history = await tx.auditLog.findMany({ where: { entity: SWITCH_ENTITY }, orderBy: { createdAt: "desc" }, take: 500 });
+    const tables = await tx.$queryRaw<{ name: string }[]>`SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND left(table_name, 1) <> '_' AND table_name <> 'SystemSetting'`;
     await tx.$executeRaw(Prisma.raw(`TRUNCATE ${tables.map((t) => `"${t.name.replaceAll('"', '""')}"`).join(", ")} CASCADE`));
-    await tx.systemSetting.createMany({ data: keep });
+    await tx.systemSetting.deleteMany({ where: { OR: [{ NOT: { key: { startsWith: TESTING_KEY } } }, ...COMPANY_KEYS.map((key) => ({ key: { startsWith: TESTING_KEY + key } }))] } });
     await ensureOwner(tx);
-  }, { timeout: 60_000, maxWait: 10_000 });
+    await tx.auditLog.createMany({ data: history });
+    await putSettings(tx, done);
+  }, { timeout: 90_000, maxWait: 20_000 });
 }
+/** Settings that belong to one dummy company and go with it. */
+const COMPANY_KEYS = ["tally.", "daily.", "activity.last", "activity.step"];
 
 const FULL_READ = { dashboard: ["read"], calendar: ["read"], announcements: ["read"] };
 export async function people({ company, t, admin }: World) {
-  const since = at(addDays(t.yearStart, -200), "10:00");
+  const since = at(addDays(t.bookStart, -200), "10:00");
   await prisma.userGroup.createMany({ data: company.states.map((s) => ({ id: groupId(s.key), name: s.name, description: "Dummy state", createdAt: since })) });
   // No password can match "!": these accounts are only entered through Test as.
   const account = { passwordHash: "!", isActive: true, createdAt: since };
@@ -53,7 +62,7 @@ export async function people({ company, t, admin }: World) {
 
 const CATEGORIES: [number, string, string][] = [[0.05, "Herbicide - Generic", "#8b5cf6"], [0.15, "Herbicide - Special", "#0ea5e9"], [0.25, "Insecticide & Fungicide", "#22c55e"], [0.35, "Bio Products", "#f59e0b"], [1, "Nutrition", "#ef4444"]];
 export async function products({ company, t }: World) {
-  const since = at(addDays(t.yearStart, -190), "11:00");
+  const since = at(addDays(t.bookStart, -190), "11:00");
   await prisma.category.createMany({ data: CATEGORIES.map(([nbvPercent, name, color], i) => ({ id: `tc-${i + 1}`, name, nbvPercent, color, notation: name[0]!, createdAt: since })) });
   await prisma.brand.createMany({ data: ["Test Core", "Test Bio"].map((name, i) => ({ id: `tb-${i + 1}`, name, createdAt: since })) });
   await prisma.packSize.createMany({ data: CANONICAL_PLANNING_PACKS.map((name, i) => ({ id: `tk-${i + 1}`, name, displayOrder: i + 1, isPlanning: true, createdAt: since })) });
@@ -67,7 +76,7 @@ export async function products({ company, t }: World) {
 /** The day a dealer moved to its Regional Manager: the 15th of this season's second month, or last month. */
 export const moveDay = (t: World["t"]) => { const month = [`${t.current.months[1]}`, t.active.at(-2) ?? t.month].sort()[0]!; return [`${month}-15`, addDays(t.today, -5)].sort()[0]!; };
 export async function assign(world: World, pick: (d: DealerSpec) => boolean) {
-  const { company, t } = world, since = addDays(t.yearStart, -120);
+  const { company, t } = world, since = addDays(t.bookStart, -120);
   const rows: Prisma.DealerAssignmentCreateManyInput[] = [];
   for (const d of company.dealers.filter((d) => d.owner && pick(d))) {
     const start = at(since, "10:00"), handed = at(addDays(t.previous.from + "-01", -20), "10:00");
@@ -81,7 +90,7 @@ export async function assign(world: World, pick: (d: DealerSpec) => boolean) {
 export async function dealers(world: World) {
   const { company, t, admin } = world;
   const districts = new Map((await prisma.district.findMany({ select: { id: true, name: true } })).map((d) => [d.name, d.id]));
-  const created = (i: number) => at(addDays(t.yearStart, -180 + (i % 50)), "12:00");
+  const created = (i: number) => at(addDays(t.bookStart, -180 + (i % 50)), "12:00");
   await prisma.dealer.createMany({ data: company.dealers.map((d, i) => ({ id: d.id, name: d.name, town: d.town, mobile: d.mobile, village: d.town, district: company.markets.find((m) => m.name === d.market)?.district ?? null, address: `Main Road, ${d.town}`, createdByUserId: admin.userId, createdFrom: "MASTER", createdAt: created(i) })) });
   await prisma.dealerAlias.createMany({ data: company.dealers.flatMap((d) => d.linked ? d.ledgers.map((name) => ({ systemDealerId: d.id, tallyName: name, tallyKey: tight(name) })) : []) });
   await prisma.dealerMarketMapping.createMany({ data: company.dealers.flatMap((d, i) => {
@@ -99,19 +108,29 @@ export async function statuses({ company }: World) {
     await prisma.dealer.updateMany({ where: { id: { in: company.dealers.filter((d) => d.status === status).map((d) => d.id) } }, data: { status, isActive: status !== "INACTIVE" } });
 }
 
+const period = (s: SeasonSpec) => ({ name: s.name, startMonth: +s.from.slice(5), startYear: +s.from.slice(0, 4), endMonth: +s.to.slice(5), endYear: +s.to.slice(0, 4) });
+const inMonth = (m: string) => ({ calendarYear: +m.slice(0, 4), calendarMonth: +m.slice(5) });
 export async function seasons({ t }: World) {
-  const all: SeasonSpec[] = [t.previous, t.current, t.next, seasonOf(t.next.to.slice(0, 7))];
-  for (const s of all.slice(0, 3)) await findOrCreateSeason({ name: s.name, startMonth: +s.from.slice(5), startYear: +s.from.slice(0, 4), endMonth: +s.to.slice(5), endYear: +s.to.slice(0, 4) });
+  for (const s of [t.previous, t.current, t.next]) await findOrCreateSeason(period(s));
   // Every month is open while its history is written; the finished ones are closed at the end.
   await prisma.seasonMonth.updateMany({ data: { status: "OPEN" } });
   // The day the present report deadline came into force: before the first day of the dummy history.
   await prisma.$executeRaw`INSERT INTO "DailyReportRollout" ("id", "effectiveAt") VALUES ('SO_MIDNIGHT', ${at(addDays(t.dailyFrom, -40), "00:00")}) ON CONFLICT ("id") DO UPDATE SET "effectiveAt" = EXCLUDED."effectiveAt"`;
 }
+const seasonFrom = async (from: string) => (await prisma.season.findFirstOrThrow({ where: { startYear: +from.slice(0, 4), startMonth: +from.slice(5) }, select: { id: true } })).id;
 export async function closeOldMonths({ t }: World) {
-  const id = async (from: string) => (await prisma.season.findFirstOrThrow({ where: { startYear: +from.slice(0, 4), startMonth: +from.slice(5) }, select: { id: true } })).id;
-  await prisma.season.update({ where: { id: await id(t.previous.from) }, data: { status: SeasonStatus.CLOSED } });
+  await prisma.season.update({ where: { id: await seasonFrom(t.previous.from) }, data: { status: SeasonStatus.CLOSED } });
   // This season's oldest finished month is closed, the last one stays open; months ahead stay locked.
   const old = t.current.months.filter((m) => m < t.month).slice(0, -1), later = t.current.months.filter((m) => m > t.month).slice(1);
-  const current = await id(t.current.from);
-  for (const [months, status] of [[old, "CLOSED"], [later, "LOCKED"]] as const) for (const m of months) await prisma.seasonMonth.updateMany({ where: { seasonId: current, calendarYear: +m.slice(0, 4), calendarMonth: +m.slice(5) }, data: { status } });
+  const current = await seasonFrom(t.current.from);
+  for (const [months, status] of [[old, "CLOSED"], [later, "LOCKED"]] as const) for (const m of months) await prisma.seasonMonth.updateMany({ where: { seasonId: current, ...inMonth(m) }, data: { status } });
+}
+/** A new month begins: it and the one after are opened, the month before last is closed. A new season gets its successor. */
+export async function turnMonth(world: World) {
+  const { t } = world;
+  for (const s of [t.current, t.next]) if (!world.seasons.has(s.from)) await findOrCreateSeason(period(s));
+  if (t.month === t.current.from) await prisma.season.updateMany({ where: { id: await seasonFrom(t.previous.from), status: SeasonStatus.OPEN }, data: { status: SeasonStatus.CLOSED } });
+  const current = await seasonFrom(t.current.from), at = t.current.months.indexOf(t.month);
+  for (const m of t.current.months.slice(at, at + 2)) await prisma.seasonMonth.updateMany({ where: { seasonId: current, ...inMonth(m), status: "LOCKED" }, data: { status: "OPEN" } });
+  if (at >= 2) await prisma.seasonMonth.updateMany({ where: { seasonId: current, ...inMonth(t.current.months[at - 2]!), status: "OPEN" }, data: { status: "CLOSED" } });
 }

@@ -1,6 +1,5 @@
 import "server-only";
 import { ApiError, type AuthContext } from "@/lib/http";
-import { indiaDay } from "./billwise";
 import { assertTallyPermission, status } from "./service.server";
 import { salesRangeStatus, salesStatus } from "./sales.server";
 import { daybookRangeStatus } from "./daybook.server";
@@ -12,12 +11,8 @@ import {
   agingIssues, daybookIssues, missingIssues, noPlanMonths, salesIssues,
   type IssueSource, type IssueSourceStatus, type NoPlanMonth, type TallyIssue, type TallyIssues,
 } from "./tally-tabs";
+import { firstTallyMonth, lastTallyMonth } from "./company-year";
 
-const FIRST_MONTH = "2026-04";
-const lastMonth = () => {
-  const current = indiaDay().slice(0, 7);
-  return current < "2027-03" ? current : "2027-03";
-};
 /** A switched-off feature (404/503 from its own gate) is "disabled", anything else is "could not load". */
 const failure = (error: unknown): IssueSourceStatus =>
   error instanceof ApiError && (error.status === 404 || error.status === 503)
@@ -33,7 +28,7 @@ export async function tallyIssues(ctx: AuthContext): Promise<TallyIssues> {
   const sources = {} as Record<IssueSource, IssueSourceStatus>;
   const items: TallyIssue[] = [];
   let noPlan: NoPlanMonth[] = [];
-  const to = lastMonth();
+  const from = firstTallyMonth(), to = lastTallyMonth();
 
   try {
     const s = await status();
@@ -50,7 +45,7 @@ export async function tallyIssues(ctx: AuthContext): Promise<TallyIssues> {
   if (!salesSyncEnabled()) sources.sales = { state: "disabled" };
   else
     try {
-      const range = await salesRangeStatus(ctx, FIRST_MONTH, to);
+      const range = await salesRangeStatus(ctx, from, to);
       if (!range.configured) sources.sales = { state: "not_configured" };
       else {
         const months = [];
@@ -66,7 +61,7 @@ export async function tallyIssues(ctx: AuthContext): Promise<TallyIssues> {
   if (!daybookSyncEnabled()) sources.daybook = { state: "disabled" };
   else
     try {
-      const range = await daybookRangeStatus(ctx, FIRST_MONTH, to);
+      const range = await daybookRangeStatus(ctx, from, to);
       if (!range.configured) sources.daybook = { state: "not_configured" };
       else {
         items.push(...daybookIssues(range.months as Parameters<typeof daybookIssues>[0], summaryDealerRows));

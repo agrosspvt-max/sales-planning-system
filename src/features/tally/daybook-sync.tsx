@@ -14,6 +14,7 @@ import {
   type DaybookMonthStatus,
   type DaybookRangeStatus,
 } from "./daybook-status";
+import { firstTallyMonth, lastTallyMonth, monthText } from "./company-year";
 
 const statusText: Record<string, string> = {
   QUEUED: "Waiting for the office connector.",
@@ -147,7 +148,7 @@ export function TallyDaybookSync({ currentMonth, salesComparison = false, canRef
   onRange?: (from: string, to: string) => void;
   onBusy?: (busy: boolean) => void;
 }) {
-  const lastMonth = currentMonth < "2027-03" ? currentMonth : "2027-03";
+  const lastMonth = lastTallyMonth(`${currentMonth}-01`), firstMonth = firstTallyMonth(`${currentMonth}-01`);
   const [ownFrom, setOwnFrom] = useState(lastMonth);
   const [ownTo, setOwnTo] = useState(lastMonth);
   const fromMonth = onRange ? from ?? lastMonth : ownFrom;
@@ -155,7 +156,7 @@ export function TallyDaybookSync({ currentMonth, salesComparison = false, canRef
   const setFromMonth = (value: string) => (onRange ? onRange(value, value > toMonth ? value : toMonth) : setOwnFrom(value));
   const setToMonth = (value: string) => (onRange ? onRange(fromMonth, value) : setOwnTo(value));
   const validMonth = (value: string) =>
-    /^\d{4}-(0[1-9]|1[0-2])$/.test(value) && value >= "2026-04" && value <= lastMonth;
+    /^\d{4}-(0[1-9]|1[0-2])$/.test(value) && value >= firstMonth && value <= lastMonth;
   const valid = validMonth(fromMonth) && validMonth(toMonth) && fromMonth <= toMonth;
   const single = fromMonth === toMonth;
   const status = useQuery({
@@ -190,7 +191,7 @@ export function TallyDaybookSync({ currentMonth, salesComparison = false, canRef
           <input
             type="month"
             className="rounded border bg-background p-2"
-            min="2026-04"
+            min={firstMonth}
             max={lastMonth}
             value={fromMonth}
             onChange={(event) => setFromMonth(event.target.value)}
@@ -201,7 +202,7 @@ export function TallyDaybookSync({ currentMonth, salesComparison = false, canRef
           <input
             type="month"
             className="rounded border bg-background p-2"
-            min={fromMonth || "2026-04"}
+            min={fromMonth || firstMonth}
             max={lastMonth}
             value={toMonth}
             onChange={(event) => setToMonth(event.target.value)}
@@ -223,7 +224,7 @@ export function TallyDaybookSync({ currentMonth, salesComparison = false, canRef
       </div>
       {!valid && (
         <p role="alert" className="text-sm">
-          Choose a valid From/To month range from April 2026 to the current approved month.
+          Choose a valid From/To month range from {monthText(firstMonth)} to the current approved month.
         </p>
       )}
       {status.error && <p role="alert">{status.error.message}</p>}

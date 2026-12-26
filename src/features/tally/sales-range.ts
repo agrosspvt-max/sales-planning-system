@@ -1,15 +1,18 @@
+import { monthText, tallyYear } from "./company-year";
+
 /** Inclusive calendar months; each month remains an independent complete snapshot. */
 export function salesMonths(fromMonth: string, toMonth: string, today: string) {
+  const year = tallyYear(today);
   const valid = (m: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
   if (
     !valid(fromMonth) ||
     !valid(toMonth) ||
     fromMonth > toMonth ||
-    fromMonth < "2026-04" ||
-    toMonth > "2027-03" ||
+    fromMonth < year.from.slice(0, 7) ||
+    toMonth > year.to.slice(0, 7) ||
     toMonth > today.slice(0, 7)
   )
-    throw new Error("Choose a From/To month range within April 2026 and the current month");
+    throw new Error(`Choose a From/To month range within ${monthText(year.from)} and the current month`);
   const months: string[] = [];
   let cursor = fromMonth;
   while (cursor <= toMonth) {

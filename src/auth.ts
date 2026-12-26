@@ -59,6 +59,15 @@ const nextAuth: NextAuthResult = NextAuth({
 });
 
 export const { handlers, signIn, signOut } = nextAuth;
+/**
+ * Whose session this is on the testing site, whoever is being tested as. Only for the testing site's own controls
+ * ("Test as", the simulated connector): a dummy account's permissions decide what it may do in the app, not whether
+ * the workspace owner may leave it again. Always null in production.
+ */
+export async function workspaceSession() {
+  const session = isTestingApp() ? await nextAuth.auth() : null;
+  return session?.user?.testingOwner ? session : null;
+}
 /** Custom grants are read from the DB, never authorized from JWT snapshots. */
 export async function auth() {
   const session = await nextAuth.auth();

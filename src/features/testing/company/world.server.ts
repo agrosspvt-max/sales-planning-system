@@ -1,8 +1,10 @@
 import "server-only";
 import { Role } from "@prisma/client";
+import { ZodError } from "zod";
+import { ApiError } from "@/lib/api-error";
 import { prisma } from "@/lib/prisma";
 import type { AuthContext } from "@/lib/http";
-import { Backdate } from "../clock.server";
+import { Backdate, reached } from "../clock.server";
 import { OWNER_ID } from "../access.server";
 import { at, timeline, type Timeline } from "./calendar";
 import { buildCompany, type Company } from "./company";
@@ -31,7 +33,12 @@ export async function loadWorld(seed: string, today: string): Promise<World> {
   };
 }
 /** Whether that moment has already passed: nothing is ever done in the future. */
-export const passed = (day: string, time: string) => at(day, time).getTime() <= Date.now();
+export const passed = (day: string, time: string) => reached(at(day, time));
+/**
+ * Whether the app itself refused something, which happens in daily life and concerns one person only. Everything else,
+ * such as a dropped connection, means the whole step has to be taken back and done again.
+ */
+export const refused = (error: unknown): error is Error => error instanceof ApiError || error instanceof ZodError;
 /** A few at a time, so a small database is not flooded. */
 export async function each<T>(list: readonly T[], work: (item: T, index: number) => Promise<unknown>, together = 3) {
   for (let i = 0; i < list.length; i += together) {

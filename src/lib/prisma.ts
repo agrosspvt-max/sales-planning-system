@@ -1,7 +1,8 @@
 import { PrismaClient } from "@prisma/client";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { admitPrismaClient, DatabaseAdmission, databaseRuntimeOptions, type DatabaseRuntime } from "./db-admission";
-import { assertTestingConfig } from "@/features/testing/environment";
+import { assertTestingConfig, isTestingApp } from "@/features/testing/environment";
+import { routedClient } from "@/features/testing/routing";
 
 assertTestingConfig(); // a testing site pointed at any other database stops here, before a connection is made
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient; admittedPrisma?: PrismaClient; databaseRuntime?: DatabaseRuntime };
@@ -44,9 +45,11 @@ function createPrisma(): PrismaClient {
 
 // A hot reload must reuse BOTH the client/pool and the admission queue. Reuse an older unwrapped
 // development client too, rather than leaking its live connections when this wrapper is first loaded.
-export const prisma = globalForPrisma.admittedPrisma ??= admitPrismaClient(globalForPrisma.prisma ?? createPrisma(), runtime);
+export const mainPrisma = globalForPrisma.admittedPrisma ??= admitPrismaClient(globalForPrisma.prisma ?? createPrisma(), runtime);
+/** The app's database client. Only on the testing site can a simulator operation lead it to a connection of its own. */
+export const prisma = isTestingApp() ? routedClient(mainPrisma) : mainPrisma;
 
 // Pin the client to this process/isolate in every environment. Module caching normally already gives one
 // production client, while globalThis also protects against the same module being evaluated through more than
 // one server bundle. Serverless isolates still have their own client, as required by their process boundary.
-globalForPrisma.prisma = prisma;
+globalForPrisma.prisma = mainPrisma;

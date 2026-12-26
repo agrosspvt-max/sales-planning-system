@@ -34,6 +34,8 @@ interface AppUser {
   designation?: string | null;
   permissions?: AdminPermissions;
   accountOwner?: boolean;
+  /** Production only: this account may open the separate testing site. */
+  opensTesting?: boolean;
 }
 
 export function AppShell({ user, children, calendarEnabled = true }: { user: AppUser; children: React.ReactNode; calendarEnabled?: boolean }) {
@@ -242,6 +244,7 @@ export function AppShell({ user, children, calendarEnabled = true }: { user: App
               <DropdownMenuContent>
                 <DropdownMenuItem asChild><Link href="/account"><L k="nav.profile.my_account" /></Link></DropdownMenuItem>
                 <DropdownMenuItem asChild><Link href="/account#change-password"><L k="nav.profile.change_password" /></Link></DropdownMenuItem>
+                {user.opensTesting && <DropdownMenuItem asChild><a href="/testing-workspace" target="_blank" rel="noopener"><L k="nav.profile.testing_workspace" /></a></DropdownMenuItem>}
                 <LogoutButton />
               </DropdownMenuContent>
             </DropdownMenu>

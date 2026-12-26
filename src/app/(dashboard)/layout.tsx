@@ -5,6 +5,8 @@ import { AppShell } from "@/components/layout/app-shell";
 import { NavHistoryProvider } from "@/features/navigation/history";
 import { getCalendarEnabled } from "@/lib/recovery-config";
 import { isAccountOwner } from "@/features/accounts/service.server";
+import { siteUrl } from "@/features/testing/environment";
+import { handoffSecret } from "@/features/testing/handoff";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const session = await auth();
@@ -21,6 +23,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         designation: session.user.designation,
         permissions: session.user.permissions,
         accountOwner,
+        opensTesting: accountOwner && session.user.authenticationMethod === "credentials" && !!siteUrl(process.env.TESTING_WORKSPACE_URL) && !!handoffSecret(process.env.TESTING_HANDOFF_SECRET),
       }}
       calendarEnabled={calendarEnabled}
     >

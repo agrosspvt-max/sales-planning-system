@@ -55,5 +55,6 @@ export const NAV_LABELS = {
   "nav.audit_logs": "Audit Logs",
   "nav.profile.my_account": "My Account",
   "nav.profile.change_password": "Change Password",
+  "nav.profile.testing_workspace": "Testing Workspace",
   "nav.profile.sign_out": "Sign Out",
 } as const;
